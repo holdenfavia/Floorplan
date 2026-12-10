@@ -72,7 +72,10 @@ const http = createServer(async (req, res) => {
   if (!file.startsWith(DIST)) { res.writeHead(403).end(); return; }
   try {
     const body = await readFile(file);
-    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(body);
+    // index.html must never be cached, or browsers keep loading an old version of the game after
+    // a redeploy. Files in /assets/ have a content hash in their name, so they can be cached forever.
+    const cache = url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': cache }).end(body);
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain' })
       .end('Floorplan game server is running. In development, open the game at http://localhost:5173');
