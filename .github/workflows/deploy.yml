@@ -1,0 +1,23 @@
+# Deploys to Fly.io every time main changes. Does nothing until you add a FLY_API_TOKEN
+# repository secret (see README).
+name: Deploy to Fly.io
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency: deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - if: env.FLY_API_TOKEN == ''
+        run: echo "No FLY_API_TOKEN secret yet, skipping deploy."
+      - if: env.FLY_API_TOKEN != ''
+        uses: actions/checkout@v4
+      - if: env.FLY_API_TOKEN != ''
+        uses: superfly/flyctl-actions/setup-flyctl@master
+      # --ha=false: the match lives in one server's memory, so run exactly one machine.
+      - if: env.FLY_API_TOKEN != ''
+        run: flyctl deploy --remote-only --ha=false

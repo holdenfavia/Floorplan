@@ -1,3 +1,2 @@
-# Godot 4 cache and import data (regenerated automatically)
-.godot/
-/android/
+node_modules/
+dist/

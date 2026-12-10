@@ -1,0 +1,52 @@
+import type { Rect } from './types';
+
+/** wall: blocks movement, bullets and vision. crate: same, drawn brown.
+ *  low: waist-high cover, blocks movement only (you can see and shoot over it). */
+export type BlockKind = 'wall' | 'crate' | 'low';
+export interface Block extends Rect { kind: BlockKind }
+export interface DoorDef extends Rect { startsOpen: boolean }
+export interface Spawn { x: number; y: number; angle: number }
+
+export interface MapDef {
+  width: number;
+  height: number;
+  indoor: Rect[]; // drawn with a different floor colour
+  blocks: Block[];
+  doors: DoorDef[];
+  spawns: Spawn[]; // one per team
+}
+
+// Helpers so the layout below reads like a floor plan.
+const wall = (x0: number, y0: number, x1: number, y1: number): Block => ({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, kind: 'wall' });
+const box = (cx: number, cy: number, w: number, h: number, kind: BlockKind = 'crate'): Block => ({ x: cx - w / 2, y: cy - h / 2, w, h, kind });
+const door = (cx: number, cy: number, w: number, h: number): DoorDef => ({ x: cx - w / 2, y: cy - h / 2, w, h, startsOpen: false });
+
+/** The test building. Point-symmetric around the centre (800, 500) so both teams get the same map. */
+export const TEST_MAP: MapDef = {
+  width: 1600,
+  height: 1000,
+  indoor: [{ x: 500, y: 220, w: 600, h: 560 }],
+  blocks: [
+    // Outer walls
+    wall(0, 0, 1600, 24), wall(0, 976, 1600, 1000), wall(0, 24, 24, 976), wall(1576, 24, 1600, 976),
+    // Building (x 500-1100, y 220-780) with gaps for doors and doorways
+    wall(500, 220, 516, 560), wall(500, 640, 516, 780), // west wall, door at y 560-640
+    wall(1084, 220, 1100, 360), wall(1084, 440, 1100, 780), // east wall, door at y 360-440
+    wall(516, 220, 620, 236), wall(690, 220, 1084, 236), // north wall, open doorway x 620-690
+    wall(516, 764, 910, 780), wall(980, 764, 1084, 780), // south wall, open doorway x 910-980
+    wall(792, 236, 808, 460), wall(792, 540, 808, 764), // middle wall, door at y 460-540
+    // Cover outside
+    box(260, 330, 60, 60), box(1340, 670, 60, 60),
+    box(300, 720, 60, 60), box(1300, 280, 60, 60),
+    box(420, 500, 50, 50), box(1180, 500, 50, 50),
+    box(800, 120, 160, 30), box(800, 880, 160, 30),
+    box(140, 300, 40, 120, 'wall'), box(1460, 700, 40, 120, 'wall'),
+    // Low counters inside
+    box(650, 330, 120, 24, 'low'), box(950, 670, 120, 24, 'low'),
+  ],
+  doors: [door(508, 600, 16, 80), door(1092, 400, 16, 80), door(800, 500, 16, 80)],
+  spawns: [
+    { x: 110, y: 500, angle: 0 }, // Blue
+    { x: 1490, y: 500, angle: Math.PI }, // Orange
+  ],
+};

@@ -1,85 +1,128 @@
 # Floorplan
 
-A slow, grounded, top-down 2v2 room-clearing shooter, made with **Godot 4** (standard version, GDScript).
+A slow, grounded, top-down 2v2 room-clearing shooter that you play **online in the web browser**.
+It's written in **TypeScript**: the browser draws the game, and a small **Node.js game server** runs the match.
 
-Right now this is a **combat prototype**: one test building, two players on one computer (split screen),
-vision cones that walls block, and guns that kill in one or two hits. It's here so we can tune how
-fights *feel* before adding online play.
-
-All the art is placeholder shapes drawn in code.
+Right now it's a **combat prototype**: one test building, up to four players (two teams), vision cones
+that walls block, and guns that kill in one or two hits. All the art is placeholder shapes.
 
 ---
 
-## Getting it running (first time)
+## Run it on your computer (localhost)
 
-You need two free programs: **Godot 4** (4.5 or newer, the standard version, not .NET) and **GitHub Desktop**.
+You need **Node.js** once. Download the **LTS** version from https://nodejs.org and install it with the default options.
 
-1. **Clone the repo with GitHub Desktop**
-   1. Open GitHub Desktop and sign in with your GitHub account.
-   2. Click **File → Clone repository…**, open the **GitHub.com** tab and pick `holdenfavia/Floorplan`.
-   3. Pick a folder on your computer under **Local path** (for example `Documents/Floorplan`) and click **Clone**.
-   4. While this is still on a branch (before the pull request is merged), use the **Current branch** button
-      at the top of GitHub Desktop to switch to `claude/project-thread-p1nysz`.
-2. **Open it in Godot**
-   1. Open Godot. The **Project Manager** window appears.
-   2. Click **Import** (top left), browse to the folder you just cloned, select the `project.godot` file and click **Open**,
-      then **Import** (or **Import & Edit**).
-   3. The first time, Godot spends a few seconds importing. That's normal.
-3. **Play**: press **F5** (or the ▶ button at the top right). Press **Esc** to quit the game.
+Then open **Terminal** (Mac) or **PowerShell** (Windows) and paste these lines one at a time:
+
+```
+git clone https://github.com/holdenfavia/Floorplan.git
+cd Floorplan
+npm install
+npm run dev
+```
+
+This starts the game server and the game together, and your browser opens **http://localhost:5173**.
+Type a name and click **Join match**.
+
+- **Testing alone:** open a second browser tab at the same address and join again. The second tab goes on the other team.
+- **Friends on the same Wi-Fi:** the terminal prints a `Network:` address like `http://192.168.1.20:5173`. They open that.
+- **Friends anywhere:** put it on Fly.io (below).
+
+While `npm run dev` is running, saving any file reloads the game and restarts the server. Press **Ctrl+C** in the terminal to stop it.
+
+Next time you only need `cd Floorplan`, `git pull`, `npm install` and `npm run dev`.
+(If `git` isn't found, install it from https://git-scm.com, or clone with GitHub Desktop.)
+
+## Put it online with Fly.io
+
+Fly.io runs the game server on the internet so anyone can join at a link like `https://floorplan.fly.dev`.
+The server goes to sleep when nobody is playing, so a small game like this costs little or nothing
+(check Fly.io's current pricing).
+
+**First time (about 10 minutes):**
+
+1. Make an account at https://fly.io (it asks for a card).
+2. Install the Fly command line tool. Mac: `brew install flyctl`. Windows (PowerShell): `iwr https://fly.io/install.ps1 -useb | iex`. Then close and reopen the terminal.
+3. In the `Floorplan` folder, run:
+   ```
+   fly auth login
+   fly apps create floorplan
+   fly deploy --ha=false
+   ```
+   The app is already created as `floorplan`, so skip `fly apps create` if it says the name is yours. To use a different name, change the `app = ...` line at the top of `fly.toml`.
+4. When it finishes it prints your address, for example `https://floorplan.fly.dev`. Send that link to friends.
+
+`--ha=false` matters: the match lives in one server's memory, so there must be exactly one server.
+
+**Deploy automatically every time `main` changes (optional):**
+
+1. Run `fly tokens create deploy` and copy the long token it prints.
+2. On GitHub: the repo, then **Settings → Secrets and variables → Actions → New repository secret**. Name it `FLY_API_TOKEN` and paste the token.
+3. From then on, merging a pull request into `main` updates the live game within a few minutes (see the **Actions** tab).
 
 ## Controls
 
-The screen is split: **left half is Player 1 (Blue)**, **right half is Player 2 (Orange)**.
+| Action | Keyboard + mouse | Gamepad |
+|---|---|---|
+| Move | W A S D | Left stick |
+| Aim | Mouse | Right stick |
+| Fire | Left click | Right trigger |
+| Steady aim (slower, more accurate, longer but narrower view) | Right click (hold) | Left trigger |
+| Reload | R | X / Square |
+| Switch gun | Q | Y / Triangle |
+| Open / close door | E | A / Cross |
 
-| Action | Player 1 (keyboard + mouse) | Player 2 (gamepad) | Player 2 (no gamepad: keys) |
-|---|---|---|---|
-| Move | W A S D | Left stick | I J K L |
-| Aim | Mouse | Right stick | ← / → arrows turn |
-| Fire | Left click | Right trigger | ↑ arrow |
-| Steady aim (slower, more accurate, longer but narrower view) | Right click (hold) | Left trigger | U (hold) |
-| Reload | R | X / Square | ↓ arrow |
-| Switch gun | Q | Y / Triangle | P |
-| Open / close door | E | A / Cross | O |
+Click the game once so it gets your keyboard. For a gamepad, press any button on it after the page loads so the browser notices it.
 
-Other keys: **Backspace** resets the score, **Esc** quits.
+## How a match works
+
+- Up to **four players**. Each new player joins the team with fewer people (Blue or Orange).
+- When a whole team is down, the other team scores and a new round starts 3 seconds later. Dead players spectate and can see everyone.
+- If you join between rounds, you spawn at the start of the next round.
 
 ## How the combat works
 
-- **Slow movement.** You walk at a deliberate pace, slower still while steadying your aim. Your gun also has a maximum turn speed, so you can't snap 180° instantly.
-- **Vision.** You only see inside your vision cone (plus a small circle right around you). Walls, crates and closed doors block vision. Enemies outside your view are hidden on your half of the screen. Gunfire tracers are always visible, so shooting gives away your position.
+- **Slow movement.** You walk at a deliberate pace, slower still while steadying your aim. Your gun has a maximum turn speed, so you can't snap 180° instantly.
+- **Vision.** You only see inside your vision cone (plus a small circle right around you). Walls, crates and closed doors block vision. Enemies you can't see aren't shown (the server doesn't even send them). Gunfire tracers are always visible, so shooting gives away your position.
 - **Accuracy settles.** Moving, turning and shooting make you unsteady; stand still for a moment and your aim settles. The circle at your crosshair shows where your next bullet can land.
 - **Lethal guns.** Everyone has 100 health.
   - **Carbine**: 55 damage (two hits), 8 rounds, 2 s reload.
   - **Marksman rifle**: 100 damage (one hit), 4 rounds, 3 s reload, very inaccurate on the move.
 - **Recoil** kicks your aim sideways each shot and recovers over a fraction of a second.
-- **Rounds.** When a whole team is down, the other team scores and a new round starts 3 seconds later.
-- **Cover.** Grey walls, brown crates and doors block everything. Green-ish counters are **low cover**: they block movement but you can see and shoot over them.
+- **Cover.** Grey walls, brown crates and doors block everything. Green counters are **low cover**: they block movement but you can see and shoot over them.
 
 ## Tuning things (good first edits)
 
-- **Guns**: double-click `weapons/carbine.tres` or `weapons/marksman.tres` in Godot's **FileSystem** panel and change the numbers in the **Inspector** (hover a field to see what it does).
-- **Player speed, turn speed, vision**: open `scenes/player.tscn`, click the **Player** node, change values in the Inspector (or edit the defaults at the top of `scripts/player.gd`).
-- **The map**: open `scenes/room.tscn`. Every wall, crate and door is a node under `Walls` or `Doors`. Drag them in the 2D view, change their **Size** in the Inspector, or select one and press **Ctrl+D** to duplicate it. Tick **Low** on a wall to make it low cover.
-- **Controls**: all key bindings are in `scripts/input_setup.gd`.
+Open the folder in a code editor (VS Code is free: https://code.visualstudio.com). With `npm run dev` running, every save reloads.
+
+- **Guns**: `src/sim/weapons.ts`. Each number has a comment explaining it.
+- **Player speed, turn speed, vision**: `src/sim/tuning.ts`.
+- **The map**: `src/sim/map.ts`. Walls are listed as `wall(x0, y0, x1, y1)` (corner to corner), cover as `box(centerX, centerY, width, height)`. The map is 1600 x 1000 units.
+- **Controls**: `src/client/input.ts`.
 
 ## Project layout
 
 ```
-project.godot            Godot project file (open this)
-scenes/main.tscn         Split screen, cameras, HUD (scripts/main.gd: spawning + rounds)
-scenes/room.tscn         The test building
-scenes/player.tscn       A player
-scripts/player.gd        Movement, shooting, health, line of sight
-scripts/local_input.gd   Turns keyboard/mouse/gamepad into a PlayerInputState
-scripts/viewer_overlay.gd + vision.gd   Fog of war / vision cone drawing
-scripts/wall.gd, door.gd Map pieces
-weapons/*.tres           Gun stats
+index.html              The page: join screen + the canvas the game is drawn on
+src/sim/                The game rules, shared by the server and the browser. No drawing, no keyboard.
+  game.ts               Movement, shooting, health, doors, rounds, line of sight, what each player may see
+  protocol.ts           The messages the browser and server send each other
+  weapons.ts tuning.ts map.ts geometry.ts types.ts
+src/client/             The browser side
+  main.ts               Connects, sends your input, smooths movement, camera
+  net.ts                The WebSocket connection
+  input.ts              Keyboard / mouse / gamepad -> InputState
+  render.ts             Drawing: map, players, fog of war, HUD, scoreboard
+server/index.ts         The game server: runs the match 60 times a second, sends each player 30 updates a second
+Dockerfile, fly.toml    How Fly.io builds and runs it
 ```
 
-## Ready for online play later
+Other commands: `npm run build` checks the code and builds the browser part into `dist/`. `npm start` runs the server
+serving that build on one port (this is what Fly.io runs).
 
-The code is split so Godot's high-level multiplayer can be added without a rewrite:
+## How the online part works
 
-- A player never reads the keyboard directly. `LocalInput` produces a `PlayerInputState` each physics tick and `Player.simulate()` only reads that. Online, each client sends its input state (`to_dict()`) to the server, and the server runs `simulate()`.
-- Outcomes (damage, deaths, doors, scoring) are only decided when `multiplayer.is_server()` is true. That's always true offline, and it becomes the server's job online.
-- Players are spawned from a list in `scripts/main.gd` (`player_setup`), which maps onto a `MultiplayerSpawner` later.
+- Each browser sends its **input** (keys, aim) 60 times a second. It never says "I hit someone"; the **server decides** everything.
+- The server runs the same rules in `src/sim` and sends each player a **snapshot** 30 times a second.
+- **Server-side fog of war:** a snapshot only contains enemies that player can actually see, so nobody can cheat by reading network traffic.
+- Other players are drawn 0.1 s in the past and smoothly blended between snapshots. Your own player uses the newest data.
