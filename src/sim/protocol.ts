@@ -1,4 +1,5 @@
 import type { Player, Tracer } from './game';
+import type { MapDef } from './map';
 import type { InputState } from './types';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
@@ -46,4 +47,5 @@ export type ServerMessage =
   | { t: 'error'; message: string } // e.g. "No lobby with code 47"
   | { t: 'started'; id: number; team: number } // you're in the match now
   | { t: 'left' } // you're back at the menu
+  | { t: 'map'; map: MapDef } // the house you're playing in; sent on joining a match and when a new round brings a new house
   | Snapshot;

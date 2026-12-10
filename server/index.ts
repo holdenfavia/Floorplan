@@ -13,6 +13,8 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { Game, snapshotFor } from '../src/sim/game';
+import { generateHouse, randomSeed } from '../src/sim/housegen';
+import type { MapDef } from '../src/sim/map';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
 import { emptyInput, type InputState } from '../src/sim/types';
 
@@ -43,6 +45,14 @@ interface Lobby {
   members: Client[];
   host: Client;
   game: Game | null; // null until the host starts the match
+  sentMap: MapDef | null; // the house every player in the match has been sent
+}
+
+/** Every round is played in a new, randomly generated house. */
+function newHouse(): MapDef {
+  const map = generateHouse(randomSeed());
+  console.log(`New house (seed ${map.seed})`);
+  return map;
 }
 
 const lobbies = new Map<string, Lobby>(); // code -> lobby
@@ -93,7 +103,7 @@ wss.on('connection', (ws) => {
       const code = freeCode();
       if (!code) { send(ws, { t: 'error', message: 'Every lobby code is in use right now. Try again in a minute.' }); return; }
       client.name = cleanName(msg.name);
-      const lobby: Lobby = { code, members: [], host: client, game: null };
+      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null };
       lobbies.set(code, lobby);
       addToLobby(client, lobby);
       console.log(`${client.name} created lobby ${code} (${lobbies.size} lobbies)`);
@@ -168,10 +178,12 @@ function sendLobby(lobby: Lobby): void {
 }
 
 function startMatch(lobby: Lobby): void {
-  const game = new Game();
+  const game = new Game(newHouse());
   lobby.game = game;
+  lobby.sentMap = game.map;
   for (const m of lobby.members) joinGame(m, game);
   game.resetMatch(); // everyone to their spawn, round 1
+  game.nextMap = newHouse; // from round 2 on, every round gets a new house
   sendLobby(lobby);
   console.log(`Lobby ${lobby.code} started a match with ${lobby.members.length} players`);
 }
@@ -184,6 +196,7 @@ function joinGame(client: Client, game: Game): void {
   client.inputs = [];
   client.last = emptyInput(p.aim);
   send(client.ws, { t: 'started', id: p.id, team: p.team });
+  send(client.ws, { t: 'map', map: game.map });
 }
 
 function queueInput(client: Client, input: InputState): void {
@@ -224,6 +237,11 @@ setInterval(() => {
         inputs.set(c.playerId, next ?? c.last);
       }
       game.step(inputs, TICK);
+      if (game.map !== lobby.sentMap) {
+        // A new round started in a new house: everyone needs it before the next snapshot.
+        lobby.sentMap = game.map;
+        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { t: 'map', map: game.map });
+      }
       if (sendNow) {
         for (const c of lobby.members) if (c.playerId !== null) send(c.ws, snapshotFor(game, c.playerId));
       }

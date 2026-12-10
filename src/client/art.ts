@@ -117,11 +117,17 @@ function bakeMap(map: MapDef): HTMLCanvasElement {
 
   drawYard(ctx, map);
   for (const r of map.indoor) drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 11);
+  // Generated houses: kitchens and bathrooms get tiles, other rooms their own boards.
+  map.rooms?.forEach((r, i) => {
+    if (r.type === 'kitchen' || r.type === 'bathroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, r.type === 'bathroom' ? 22 : 34, 40 + i);
+    else drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 20 + i);
+  });
 
   // Shadows first, so every block sits on top of every shadow.
-  for (const b of map.blocks) drawBlockShadow(ctx, b);
+  for (const b of map.blocks) if (b.kind !== 'window') drawBlockShadow(ctx, b);
   map.blocks.forEach((b, i) => {
-    if (b.kind === 'crate') drawCrate(ctx, b, i);
+    if (b.kind === 'window') drawWindow(ctx, b);
+    else if (b.kind === 'crate') drawCrate(ctx, b, i);
     else if (b.kind === 'low') drawCounter(ctx, b, i);
     else drawWall(ctx, b, i);
   });
@@ -191,6 +197,47 @@ function drawYard(ctx: Ctx, map: MapDef) {
   ctx.setLineDash([]);
 
   grain(ctx, 0, 0, W, H, 0.12, 3);
+}
+
+/** Kitchens and bathrooms: square tiles with grout lines. */
+function drawTileFloor(ctx: Ctx, x: number, y: number, w: number, h: number, tile: number, seed: number) {
+  const r = rng(seed);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  for (let ty = y; ty < y + h; ty += tile) {
+    for (let tx = x; tx < x + w; tx += tile) {
+      const tone = 0.92 + r() * 0.1;
+      ctx.fillStyle = `rgb(${Math.round(168 * tone)},${Math.round(166 * tone)},${Math.round(156 * tone)})`;
+      ctx.fillRect(tx, ty, tile, tile);
+    }
+  }
+  ctx.strokeStyle = 'rgba(40,38,34,0.45)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let tx = x + tile; tx < x + w; tx += tile) { ctx.moveTo(tx, y); ctx.lineTo(tx, y + h); }
+  for (let ty = y + tile; ty < y + h; ty += tile) { ctx.moveTo(x, ty); ctx.lineTo(x + w, ty); }
+  ctx.stroke();
+  blotches(ctx, x, y, w, h, 10, 'rgba(0,0,0,0.08)', 70, seed + 1);
+  grain(ctx, x, y, w, h, 0.06, seed + 2);
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
+  ctx.restore();
+}
+
+/** Glass in an outside wall: a frame with a pale pane down the middle. */
+function drawWindow(ctx: Ctx, b: Block) {
+  ctx.fillStyle = '#3a3c3e';
+  ctx.fillRect(b.x, b.y, b.w, b.h);
+  const horizontal = b.w > b.h;
+  const pane = horizontal ? { x: b.x + 3, y: b.y + b.h / 2 - 3, w: b.w - 6, h: 6 } : { x: b.x + b.w / 2 - 3, y: b.y + 3, w: 6, h: b.h - 6 };
+  ctx.fillStyle = 'rgba(170,215,240,0.85)';
+  ctx.fillRect(pane.x, pane.y, pane.w, pane.h);
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  if (horizontal) ctx.fillRect(pane.x + 4, pane.y + 1, pane.w * 0.3, 1.5);
+  else ctx.fillRect(pane.x + 1, pane.y + 4, 1.5, pane.h * 0.3);
 }
 
 /** Indoors: wooden floorboards of uneven length and tone, with faint grain. */

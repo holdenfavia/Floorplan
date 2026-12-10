@@ -1,3 +1,4 @@
+import type { MapDef } from '../sim/map';
 import type { ClientMessage, LobbyInfo, ServerMessage, Snapshot } from '../sim/protocol';
 import type { InputState } from '../sim/types';
 
@@ -14,6 +15,7 @@ export class Connection {
   onLeft: () => void = () => {};
   onError: (message: string) => void = () => {};
   onClosed: () => void = () => {};
+  onMap: (map: MapDef) => void = () => {};
   readonly ready: Promise<void>;
   private ws: WebSocket;
 
@@ -41,6 +43,8 @@ export class Connection {
         this.myId = -1;
         this.snapshots.length = 0;
         this.onLeft();
+      } else if (msg.t === 'map') {
+        this.onMap(msg.map);
       } else if (msg.t === 'error') {
         this.onError(msg.message);
       } else if (msg.t === 'state') {

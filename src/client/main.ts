@@ -81,6 +81,7 @@ async function connectAndSend(msg: Parameters<Connection['send']>[0]): Promise<v
 }
 
 function wire(c: Connection): void {
+  c.onMap = (map) => game.setMap(map);
   c.onLobby = (lobby) => {
     if (!c.inMatch) show('lobby');
     menuStatus.textContent = '';
