@@ -78,7 +78,11 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): P
   const meNow = latest.s.players.find((p) => p.id === myId);
   if (meNow) {
     const ahead = Math.min(now - latest.at, 100) / 1000;
-    players.push({ ...meNow, x: meNow.x + meNow.vx * ahead, y: meNow.y + meNow.vy * ahead });
+    // Your aim is drawn from your own mouse/stick right away instead of waiting for the server.
+    players.push({
+      ...meNow, x: meNow.x + meNow.vx * ahead, y: meNow.y + meNow.vy * ahead,
+      aim: controller.aim, aimDistance: controller.lastAimDistance,
+    });
   }
 
   const s = latest.s;

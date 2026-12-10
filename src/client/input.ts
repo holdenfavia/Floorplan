@@ -48,6 +48,13 @@ export abstract class PlayerController {
     this.aimAngle = startAngle;
   }
 
+  /** Where you're aiming right now, straight from your mouse or stick. */
+  get aim(): number {
+    return this.aimAngle;
+  }
+
+  lastAimDistance = 200;
+
   resetAim(angle: number): void {
     this.aimAngle = angle;
   }
@@ -69,6 +76,7 @@ export abstract class PlayerController {
     s.swapPressed = b.swap && !this.prev.swap;
     s.interactPressed = b.interact && !this.prev.interact;
     s.aimDistance = this.updateAim(dt, b.steady);
+    this.lastAimDistance = s.aimDistance;
     s.aimAngle = this.aimAngle;
     this.prev = b;
     return s;
