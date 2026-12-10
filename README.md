@@ -35,7 +35,7 @@ Next time you only need `cd Floorplan`, `git pull`, `npm install` and `npm run d
 
 ## Put it online with Fly.io
 
-Fly.io runs the game server on the internet so anyone can join at a link like `https://floorplan-2v2.fly.dev`.
+Fly.io runs the game server on the internet so anyone can join at a link like `https://floorplan.fly.dev`.
 The server goes to sleep when nobody is playing, so a small game like this costs little or nothing
 (check Fly.io's current pricing).
 
@@ -46,11 +46,11 @@ The server goes to sleep when nobody is playing, so a small game like this costs
 3. In the `Floorplan` folder, run:
    ```
    fly auth login
-   fly apps create floorplan-2v2
+   fly apps create floorplan
    fly deploy --ha=false
    ```
-   If `floorplan-2v2` is taken, pick another name (like `floorplan-yourname`), use it in `fly apps create`, and change the `app = ...` line at the top of `fly.toml` to match.
-4. When it finishes it prints your address, for example `https://floorplan-2v2.fly.dev`. Send that link to friends.
+   The app is already created as `floorplan`, so skip `fly apps create` if it says the name is yours. To use a different name, change the `app = ...` line at the top of `fly.toml`.
+4. When it finishes it prints your address, for example `https://floorplan.fly.dev`. Send that link to friends.
 
 `--ha=false` matters: the match lives in one server's memory, so there must be exactly one server.
 
