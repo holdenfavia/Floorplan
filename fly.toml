@@ -1,0 +1,31 @@
+# Fly.io settings. App names are global: if "floorplan-2v2" is taken, pick another name
+# (see README) and change it here.
+app = 'floorplan-2v2'
+primary_region = 'ord' # Chicago
+
+[build]
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # The server sleeps when nobody is connected and wakes up when someone opens the page.
+  auto_stop_machines = 'stop'
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = 'connections'
+    soft_limit = 50
+    hard_limit = 100
+
+  [[http_service.checks]]
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '10s'
+    method = 'GET'
+    path = '/health'
+
+[[vm]]
+  memory = '256mb'
+  cpu_kind = 'shared'
+  cpus = 1

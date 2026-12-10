@@ -1,8 +1,9 @@
 import { angleDiff, castRay, clamp, deg, pushCircleOutOfRect, rayCircle, TAU } from './geometry';
 import { TEST_MAP, type MapDef } from './map';
 import { PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
-import type { InputState, Rect } from './types';
+import { emptyInput, type InputState, type Rect } from './types';
 import { LOADOUT, type Weapon } from './weapons';
+import type { Snapshot } from './protocol';
 
 /** One soldier's full state. Plain data, so it can be sent over the network as JSON later. */
 export interface Player {
@@ -32,8 +33,6 @@ export interface Door extends Rect { open: boolean; startsOpen: boolean }
 
 export interface Tracer { x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number }
 
-export interface PlayerSetup { name: string; team: number }
-
 /** The whole match. step() advances it by one tick using each player's input.
  *  It has no idea about screens, keyboards or the network, so a server can run the exact same code. */
 export class Game {
@@ -47,13 +46,46 @@ export class Game {
   banner = '';
   bannerUntil = 0;
   private restartAt = -1;
-  private roundActive = false;
+  private roundActive = true;
 
-  constructor(setup: PlayerSetup[], map: MapDef = TEST_MAP) {
+  private nextId = 1;
+
+  constructor(map: MapDef = TEST_MAP) {
     this.map = map;
     this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen }));
-    setup.forEach((s, i) => this.players.push(newPlayer(i, s.name, s.team)));
-    this.startRound();
+  }
+
+  /** Adds a player to the team with fewer people. Returns null if the match is full. */
+  addPlayer(name: string, maxPerTeam = 2): Player | null {
+    const counts = [0, 1].map((t) => this.players.filter((p) => p.team === t).length);
+    const team = counts[0] <= counts[1] ? 0 : 1;
+    if (counts[team] >= maxPerTeam) return null;
+    const p = newPlayer(this.nextId++, name, team);
+    this.players.push(p);
+    if (counts[team] === 0 && counts[1 - team] > 0) {
+      this.startRound(); // the first opponent just arrived: start a fresh round
+    } else {
+      this.placeAtSpawn(p, counts[team]);
+      p.alive = this.roundActive; // joining between rounds: you spawn next round
+    }
+    return p;
+  }
+
+  removePlayer(id: number): void {
+    const i = this.players.findIndex((p) => p.id === id);
+    if (i < 0) return;
+    this.players.splice(i, 1);
+    this.checkRoundOver();
+  }
+
+  private teamsPresent(): number {
+    return new Set(this.players.map((p) => p.team)).size;
+  }
+
+  private placeAtSpawn(p: Player, nthOnTeam: number): void {
+    const s = this.map.spawns[p.team % this.map.spawns.length];
+    const offset = nthOnTeam === 0 ? 0 : nthOnTeam % 2 ? 50 : -50;
+    respawn(p, s.x, s.y + offset, s.angle);
   }
 
   weapon(p: Player): Weapon {
@@ -70,11 +102,9 @@ export class Game {
     this.round++;
     const teamCount = new Map<number, number>();
     for (const p of this.players) {
-      // Teammates spawn a little apart from each other.
       const n = teamCount.get(p.team) ?? 0;
       teamCount.set(p.team, n + 1);
-      const s = this.map.spawns[p.team % this.map.spawns.length];
-      respawn(p, s.x, s.y + n * 50 * (n % 2 ? 1 : -1), s.angle);
+      this.placeAtSpawn(p, n); // teammates spawn a little apart
     }
     for (const d of this.doors) d.open = d.startsOpen;
     this.roundActive = true;
@@ -82,9 +112,10 @@ export class Game {
     this.showBanner(`Round ${this.round}`, 1.5);
   }
 
-  step(inputs: InputState[], dt: number): void {
+  /** Advances the match by dt seconds. inputs maps player id -> that player's input this tick. */
+  step(inputs: Map<number, InputState>, dt: number): void {
     this.time += dt;
-    for (let i = 0; i < this.players.length; i++) this.simulatePlayer(this.players[i], inputs[i], dt);
+    for (const p of this.players) this.simulatePlayer(p, inputs.get(p.id) ?? emptyInput(p.aim), dt);
     this.separatePlayers();
     while (this.tracers.length && this.time - this.tracers[0].time > 1) this.tracers.shift();
     if (this.restartAt >= 0 && this.time >= this.restartAt) this.startRound();
@@ -286,7 +317,7 @@ export class Game {
   }
 
   private checkRoundOver(): void {
-    if (!this.roundActive) return;
+    if (!this.roundActive || this.teamsPresent() < 2) return;
     const teamsAlive = new Set(this.players.filter((p) => p.alive).map((p) => p.team));
     if (teamsAlive.size > 1) return;
     this.roundActive = false;
@@ -333,4 +364,24 @@ function respawn(p: Player, x: number, y: number, angle: number): void {
   p.x = x;
   p.y = y;
   p.aim = angle;
+}
+
+/** Builds what `viewerId` is allowed to know. Dead players spectate and see everyone. */
+export function snapshotFor(game: Game, viewerId: number): Snapshot {
+  const viewer = game.players.find((p) => p.id === viewerId);
+  const players = game.players.filter((p) =>
+    !viewer || !viewer.alive || p === viewer || p.team === viewer.team || game.canSee(viewer, p));
+  return {
+    t: 'state',
+    you: viewerId,
+    time: game.time,
+    round: game.round,
+    scores: game.scores,
+    banner: game.banner,
+    bannerUntil: game.bannerUntil,
+    doors: game.doors.map((d) => d.open),
+    players,
+    tracers: game.tracers,
+    roster: game.players.map((p) => ({ id: p.id, name: p.name, team: p.team, alive: p.alive })),
+  };
 }

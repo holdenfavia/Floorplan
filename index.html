@@ -4,15 +4,38 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Floorplan</title>
-    <meta name="claude:search" content="Floorplan, a slow top-down shooter prototype played split screen in the browser. Two players clear a small two-room building with doors and cover, using vision cones that walls block and guns that kill in one or two hits. Placeholder shapes on a dark floor plan." />
+    <meta name="claude:search" content="Floorplan, a slow top-down shooter prototype played online in the browser. Up to four players online, two teams, clear a small two-room building with doors and cover, using vision cones that walls block and guns that kill in one or two hits. Placeholder shapes on a dark floor plan." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2326282b'/%3E%3Ccircle cx='5' cy='11' r='2' fill='%234d8cff'/%3E%3Ccircle cx='11' cy='5' r='2' fill='%23ff8c33'/%3E%3C/svg%3E" />
     <style>
       html, body { margin: 0; height: 100%; background: #141416; overflow: hidden; }
       canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; outline: none; }
+      #join {
+        position: fixed; inset: 0; display: grid; place-content: center; gap: 14px;
+        background: radial-gradient(circle at 50% 40%, #2a2d31, #121214 70%);
+        color: #eef0f2; font: 16px/1.5 system-ui, sans-serif; text-align: center;
+      }
+      #join[hidden] { display: none; }
+      #join h1 { margin: 0; font-size: 44px; letter-spacing: 0.02em; }
+      #join p { margin: 0; color: #a9adb3; max-width: 34em; }
+      #join .row { display: flex; gap: 8px; justify-content: center; }
+      #join input, #join button { font: inherit; font-size: 16px; border-radius: 8px; padding: 10px 14px; min-height: 44px; }
+      #join input { border: 1px solid #555a61; background: #1c1e21; color: inherit; width: 14em; }
+      #join button { border: 0; background: #4d8cff; color: #fff; font-weight: 600; cursor: pointer; }
+      #join input:focus-visible, #join button:focus-visible { outline: 2px solid #ff8c33; outline-offset: 2px; }
+      #status { min-height: 1.5em; color: #ff8c33 !important; }
     </style>
   </head>
   <body>
     <canvas id="game" tabindex="0"></canvas>
+    <form id="join">
+      <h1>Floorplan</h1>
+      <p>Slow, tactical 2v2 room clearing. Up to four players; you're put on the smaller team.</p>
+      <div class="row">
+        <input id="name" maxlength="16" placeholder="Your name" autocomplete="nickname" autofocus />
+        <button type="submit">Join match</button>
+      </div>
+      <p id="status"></p>
+    </form>
     <script type="module" src="/src/client/main.ts"></script>
   </body>
 </html>

@@ -9,8 +9,9 @@ export class RawInput {
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement) return; // typing your name
       this.keys.add(e.code);
-      if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Backspace') e.preventDefault();
+      if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); this.mouseButtons.clear(); });
@@ -74,9 +75,11 @@ export abstract class PlayerController {
   }
 }
 
-/** Player 1: WASD + mouse. */
-export class KeyboardMouseController extends PlayerController {
-  /** Set by main.ts each frame: where the mouse points in the game world, and where this player is. */
+const DEADZONE = 0.25;
+
+/** Keyboard + mouse, or a gamepad if one is plugged in and being used. */
+export class LocalController extends PlayerController {
+  /** Set by main.ts each frame: where the mouse points in the game world, and where you are. */
   mouseWorld = { x: 0, y: 0 };
   playerPos = { x: 0, y: 0 };
 
@@ -86,39 +89,7 @@ export class KeyboardMouseController extends PlayerController {
 
   protected readMove() {
     const k = (c: string) => (this.raw.key(c) ? 1 : 0);
-    return { x: k('KeyD') - k('KeyA'), y: k('KeyS') - k('KeyW') };
-  }
-
-  protected readButtons(): Buttons {
-    return {
-      fire: this.raw.mouseButtons.has(0),
-      steady: this.raw.mouseButtons.has(2),
-      reload: this.raw.key('KeyR'),
-      swap: this.raw.key('KeyQ'),
-      interact: this.raw.key('KeyE'),
-    };
-  }
-
-  protected updateAim(): number {
-    const dx = this.mouseWorld.x - this.playerPos.x, dy = this.mouseWorld.y - this.playerPos.y;
-    const d = Math.hypot(dx, dy);
-    if (d > 4) this.aimAngle = Math.atan2(dy, dx);
-    return d;
-  }
-}
-
-const DEADZONE = 0.25;
-const KEY_TURN_SPEED = 2.6; // radians per second when turning with arrow keys
-
-/** Player 2: any gamepad, or IJKL + arrow keys if there is no gamepad. */
-export class GamepadOrKeysController extends PlayerController {
-  constructor(private raw: RawInput, startAngle: number) {
-    super(startAngle);
-  }
-
-  protected readMove() {
-    const k = (c: string) => (this.raw.key(c) ? 1 : 0);
-    let x = k('KeyL') - k('KeyJ'), y = k('KeyK') - k('KeyI');
+    let x = k('KeyD') - k('KeyA'), y = k('KeyS') - k('KeyW');
     const g = this.raw.gamepad();
     if (g && Math.hypot(g.axes[0] ?? 0, g.axes[1] ?? 0) > DEADZONE) { x = g.axes[0]; y = g.axes[1]; }
     return { x, y };
@@ -128,22 +99,31 @@ export class GamepadOrKeysController extends PlayerController {
     const g = this.raw.gamepad();
     const btn = (i: number) => !!g && (g.buttons[i]?.value ?? 0) > 0.4;
     return {
-      fire: this.raw.key('ArrowUp') || btn(7), // RT
-      steady: this.raw.key('KeyU') || btn(6), // LT
-      reload: this.raw.key('ArrowDown') || btn(2), // X / Square
-      swap: this.raw.key('KeyP') || btn(3), // Y / Triangle
-      interact: this.raw.key('KeyO') || btn(0), // A / Cross
+      fire: this.raw.mouseButtons.has(0) || btn(7), // RT
+      steady: this.raw.mouseButtons.has(2) || btn(6), // LT
+      reload: this.raw.key('KeyR') || btn(2), // X / Square
+      swap: this.raw.key('KeyQ') || btn(3), // Y / Triangle
+      interact: this.raw.key('KeyE') || btn(0), // A / Cross
     };
   }
 
-  protected updateAim(dt: number, steady: boolean): number {
+  private mouseMovedAt = 0;
+  private lastMouse = { x: 0, y: 0 };
+
+  protected updateAim(): number {
+    // Use the right stick while it's pushed; otherwise follow the mouse.
     const g = this.raw.gamepad();
-    if (g) {
-      const ax = g.axes[2] ?? 0, ay = g.axes[3] ?? 0;
-      if (Math.hypot(ax, ay) > 0.3) this.aimAngle = Math.atan2(ay, ax);
+    if (g && Math.hypot(g.axes[2] ?? 0, g.axes[3] ?? 0) > 0.3) {
+      this.aimAngle = Math.atan2(g.axes[3], g.axes[2]);
+      return 260;
     }
-    const turn = (this.raw.key('ArrowRight') ? 1 : 0) - (this.raw.key('ArrowLeft') ? 1 : 0);
-    this.aimAngle += turn * KEY_TURN_SPEED * (steady ? 0.5 : 1) * dt;
-    return 260;
+    if (this.raw.mouseX !== this.lastMouse.x || this.raw.mouseY !== this.lastMouse.y) {
+      this.lastMouse = { x: this.raw.mouseX, y: this.raw.mouseY };
+      this.mouseMovedAt = performance.now();
+    }
+    const dx = this.mouseWorld.x - this.playerPos.x, dy = this.mouseWorld.y - this.playerPos.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 4 && (this.mouseMovedAt > 0 || !g)) this.aimAngle = Math.atan2(dy, dx);
+    return d;
   }
 }

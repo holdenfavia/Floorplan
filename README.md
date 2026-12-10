@@ -1,11 +1,10 @@
 # Floorplan
 
-A slow, grounded, top-down 2v2 room-clearing shooter that runs in the **web browser**.
-It's written in **TypeScript** and drawn with the browser's built-in canvas, so there's no engine to install.
+A slow, grounded, top-down 2v2 room-clearing shooter that you play **online in the web browser**.
+It's written in **TypeScript**: the browser draws the game, and a small **Node.js game server** runs the match.
 
-Right now it's a **combat prototype**: one test building, two players on one computer (split screen),
-vision cones that walls block, and guns that kill in one or two hits. It's for tuning how fights *feel*
-before adding online play. All the art is placeholder shapes.
+Right now it's a **combat prototype**: one test building, up to four players (two teams), vision cones
+that walls block, and guns that kill in one or two hits. All the art is placeholder shapes.
 
 ---
 
@@ -22,51 +21,79 @@ npm install
 npm run dev
 ```
 
-Your browser opens the game at **http://localhost:5173**. Click the game once so it gets your keyboard.
-While `npm run dev` is running, saving any file reloads the game instantly. Press **Ctrl+C** in the terminal to stop it.
+This starts the game server and the game together, and your browser opens **http://localhost:5173**.
+Type a name and click **Join match**.
 
-Next time you only need:
+- **Testing alone:** open a second browser tab at the same address and join again. The second tab goes on the other team.
+- **Friends on the same Wi-Fi:** the terminal prints a `Network:` address like `http://192.168.1.20:5173`. They open that.
+- **Friends anywhere:** put it on Fly.io (below).
 
-```
-cd Floorplan
-git pull
-npm run dev
-```
+While `npm run dev` is running, saving any file reloads the game and restarts the server. Press **Ctrl+C** in the terminal to stop it.
 
-(If you already cloned the repo before, skip `git clone` and start from `cd Floorplan` + `git pull`.
-If `git` isn't found, install it from https://git-scm.com, or clone with GitHub Desktop instead.)
+Next time you only need `cd Floorplan`, `git pull`, `npm install` and `npm run dev`.
+(If `git` isn't found, install it from https://git-scm.com, or clone with GitHub Desktop.)
+
+## Put it online with Fly.io
+
+Fly.io runs the game server on the internet so anyone can join at a link like `https://floorplan-2v2.fly.dev`.
+The server goes to sleep when nobody is playing, so a small game like this costs little or nothing
+(check Fly.io's current pricing).
+
+**First time (about 10 minutes):**
+
+1. Make an account at https://fly.io (it asks for a card).
+2. Install the Fly command line tool. Mac: `brew install flyctl`. Windows (PowerShell): `iwr https://fly.io/install.ps1 -useb | iex`. Then close and reopen the terminal.
+3. In the `Floorplan` folder, run:
+   ```
+   fly auth login
+   fly apps create floorplan-2v2
+   fly deploy --ha=false
+   ```
+   If `floorplan-2v2` is taken, pick another name (like `floorplan-yourname`), use it in `fly apps create`, and change the `app = ...` line at the top of `fly.toml` to match.
+4. When it finishes it prints your address, for example `https://floorplan-2v2.fly.dev`. Send that link to friends.
+
+`--ha=false` matters: the match lives in one server's memory, so there must be exactly one server.
+
+**Deploy automatically every time `main` changes (optional):**
+
+1. Run `fly tokens create deploy` and copy the long token it prints.
+2. On GitHub: the repo, then **Settings → Secrets and variables → Actions → New repository secret**. Name it `FLY_API_TOKEN` and paste the token.
+3. From then on, merging a pull request into `main` updates the live game within a few minutes (see the **Actions** tab).
 
 ## Controls
 
-The screen is split: **left half is Player 1 (Blue)**, **right half is Player 2 (Orange)**.
+| Action | Keyboard + mouse | Gamepad |
+|---|---|---|
+| Move | W A S D | Left stick |
+| Aim | Mouse | Right stick |
+| Fire | Left click | Right trigger |
+| Steady aim (slower, more accurate, longer but narrower view) | Right click (hold) | Left trigger |
+| Reload | R | X / Square |
+| Switch gun | Q | Y / Triangle |
+| Open / close door | E | A / Cross |
 
-| Action | Player 1 (keyboard + mouse) | Player 2 (gamepad) | Player 2 (no gamepad: keys) |
-|---|---|---|---|
-| Move | W A S D | Left stick | I J K L |
-| Aim | Mouse | Right stick | Left / Right arrows turn |
-| Fire | Left click | Right trigger | Up arrow |
-| Steady aim (slower, more accurate, longer but narrower view) | Right click (hold) | Left trigger | U (hold) |
-| Reload | R | X / Square | Down arrow |
-| Switch gun | Q | Y / Triangle | P |
-| Open / close door | E | A / Cross | O |
+Click the game once so it gets your keyboard. For a gamepad, press any button on it after the page loads so the browser notices it.
 
-**Backspace** resets the score. For a gamepad, press any button on it after the page loads so the browser notices it.
+## How a match works
+
+- Up to **four players**. Each new player joins the team with fewer people (Blue or Orange).
+- When a whole team is down, the other team scores and a new round starts 3 seconds later. Dead players spectate and can see everyone.
+- If you join between rounds, you spawn at the start of the next round.
 
 ## How the combat works
 
 - **Slow movement.** You walk at a deliberate pace, slower still while steadying your aim. Your gun has a maximum turn speed, so you can't snap 180° instantly.
-- **Vision.** You only see inside your vision cone (plus a small circle right around you). Walls, crates and closed doors block vision. Enemies you can't see are hidden on your half of the screen. Gunfire tracers are always visible, so shooting gives away your position.
+- **Vision.** You only see inside your vision cone (plus a small circle right around you). Walls, crates and closed doors block vision. Enemies you can't see aren't shown (the server doesn't even send them). Gunfire tracers are always visible, so shooting gives away your position.
 - **Accuracy settles.** Moving, turning and shooting make you unsteady; stand still for a moment and your aim settles. The circle at your crosshair shows where your next bullet can land.
 - **Lethal guns.** Everyone has 100 health.
   - **Carbine**: 55 damage (two hits), 8 rounds, 2 s reload.
   - **Marksman rifle**: 100 damage (one hit), 4 rounds, 3 s reload, very inaccurate on the move.
 - **Recoil** kicks your aim sideways each shot and recovers over a fraction of a second.
-- **Rounds.** When a whole team is down, the other team scores and a new round starts 3 seconds later.
 - **Cover.** Grey walls, brown crates and doors block everything. Green counters are **low cover**: they block movement but you can see and shoot over them.
 
 ## Tuning things (good first edits)
 
-Open the folder in a code editor (VS Code is free: https://code.visualstudio.com). With `npm run dev` running, every save reloads the game.
+Open the folder in a code editor (VS Code is free: https://code.visualstudio.com). With `npm run dev` running, every save reloads.
 
 - **Guns**: `src/sim/weapons.ts`. Each number has a comment explaining it.
 - **Player speed, turn speed, vision**: `src/sim/tuning.ts`.
@@ -76,21 +103,26 @@ Open the folder in a code editor (VS Code is free: https://code.visualstudio.com
 ## Project layout
 
 ```
-index.html              The page that holds the game
-src/sim/                The game rules: no drawing, no keyboard. A server can run this same code.
-  game.ts               Movement, shooting, health, doors, rounds, line of sight
+index.html              The page: join screen + the canvas the game is drawn on
+src/sim/                The game rules, shared by the server and the browser. No drawing, no keyboard.
+  game.ts               Movement, shooting, health, doors, rounds, line of sight, what each player may see
+  protocol.ts           The messages the browser and server send each other
   weapons.ts tuning.ts map.ts geometry.ts types.ts
 src/client/             The browser side
-  main.ts               Split screen, cameras, the game loop
+  main.ts               Connects, sends your input, smooths movement, camera
+  net.ts                The WebSocket connection
   input.ts              Keyboard / mouse / gamepad -> InputState
-  render.ts             Drawing: map, players, fog of war, HUD
+  render.ts             Drawing: map, players, fog of war, HUD, scoreboard
+server/index.ts         The game server: runs the match 60 times a second, sends each player 30 updates a second
+Dockerfile, fly.toml    How Fly.io builds and runs it
 ```
 
-Other commands: `npm run build` checks the types and makes a finished version in `dist/` that any static web host can serve.
-`npm run typecheck` only checks for code mistakes.
+Other commands: `npm run build` checks the code and builds the browser part into `dist/`. `npm start` runs the server
+serving that build on one port (this is what Fly.io runs).
 
-## Ready for online play later
+## How the online part works
 
-- The rules in `src/sim` never touch the keyboard or screen. Each tick they get one `InputState` per player and advance the game by a fixed 1/60 s.
-- Online, each browser sends its `InputState` to a Node.js server over a WebSocket. The server runs the same `Game` code (it's the only one that decides hits and deaths) and sends the state back.
-- Everything in `Game` is plain data, so it can be sent as JSON.
+- Each browser sends its **input** (keys, aim) 60 times a second. It never says "I hit someone"; the **server decides** everything.
+- The server runs the same rules in `src/sim` and sends each player a **snapshot** 30 times a second.
+- **Server-side fog of war:** a snapshot only contains enemies that player can actually see, so nobody can cheat by reading network traffic.
+- Other players are drawn 0.1 s in the past and smoothly blended between snapshots. Your own player uses the newest data.
