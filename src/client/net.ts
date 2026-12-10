@@ -1,38 +1,52 @@
 import type { MapDef } from '../sim/map';
-import type { ClientMessage, ServerMessage, Snapshot } from '../sim/protocol';
+import type { ClientMessage, LobbyInfo, ServerMessage, Snapshot } from '../sim/protocol';
 import type { InputState } from '../sim/types';
 
 export interface ReceivedSnapshot { at: number; s: Snapshot } // at = performance.now() when it arrived
 
-/** The connection to the game server. */
+/** The connection to the game server. Opens once, then carries the menu, the lobby and the match. */
 export class Connection {
-  myId = -1;
+  myId = -1; // your player id in the match (-1 until the match starts)
   team = -1;
-  lanAddresses: string[] = [];
+  lobby: LobbyInfo | null = null;
   readonly snapshots: ReceivedSnapshot[] = [];
-  onStatus: (status: 'connected' | 'full' | 'closed') => void = () => {};
+  onLobby: (lobby: LobbyInfo) => void = () => {};
+  onStarted: () => void = () => {};
+  onLeft: () => void = () => {};
+  onError: (message: string) => void = () => {};
+  onClosed: () => void = () => {};
   onMap: (map: MapDef) => void = () => {};
+  readonly ready: Promise<void>;
   private ws: WebSocket;
-  private full = false;
 
-  constructor(name: string) {
+  constructor() {
     // The server lives at /ws on the same address as the page (the dev server forwards it).
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
     this.ws = new WebSocket(url);
-    this.ws.onopen = () => this.send({ t: 'join', name });
-    this.ws.onclose = () => { if (!this.full) this.onStatus('closed'); };
+    this.ready = new Promise((resolve, reject) => {
+      this.ws.onopen = () => resolve();
+      this.ws.onerror = () => reject(new Error('Could not reach the game server'));
+    });
+    this.ws.onclose = () => this.onClosed();
     this.ws.onmessage = (e) => {
       const msg = JSON.parse(e.data) as ServerMessage;
-      if (msg.t === 'welcome') {
+      if (msg.t === 'lobby') {
+        this.lobby = msg;
+        this.onLobby(msg);
+      } else if (msg.t === 'started') {
         this.myId = msg.id;
         this.team = msg.team;
-        this.lanAddresses = msg.lanAddresses;
-        this.onStatus('connected');
-      } else if (msg.t === 'full') {
-        this.full = true;
-        this.onStatus('full');
+        this.snapshots.length = 0;
+        this.onStarted();
+      } else if (msg.t === 'left') {
+        this.lobby = null;
+        this.myId = -1;
+        this.snapshots.length = 0;
+        this.onLeft();
       } else if (msg.t === 'map') {
         this.onMap(msg.map);
+      } else if (msg.t === 'error') {
+        this.onError(msg.message);
       } else if (msg.t === 'state') {
         this.snapshots.push({ at: performance.now(), s: msg });
         if (this.snapshots.length > 30) this.snapshots.shift();
@@ -40,11 +54,19 @@ export class Connection {
     };
   }
 
-  sendInput(input: InputState): void {
-    this.send({ t: 'input', input });
+  get open(): boolean {
+    return this.ws.readyState === WebSocket.OPEN;
   }
 
-  private send(msg: ClientMessage): void {
+  get inMatch(): boolean {
+    return this.myId >= 0;
+  }
+
+  send(msg: ClientMessage): void {
     if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+
+  sendInput(input: InputState): void {
+    this.send({ t: 'input', input });
   }
 }

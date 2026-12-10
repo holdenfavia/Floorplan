@@ -12,13 +12,27 @@ const TICK = 1 / 60;
 const INTERP_DELAY = 100; // ms
 const WORLD_HEIGHT_ON_SCREEN = 900;
 const CAMERA_LOOKAHEAD = 110;
-const HINT = 'WASD move · Mouse aim · Left click fire · Right click steady aim · R reload · Q swap gun · E door   (gamepad works too)';
+const HINT = 'Esc menu · WASD move · Mouse aim · Left click fire · Right click steady aim · R reload · Q swap gun · E door   (gamepad works too)';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
-const joinPanel = document.getElementById('join') as HTMLFormElement;
-const nameInput = document.getElementById('name') as HTMLInputElement;
-const statusText = document.getElementById('status') as HTMLParagraphElement;
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const menu = $<HTMLFormElement>('menu');
+const nameInput = $<HTMLInputElement>('name');
+const codeInput = $<HTMLInputElement>('code-input');
+const createButton = $<HTMLButtonElement>('create');
+const menuStatus = $<HTMLParagraphElement>('menu-status');
+
+const lobbyScreen = $<HTMLDivElement>('lobby');
+const lobbyCode = $<HTMLDivElement>('lobby-code');
+const invite = $<HTMLParagraphElement>('invite');
+const teamLists = [$<HTMLUListElement>('team-0'), $<HTMLUListElement>('team-1')];
+const switchButton = $<HTMLButtonElement>('switch-team');
+const startButton = $<HTMLButtonElement>('start');
+const lobbyStatus = $<HTMLParagraphElement>('lobby-status');
+
+const pauseScreen = $<HTMLDivElement>('pause');
 
 const raw = new RawInput(canvas);
 const controller = new LocalController(raw, 0);
@@ -30,24 +44,111 @@ let lastRound = -1;
 let accumulator = 0;
 let lastTime = performance.now();
 
+// --- Screens -------------------------------------------------------------------------
+
+type Screen = 'menu' | 'lobby' | 'game';
+function show(screen: Screen): void {
+  menu.hidden = screen !== 'menu';
+  lobbyScreen.hidden = screen !== 'lobby';
+  pauseScreen.hidden = true;
+  if (screen === 'game') canvas.focus();
+}
+
 nameInput.value = localStorage.getItem('floorplan-name') ?? '';
-joinPanel.addEventListener('submit', (e) => {
-  e.preventDefault();
+// A link like floorplan.fly.dev/?code=47 fills in the code for you.
+codeInput.value = new URLSearchParams(location.search).get('code')?.replace(/\D/g, '').slice(0, 2) ?? '';
+codeInput.addEventListener('input', () => { codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 2); });
+
+function playerName(): string {
   const name = nameInput.value.trim() || 'Player';
   try { localStorage.setItem('floorplan-name', name); } catch { /* private mode */ }
-  statusText.textContent = 'Connecting...';
-  conn = new Connection(name);
-  conn.onMap = (map) => game.setMap(map);
-  conn.onStatus = (status) => {
-    if (status === 'connected') { joinPanel.hidden = true; canvas.focus(); }
-    else {
-      joinPanel.hidden = false;
-      statusText.textContent = status === 'full'
-        ? 'The match is full (2 vs 2). Try again later.'
-        : 'Disconnected from the server. Is it running? (npm run dev)';
+  return name;
+}
+
+/** Opens the connection to the server (once), then sends msg. */
+async function connectAndSend(msg: Parameters<Connection['send']>[0]): Promise<void> {
+  menuStatus.textContent = 'Connecting...';
+  if (!conn || !conn.open) {
+    conn = new Connection();
+    wire(conn);
+    try { await conn.ready; } catch {
+      menuStatus.textContent = 'Could not reach the game server. Is it running? (npm run dev)';
       conn = null;
+      return;
     }
+  }
+  conn.send(msg);
+}
+
+function wire(c: Connection): void {
+  c.onMap = (map) => game.setMap(map);
+  c.onLobby = (lobby) => {
+    if (!c.inMatch) show('lobby');
+    menuStatus.textContent = '';
+    lobbyCode.textContent = lobby.code;
+    $<HTMLSpanElement>('pause-code').textContent = lobby.code;
+    const link = `${location.origin}/?code=${lobby.code}`;
+    invite.replaceChildren('Friends type this code on the menu, or send them this link:', document.createElement('br'), link);
+    const iAmHost = lobby.host === lobby.you;
+    const me = lobby.members.find((m) => m.id === lobby.you);
+    for (const team of [0, 1]) {
+      const list = teamLists[team];
+      list.replaceChildren();
+      const members = lobby.members.filter((m) => m.team === team);
+      for (const m of members) {
+        const li = document.createElement('li');
+        li.textContent = m.name + (m.id === lobby.host ? '  (host)' : '') + (m.id === lobby.you ? '  (you)' : '');
+        list.append(li);
+      }
+      for (let i = members.length; i < 2; i++) {
+        const li = document.createElement('li');
+        li.className = 'empty';
+        li.textContent = 'open slot';
+        list.append(li);
+      }
+    }
+    const other = me ? 1 - me.team : 0;
+    switchButton.disabled = lobby.members.filter((m) => m.team === other).length >= 2;
+    startButton.hidden = !iAmHost;
+    lobbyStatus.textContent = iAmHost
+      ? (lobby.members.length < 2 ? 'You can start alone to look around, or wait for friends.' : '')
+      : 'Waiting for the host to start the match...';
   };
+  c.onStarted = () => { lastRound = -1; show('game'); };
+  c.onLeft = () => show('menu');
+  c.onError = (message) => { menuStatus.textContent = message; };
+  c.onClosed = () => {
+    if (conn !== c) return;
+    conn = null;
+    show('menu');
+    menuStatus.textContent = 'Disconnected from the server.';
+  };
+}
+
+createButton.addEventListener('click', () => {
+  void connectAndSend({ t: 'create', name: playerName() });
+});
+menu.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const code = codeInput.value.trim();
+  if (code.length !== 2) { menuStatus.textContent = 'Enter the 2-digit lobby code your friend sees.'; codeInput.focus(); return; }
+  void connectAndSend({ t: 'join', name: playerName(), code });
+});
+
+switchButton.addEventListener('click', () => {
+  const lobby = conn?.lobby;
+  const me = lobby?.members.find((m) => m.id === lobby.you);
+  if (me) conn!.send({ t: 'team', team: 1 - me.team });
+});
+startButton.addEventListener('click', () => conn?.send({ t: 'start' }));
+$('leave').addEventListener('click', () => conn?.send({ t: 'leave' }));
+$('resume').addEventListener('click', () => { pauseScreen.hidden = true; canvas.focus(); });
+$('quit').addEventListener('click', () => conn?.send({ t: 'leave' }));
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && conn?.inMatch) {
+    pauseScreen.hidden = !pauseScreen.hidden;
+    if (pauseScreen.hidden) canvas.focus();
+  }
 });
 
 function layout(): void {
@@ -79,7 +180,11 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): P
   const meNow = latest.s.players.find((p) => p.id === myId);
   if (meNow) {
     const ahead = Math.min(now - latest.at, 100) / 1000;
-    players.push({ ...meNow, x: meNow.x + meNow.vx * ahead, y: meNow.y + meNow.vy * ahead });
+    // Your aim is drawn from your own mouse/stick right away instead of waiting for the server.
+    players.push({
+      ...meNow, x: meNow.x + meNow.vx * ahead, y: meNow.y + meNow.vy * ahead,
+      aim: controller.aim, aimDistance: controller.lastAimDistance,
+    });
   }
 
   const s = latest.s;
@@ -103,9 +208,10 @@ function frame(now: number): void {
   ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
 
   const snaps = conn?.snapshots ?? [];
-  const me = conn && snaps.length ? applySnapshots(snaps, conn.myId, now) : undefined;
+  const me = conn?.inMatch && snaps.length ? applySnapshots(snaps, conn.myId, now) : undefined;
 
   if (conn && me) {
+    if (!pauseScreen.hidden) raw.keys.clear(); // don't walk while the Esc menu is open
     // Send input at a steady 60 per second.
     controller.mouseWorld = screenToWorld(view, raw.mouseX, raw.mouseY);
     controller.playerPos = { x: me.x, y: me.y };

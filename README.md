@@ -3,7 +3,7 @@
 A slow, grounded, top-down 2v2 room-clearing shooter that you play **online in the web browser**.
 It's written in **TypeScript**: the browser draws the game, and a small **Node.js game server** runs the match.
 
-Right now it's a **combat prototype**: every round is played in a new, randomly generated house, up to four players (two teams), vision cones
+Right now it's a **combat prototype**: lobbies with 2-digit codes, up to four players per lobby (two teams), a new randomly generated house every round, vision cones
 that walls block, and guns that kill in one or two hits. All the art is placeholder shapes.
 
 ---
@@ -22,9 +22,12 @@ npm run dev
 ```
 
 This starts the game server and the game together, and your browser opens **http://localhost:5173**.
-Type a name and click **Join match**.
+Type a name and click **Create lobby**. You get a **2-digit lobby code** (like `47`).
+Friends type that code on the menu and click **Join lobby** (or open the link the lobby screen shows).
+Pick teams with **Switch team**, then the host clicks **Start match**. Press **Esc** in a match to leave.
+Every lobby plays its own separate match, and a code is freed as soon as everyone leaves its lobby.
 
-- **Testing alone:** open a second browser tab at the same address and join again. The second tab goes on the other team.
+- **Testing alone:** open a second browser tab at the same address and join your own code. Put that tab on the other team.
 - **Friends on the same Wi-Fi:** the terminal prints a `Network:` address like `http://192.168.1.20:5173`. They open that.
 - **Friends anywhere:** put it on Fly.io (below).
 
@@ -97,7 +100,7 @@ Open the folder in a code editor (VS Code is free: https://code.visualstudio.com
 
 - **Guns**: `src/sim/weapons.ts`. Each number has a comment explaining it.
 - **Player speed, turn speed, vision**: `src/sim/tuning.ts`.
-- **Random houses**: `src/sim/housegen.ts`. The server makes a new house from a random number (the seed) every round and prints the seed. Room sizes, which furniture each room gets (`ROOM_ITEMS`) and the yard are all near the top of each section. Windows block walking but not seeing or shooting; tall furniture blocks seeing, low furniture doesn't.
+- **Random houses**: `src/sim/housegen.ts`. The server makes a new house from a random number (the seed) every round and prints the seed. Room sizes, the furniture each room gets (`ROOM_ITEMS`) and the yard are all in there. Windows block walking but not seeing or shooting; tall furniture blocks seeing, low furniture doesn't.
 - **The old hand-made test map**: `src/sim/map.ts` (also where the map format is described).
 - **Controls**: `src/client/input.ts`.
 
