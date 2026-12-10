@@ -1,0 +1,178 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/room.gd" id="1_room"]
+[ext_resource type="Script" path="res://scripts/wall.gd" id="2_wall"]
+[ext_resource type="Script" path="res://scripts/door.gd" id="3_door"]
+
+[node name="Room" type="Node2D"]
+script = ExtResource("1_room")
+
+[node name="Walls" type="Node2D" parent="."]
+
+[node name="OuterTop" type="StaticBody2D" parent="Walls"]
+position = Vector2(800, 12)
+script = ExtResource("2_wall")
+size = Vector2(1600, 24)
+
+[node name="OuterBottom" type="StaticBody2D" parent="Walls"]
+position = Vector2(800, 988)
+script = ExtResource("2_wall")
+size = Vector2(1600, 24)
+
+[node name="OuterLeft" type="StaticBody2D" parent="Walls"]
+position = Vector2(12, 500)
+script = ExtResource("2_wall")
+size = Vector2(24, 952)
+
+[node name="OuterRight" type="StaticBody2D" parent="Walls"]
+position = Vector2(1588, 500)
+script = ExtResource("2_wall")
+size = Vector2(24, 952)
+
+[node name="BuildingWestA" type="StaticBody2D" parent="Walls"]
+position = Vector2(508, 390)
+script = ExtResource("2_wall")
+size = Vector2(16, 340)
+
+[node name="BuildingWestB" type="StaticBody2D" parent="Walls"]
+position = Vector2(508, 710)
+script = ExtResource("2_wall")
+size = Vector2(16, 140)
+
+[node name="BuildingEastA" type="StaticBody2D" parent="Walls"]
+position = Vector2(1092, 290)
+script = ExtResource("2_wall")
+size = Vector2(16, 140)
+
+[node name="BuildingEastB" type="StaticBody2D" parent="Walls"]
+position = Vector2(1092, 610)
+script = ExtResource("2_wall")
+size = Vector2(16, 340)
+
+[node name="BuildingNorthA" type="StaticBody2D" parent="Walls"]
+position = Vector2(568, 228)
+script = ExtResource("2_wall")
+size = Vector2(104, 16)
+
+[node name="BuildingNorthB" type="StaticBody2D" parent="Walls"]
+position = Vector2(887, 228)
+script = ExtResource("2_wall")
+size = Vector2(394, 16)
+
+[node name="BuildingSouthA" type="StaticBody2D" parent="Walls"]
+position = Vector2(713, 772)
+script = ExtResource("2_wall")
+size = Vector2(394, 16)
+
+[node name="BuildingSouthB" type="StaticBody2D" parent="Walls"]
+position = Vector2(1032, 772)
+script = ExtResource("2_wall")
+size = Vector2(104, 16)
+
+[node name="InteriorA" type="StaticBody2D" parent="Walls"]
+position = Vector2(800, 348)
+script = ExtResource("2_wall")
+size = Vector2(16, 224)
+
+[node name="InteriorB" type="StaticBody2D" parent="Walls"]
+position = Vector2(800, 652)
+script = ExtResource("2_wall")
+size = Vector2(16, 224)
+
+[node name="CrateNW" type="StaticBody2D" parent="Walls"]
+position = Vector2(260, 330)
+script = ExtResource("2_wall")
+size = Vector2(60, 60)
+color = Color(0.5, 0.4, 0.28, 1)
+
+[node name="CrateSE" type="StaticBody2D" parent="Walls"]
+position = Vector2(1340, 670)
+script = ExtResource("2_wall")
+size = Vector2(60, 60)
+color = Color(0.5, 0.4, 0.28, 1)
+
+[node name="CrateSW" type="StaticBody2D" parent="Walls"]
+position = Vector2(300, 720)
+script = ExtResource("2_wall")
+size = Vector2(60, 60)
+color = Color(0.5, 0.4, 0.28, 1)
+
+[node name="CrateNE" type="StaticBody2D" parent="Walls"]
+position = Vector2(1300, 280)
+script = ExtResource("2_wall")
+size = Vector2(60, 60)
+color = Color(0.5, 0.4, 0.28, 1)
+
+[node name="CrateW" type="StaticBody2D" parent="Walls"]
+position = Vector2(420, 500)
+script = ExtResource("2_wall")
+size = Vector2(50, 50)
+color = Color(0.5, 0.4, 0.28, 1)
+
+[node name="CrateE" type="StaticBody2D" parent="Walls"]
+position = Vector2(1180, 500)
+script = ExtResource("2_wall")
+size = Vector2(50, 50)
+color = Color(0.5, 0.4, 0.28, 1)
+
+[node name="BarrierN" type="StaticBody2D" parent="Walls"]
+position = Vector2(800, 120)
+script = ExtResource("2_wall")
+size = Vector2(160, 30)
+color = Color(0.5, 0.4, 0.28, 1)
+
+[node name="BarrierS" type="StaticBody2D" parent="Walls"]
+position = Vector2(800, 880)
+script = ExtResource("2_wall")
+size = Vector2(160, 30)
+color = Color(0.5, 0.4, 0.28, 1)
+
+[node name="PillarW" type="StaticBody2D" parent="Walls"]
+position = Vector2(140, 300)
+script = ExtResource("2_wall")
+size = Vector2(40, 120)
+
+[node name="PillarE" type="StaticBody2D" parent="Walls"]
+position = Vector2(1460, 700)
+script = ExtResource("2_wall")
+size = Vector2(40, 120)
+
+[node name="CounterWest" type="StaticBody2D" parent="Walls"]
+position = Vector2(650, 330)
+script = ExtResource("2_wall")
+size = Vector2(120, 24)
+color = Color(0.4, 0.45, 0.4, 1)
+low = true
+
+[node name="CounterEast" type="StaticBody2D" parent="Walls"]
+position = Vector2(950, 670)
+script = ExtResource("2_wall")
+size = Vector2(120, 24)
+color = Color(0.4, 0.45, 0.4, 1)
+low = true
+
+[node name="Doors" type="Node2D" parent="."]
+
+[node name="DoorWest" type="StaticBody2D" parent="Doors"]
+position = Vector2(508, 600)
+script = ExtResource("3_door")
+size = Vector2(16, 80)
+
+[node name="DoorEast" type="StaticBody2D" parent="Doors"]
+position = Vector2(1092, 400)
+script = ExtResource("3_door")
+size = Vector2(16, 80)
+
+[node name="DoorMiddle" type="StaticBody2D" parent="Doors"]
+position = Vector2(800, 500)
+script = ExtResource("3_door")
+size = Vector2(16, 80)
+
+[node name="Spawns" type="Node2D" parent="."]
+
+[node name="BlueSpawn" type="Marker2D" parent="Spawns"]
+position = Vector2(110, 500)
+
+[node name="OrangeSpawn" type="Marker2D" parent="Spawns"]
+position = Vector2(1490, 500)
+rotation = 3.14159

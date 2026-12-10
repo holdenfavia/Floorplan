@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="Script" path="res://scripts/weapon_data.gd" id="1_wd"]
+
+[resource]
+script = ExtResource("1_wd")
+display_name = "Marksman rifle"
+damage = 100.0
+max_range = 2000.0
+automatic = false
+fire_interval = 1.0
+magazine_size = 4
+reload_time = 3.0
+equip_time = 0.8
+base_spread_deg = 0.3
+max_extra_spread_deg = 16.0
+settle_time = 0.9
+move_instability = 1.0
+turn_instability = 0.5
+shot_instability = 0.8
+steady_spread_multiplier = 0.35
+recoil_kick_deg = 4.0
+recoil_recovery_deg_per_sec = 8.0

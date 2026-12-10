@@ -1,0 +1,40 @@
+; Engine configuration file.
+; Open this file from the Godot Project Manager (Import) to open the project.
+
+config_version=5
+
+[application]
+
+config/name="Floorplan"
+config/description="Slow, grounded top-down 2v2 room-clearing prototype."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.5", "GL Compatibility")
+config/icon="res://icon.svg"
+
+[autoload]
+
+InputSetup="*res://scripts/input_setup.gd"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+
+[layer_names]
+
+2d_physics/layer_1="walls"
+2d_physics/layer_2="players"
+2d_physics/layer_3="low_cover"
+2d_render/layer_1="world"
+2d_render/layer_2="view_1_only"
+2d_render/layer_3="view_2_only"
+2d_render/layer_4="player_1"
+2d_render/layer_5="player_2"
+2d_render/layer_6="player_3"
+2d_render/layer_7="player_4"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.08, 0.08, 0.09, 1)
