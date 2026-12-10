@@ -4,8 +4,24 @@ import type { InputState } from './types';
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
 
 export type ClientMessage =
-  | { t: 'join'; name: string }
+  | { t: 'create'; name: string } // make a new lobby and get its code
+  | { t: 'join'; name: string; code: string } // join a friend's lobby by its 2-digit code
+  | { t: 'team'; team: number } // switch to the other team while in the lobby
+  | { t: 'start' } // host only: start the match
+  | { t: 'leave' } // go back to the menu
   | { t: 'input'; input: InputState };
+
+export interface LobbyMember { id: number; name: string; team: number }
+
+/** Everything the lobby screen shows. Sent whenever anything about the lobby changes. */
+export interface LobbyInfo {
+  t: 'lobby';
+  code: string;
+  you: number;
+  host: number;
+  members: LobbyMember[];
+  playing: boolean; // a match is running in this lobby
+}
 
 export interface RosterEntry { id: number; name: string; team: number; alive: boolean }
 
@@ -26,6 +42,8 @@ export interface Snapshot {
 }
 
 export type ServerMessage =
-  | { t: 'welcome'; id: number; team: number; lanAddresses: string[] }
-  | { t: 'full' }
+  | LobbyInfo
+  | { t: 'error'; message: string } // e.g. "No lobby with code 47"
+  | { t: 'started'; id: number; team: number } // you're in the match now
+  | { t: 'left' } // you're back at the menu
   | Snapshot;

@@ -4,38 +4,85 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Floorplan</title>
-    <meta name="claude:search" content="Floorplan, a slow top-down shooter prototype played online in the browser. Up to four players online, two teams, clear a small two-room building with doors and cover, using vision cones that walls block and guns that kill in one or two hits. Placeholder shapes on a dark floor plan." />
+    <meta name="claude:search" content="Floorplan, a slow top-down shooter prototype played online in the browser. Players create a lobby with a 2-digit code that friends enter to join; up to four players, two teams, clear a small two-room building with doors and cover, using vision cones that walls block and guns that kill in one or two hits. Placeholder shapes on a dark floor plan." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2326282b'/%3E%3Ccircle cx='5' cy='11' r='2' fill='%234d8cff'/%3E%3Ccircle cx='11' cy='5' r='2' fill='%23ff8c33'/%3E%3C/svg%3E" />
     <style>
       html, body { margin: 0; height: 100%; background: #141416; overflow: hidden; }
       canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; outline: none; }
-      #join {
-        position: fixed; inset: 0; display: grid; place-content: center; gap: 14px;
+      .screen {
+        position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
         background: radial-gradient(circle at 50% 40%, #2a2d31, #121214 70%);
         color: #eef0f2; font: 16px/1.5 system-ui, sans-serif; text-align: center;
       }
-      #join[hidden] { display: none; }
-      #join h1 { margin: 0; font-size: 44px; letter-spacing: 0.02em; }
-      #join p { margin: 0; color: #a9adb3; max-width: 34em; }
-      #join .row { display: flex; gap: 8px; justify-content: center; }
-      #join input, #join button { font: inherit; font-size: 16px; border-radius: 8px; padding: 10px 14px; min-height: 44px; }
-      #join input { border: 1px solid #555a61; background: #1c1e21; color: inherit; width: 14em; }
-      #join button { border: 0; background: #4d8cff; color: #fff; font-weight: 600; cursor: pointer; }
-      #join input:focus-visible, #join button:focus-visible { outline: 2px solid #ff8c33; outline-offset: 2px; }
-      #status { min-height: 1.5em; color: #ff8c33 !important; }
+      .screen[hidden] { display: none; }
+      .screen.dim { background: rgba(10, 10, 12, 0.75); }
+      .screen h1 { margin: 0; font-size: 44px; letter-spacing: 0.02em; }
+      .screen h2 { margin: 0; font-size: 22px; }
+      .screen p { margin: 0; color: #a9adb3; max-width: 34em; }
+      .row { display: flex; gap: 8px; justify-content: center; align-items: center; }
+      .screen input, .screen button { font: inherit; font-size: 16px; border-radius: 8px; padding: 10px 14px; min-height: 44px; }
+      .screen input { border: 1px solid #555a61; background: #1c1e21; color: inherit; width: 14em; }
+      .screen button { border: 0; background: #4d8cff; color: #fff; font-weight: 600; cursor: pointer; }
+      .screen button.quiet { background: #33363b; }
+      .screen button:disabled { background: #33363b; color: #7d8187; cursor: default; }
+      .screen input:focus-visible, .screen button:focus-visible { outline: 2px solid #ff8c33; outline-offset: 2px; }
+      #code-input { width: 4.5em; text-align: center; letter-spacing: 0.2em; }
+      .or { color: #6f747a !important; font-size: 14px; }
+      .status { min-height: 1.5em; color: #ff8c33 !important; }
+      .code { font-size: 72px; font-weight: 700; line-height: 1; letter-spacing: 0.08em; color: #fff; }
+      .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 6px 0; }
+      .team { background: #1c1e21; border-radius: 10px; padding: 12px 18px; min-width: 12em; text-align: left; }
+      .team h3 { margin: 0 0 6px; font-size: 16px; }
+      .team ul { margin: 0; padding: 0; list-style: none; min-height: 3.2em; }
+      .team li { color: #eef0f2; }
+      .team li.empty { color: #6f747a; }
+      .team-0 h3 { color: #4d8cff; }
+      .team-1 h3 { color: #ff8c33; }
+      #invite { font-size: 14px; }
     </style>
   </head>
   <body>
     <canvas id="game" tabindex="0"></canvas>
-    <form id="join">
+    <!-- Menu: pick a name, then create a lobby or join one with a friend's code -->
+    <form id="menu" class="screen">
       <h1>Floorplan</h1>
-      <p>Slow, tactical 2v2 room clearing. Up to four players; you're put on the smaller team.</p>
+      <p>Slow, tactical 2v2 room clearing.</p>
+      <input id="name" maxlength="16" placeholder="Your name" autocomplete="nickname" autofocus />
+      <button type="button" id="create">Create lobby</button>
+      <p class="or">or join a friend's lobby</p>
       <div class="row">
-        <input id="name" maxlength="16" placeholder="Your name" autocomplete="nickname" autofocus />
-        <button type="submit">Join match</button>
+        <input id="code-input" maxlength="2" inputmode="numeric" pattern="[0-9]*" placeholder="00" autocomplete="off" aria-label="Lobby code" />
+        <button type="submit" id="join">Join lobby</button>
       </div>
-      <p id="status"></p>
+      <p class="status" id="menu-status"></p>
     </form>
+
+    <!-- Lobby: shows the code, who's on which team, and lets the host start -->
+    <div id="lobby" class="screen" hidden>
+      <p>Lobby code</p>
+      <div class="code" id="lobby-code">--</div>
+      <p id="invite">Friends enter this code on the menu.</p>
+      <div class="teams">
+        <div class="team team-0"><h3>Blue</h3><ul id="team-0"></ul></div>
+        <div class="team team-1"><h3>Orange</h3><ul id="team-1"></ul></div>
+      </div>
+      <div class="row">
+        <button type="button" class="quiet" id="switch-team">Switch team</button>
+        <button type="button" id="start">Start match</button>
+        <button type="button" class="quiet" id="leave">Leave</button>
+      </div>
+      <p class="status" id="lobby-status"></p>
+    </div>
+
+    <!-- In a match: Esc opens this -->
+    <div id="pause" class="screen dim" hidden>
+      <h2>Lobby <span id="pause-code"></span></h2>
+      <div class="row">
+        <button type="button" id="resume">Keep playing</button>
+        <button type="button" class="quiet" id="quit">Leave match</button>
+      </div>
+    </div>
+
     <script type="module" src="/src/client/main.ts"></script>
   </body>
 </html>
