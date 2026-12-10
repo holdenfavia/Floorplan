@@ -1,7 +1,7 @@
 # Fly.io settings. App names are global: to use a different app, change the name
 # (see README) and change it here.
 app = 'floorplan'
-primary_region = 'ord' # Chicago
+primary_region = 'iad' # Ashburn, Virginia
 
 [build]
 
