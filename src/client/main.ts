@@ -37,6 +37,7 @@ joinPanel.addEventListener('submit', (e) => {
   try { localStorage.setItem('floorplan-name', name); } catch { /* private mode */ }
   statusText.textContent = 'Connecting...';
   conn = new Connection(name);
+  conn.onMap = (map) => game.setMap(map);
   conn.onStatus = (status) => {
     if (status === 'connected') { joinPanel.hidden = true; canvas.focus(); }
     else {

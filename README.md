@@ -3,7 +3,7 @@
 A slow, grounded, top-down 2v2 room-clearing shooter that you play **online in the web browser**.
 It's written in **TypeScript**: the browser draws the game, and a small **Node.js game server** runs the match.
 
-Right now it's a **combat prototype**: one test building, up to four players (two teams), vision cones
+Right now it's a **combat prototype**: every round is played in a new, randomly generated house, up to four players (two teams), vision cones
 that walls block, and guns that kill in one or two hits. All the art is placeholder shapes.
 
 ---
@@ -97,7 +97,8 @@ Open the folder in a code editor (VS Code is free: https://code.visualstudio.com
 
 - **Guns**: `src/sim/weapons.ts`. Each number has a comment explaining it.
 - **Player speed, turn speed, vision**: `src/sim/tuning.ts`.
-- **The map**: `src/sim/map.ts`. Walls are listed as `wall(x0, y0, x1, y1)` (corner to corner), cover as `box(centerX, centerY, width, height)`. The map is 1600 x 1000 units.
+- **Random houses**: `src/sim/housegen.ts`. The server makes a new house from a random number (the seed) every round and prints the seed. Room sizes, which furniture each room gets (`ROOM_ITEMS`) and the yard are all near the top of each section. Windows block walking but not seeing or shooting; tall furniture blocks seeing, low furniture doesn't.
+- **The old hand-made test map**: `src/sim/map.ts` (also where the map format is described).
 - **Controls**: `src/client/input.ts`.
 
 ## Project layout
@@ -107,6 +108,7 @@ index.html              The page: join screen + the canvas the game is drawn on
 src/sim/                The game rules, shared by the server and the browser. No drawing, no keyboard.
   game.ts               Movement, shooting, health, doors, rounds, line of sight, what each player may see
   protocol.ts           The messages the browser and server send each other
+  housegen.ts           Random house generator (rooms, hallway, doors, windows, furniture, yard, spawns)
   weapons.ts tuning.ts map.ts geometry.ts types.ts
 src/client/             The browser side
   main.ts               Connects, sends your input, smooths movement, camera

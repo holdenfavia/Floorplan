@@ -1,4 +1,5 @@
 import type { Player, Tracer } from './game';
+import type { MapDef } from './map';
 import type { InputState } from './types';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
@@ -28,4 +29,5 @@ export interface Snapshot {
 export type ServerMessage =
   | { t: 'welcome'; id: number; team: number; lanAddresses: string[] }
   | { t: 'full' }
+  | { t: 'map'; map: MapDef } // sent when you join and whenever a new round brings a new house
   | Snapshot;

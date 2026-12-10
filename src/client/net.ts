@@ -1,3 +1,4 @@
+import type { MapDef } from '../sim/map';
 import type { ClientMessage, ServerMessage, Snapshot } from '../sim/protocol';
 import type { InputState } from '../sim/types';
 
@@ -10,6 +11,7 @@ export class Connection {
   lanAddresses: string[] = [];
   readonly snapshots: ReceivedSnapshot[] = [];
   onStatus: (status: 'connected' | 'full' | 'closed') => void = () => {};
+  onMap: (map: MapDef) => void = () => {};
   private ws: WebSocket;
   private full = false;
 
@@ -29,6 +31,8 @@ export class Connection {
       } else if (msg.t === 'full') {
         this.full = true;
         this.onStatus('full');
+      } else if (msg.t === 'map') {
+        this.onMap(msg.map);
       } else if (msg.t === 'state') {
         this.snapshots.push({ at: performance.now(), s: msg });
         if (this.snapshots.length > 30) this.snapshots.shift();

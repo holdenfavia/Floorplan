@@ -1,19 +1,32 @@
 import type { Rect } from './types';
 
-/** wall: blocks movement, bullets and vision. crate: same, drawn brown.
- *  low: waist-high cover, blocks movement only (you can see and shoot over it). */
-export type BlockKind = 'wall' | 'crate' | 'low';
-export interface Block extends Rect { kind: BlockKind }
+/** wall: blocks movement, bullets and vision. crate: tall furniture or objects, same rules as a wall.
+ *  low: waist-high cover, blocks movement only (you can see and shoot over it).
+ *  window: glass in an outside wall, blocks movement only (you can see and shoot through it). */
+export type BlockKind = 'wall' | 'crate' | 'low' | 'window';
+/** name says what the block is ("bed", "fridge", "car"...) so the renderer can draw it nicely. */
+export interface Block extends Rect { kind: BlockKind; name?: string }
 export interface DoorDef extends Rect { startsOpen: boolean }
 export interface Spawn { x: number; y: number; angle: number }
 
+export type RoomType = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' | 'hallway';
+/** The floor area of one room, inside its walls. */
+export interface Room extends Rect { type: RoomType }
+
 export interface MapDef {
+  seed?: number; // generated maps: the same seed always makes the same house
   width: number;
   height: number;
   indoor: Rect[]; // drawn with a different floor colour
+  rooms?: Room[]; // generated maps: each room's floor, for drawing different floors
   blocks: Block[];
   doors: DoorDef[];
   spawns: Spawn[]; // one per team
+}
+
+/** True if this kind of block stops vision and bullets. */
+export function blocksSight(kind: BlockKind): boolean {
+  return kind === 'wall' || kind === 'crate';
 }
 
 // Helpers so the layout below reads like a floor plan.

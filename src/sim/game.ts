@@ -1,5 +1,5 @@
 import { angleDiff, castRay, clamp, deg, pushCircleOutOfRect, rayCircle, TAU } from './geometry';
-import { TEST_MAP, type MapDef } from './map';
+import { blocksSight, TEST_MAP, type MapDef } from './map';
 import { PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect } from './types';
 import { LOADOUT, type Weapon } from './weapons';
@@ -36,9 +36,11 @@ export interface Tracer { x1: number; y1: number; x2: number; y2: number; hitPla
 /** The whole match. step() advances it by one tick using each player's input.
  *  It has no idea about screens, keyboards or the network, so a server can run the exact same code. */
 export class Game {
-  readonly map: MapDef;
+  map: MapDef;
   readonly players: Player[] = [];
-  readonly doors: Door[];
+  doors: Door[];
+  /** If set, called at the start of every round to get a fresh map (the server uses this for random houses). */
+  nextMap: ((round: number) => MapDef) | null = null;
   readonly tracers: Tracer[] = [];
   scores = [0, 0];
   round = 0;
@@ -51,6 +53,12 @@ export class Game {
   private nextId = 1;
 
   constructor(map: MapDef = TEST_MAP) {
+    this.map = map;
+    this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen }));
+  }
+
+  /** Swaps in a different map. Doors go back to how the new map starts. */
+  setMap(map: MapDef): void {
     this.map = map;
     this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen }));
   }
@@ -100,6 +108,7 @@ export class Game {
 
   startRound(): void {
     this.round++;
+    if (this.nextMap) this.setMap(this.nextMap(this.round));
     const teamCount = new Map<number, number>();
     for (const p of this.players) {
       const n = teamCount.get(p.team) ?? 0;
@@ -125,7 +134,7 @@ export class Game {
 
   /** Walls, crates and closed doors: block vision and bullets. */
   sightBlockers(): Rect[] {
-    const out: Rect[] = this.map.blocks.filter((b) => b.kind !== 'low');
+    const out: Rect[] = this.map.blocks.filter((b) => blocksSight(b.kind));
     for (const d of this.doors) if (!d.open) out.push(d);
     return out;
   }

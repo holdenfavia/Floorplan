@@ -7,6 +7,9 @@ export interface View { x: number; y: number; w: number; h: number; scale: numbe
 const TEAM_COLORS = ['#4d8cff', '#ff8c33'];
 const FLOOR = '#33363a';
 const INDOOR = '#403a33';
+const ROOM_FLOORS: Record<string, string> = {
+  living: '#463d33', kitchen: '#3c4246', bedroom: '#433a3e', bathroom: '#3a4548', study: '#403f33', hallway: '#3d3a35',
+};
 const FOG = 'rgba(5, 5, 9, 0.8)';
 const TRACER_TIME = 0.08;
 const IMPACT_TIME = 0.4;
@@ -54,6 +57,10 @@ function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
   ctx.fillRect(0, 0, m.width, m.height);
   ctx.fillStyle = INDOOR;
   for (const r of m.indoor) ctx.fillRect(r.x, r.y, r.w, r.h);
+  for (const r of m.rooms ?? []) {
+    ctx.fillStyle = ROOM_FLOORS[r.type] ?? INDOOR;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+  }
   ctx.strokeStyle = 'rgba(255,255,255,0.04)';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -62,6 +69,18 @@ function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
   ctx.stroke();
 
   for (const b of m.blocks) {
+    if (b.kind === 'window') {
+      // Glass: you can see and shoot through it, but not walk through.
+      ctx.fillStyle = 'rgba(150,205,255,0.55)';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(220,240,255,0.8)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (b.w > b.h) { ctx.moveTo(b.x, b.y + b.h / 2); ctx.lineTo(b.x + b.w, b.y + b.h / 2); }
+      else { ctx.moveTo(b.x + b.w / 2, b.y); ctx.lineTo(b.x + b.w / 2, b.y + b.h); }
+      ctx.stroke();
+      continue;
+    }
     const fill = b.kind === 'crate' ? '#806647' : b.kind === 'low' ? '#5a665a' : '#8c9199';
     ctx.fillStyle = fill;
     ctx.fillRect(b.x, b.y, b.w, b.h);

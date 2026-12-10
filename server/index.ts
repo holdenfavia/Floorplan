@@ -11,6 +11,8 @@ import { networkInterfaces } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { Game, snapshotFor } from '../src/sim/game';
+import { generateHouse, randomSeed } from '../src/sim/housegen';
+import type { MapDef } from '../src/sim/map';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
 import { emptyInput, type InputState } from '../src/sim/types';
 
@@ -20,7 +22,15 @@ const SEND_EVERY = 2; // send state every 2nd tick: 30 updates per second
 const MAX_QUEUED_INPUTS = 6;
 const DIST = join(process.cwd(), 'dist');
 
-const game = new Game();
+// Every round is played in a new, randomly generated house.
+function newHouse(): MapDef {
+  const map = generateHouse(randomSeed());
+  console.log(`New house (seed ${map.seed})`);
+  return map;
+}
+const game = new Game(newHouse());
+game.nextMap = newHouse;
+let sentMap: MapDef = game.map; // the map every joined player has been sent
 
 /** One connected browser. */
 interface Client {
@@ -75,6 +85,7 @@ wss.on('connection', (ws) => {
       client.playerId = p.id;
       client.last = emptyInput(p.aim);
       send(ws, { t: 'welcome', id: p.id, team: p.team, lanAddresses: lanAddresses() });
+      send(ws, { t: 'map', map: game.map });
       console.log(`${name} joined team ${p.team === 0 ? 'Blue' : 'Orange'} (${game.players.length} players)`);
     } else if (msg.t === 'input' && client.playerId !== null && msg.input) {
       client.inputs.push(msg.input);
@@ -120,6 +131,11 @@ setInterval(() => {
       inputs.set(c.playerId, next ?? c.last);
     }
     game.step(inputs, TICK);
+    if (game.map !== sentMap) {
+      // A new round started in a new house: everyone needs it before the next snapshot.
+      sentMap = game.map;
+      for (const c of clients) if (c.playerId !== null) send(c.ws, { t: 'map', map: game.map });
+    }
     if (++tickCount % SEND_EVERY === 0) {
       for (const c of clients) if (c.playerId !== null) send(c.ws, snapshotFor(game, c.playerId));
     }
