@@ -208,7 +208,7 @@ export class Game {
     p.aimDistance = inp.aimDistance;
 
     // Turn toward the aim, no faster than the max turn speed.
-    const maxStep = deg(PLAYER.maxTurnSpeedDeg) * dt;
+    const maxStep = PLAYER.maxTurnSpeedDeg > 0 ? deg(PLAYER.maxTurnSpeedDeg) * dt : Infinity;
     const turn = clamp(angleDiff(p.aim, inp.aimAngle), -maxStep, maxStep);
     p.aim = (p.aim + turn) % TAU;
 
