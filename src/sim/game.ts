@@ -55,10 +55,10 @@ export class Game {
     this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen }));
   }
 
-  /** Adds a player to the team with fewer people. Returns null if the match is full. */
-  addPlayer(name: string, maxPerTeam = 2): Player | null {
+  /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
+  addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number): Player | null {
     const counts = [0, 1].map((t) => this.players.filter((p) => p.team === t).length);
-    const team = counts[0] <= counts[1] ? 0 : 1;
+    const team = wantedTeam ?? (counts[0] <= counts[1] ? 0 : 1);
     if (counts[team] >= maxPerTeam) return null;
     const p = newPlayer(this.nextId++, name, team);
     this.players.push(p);
