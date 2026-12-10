@@ -1,18 +1,12 @@
 import type { Game, Player } from '../sim/game';
 import type { RosterEntry } from '../sim/protocol';
 import { PLAYER, TEAM_NAMES } from '../sim/tuning';
+import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects } from './art';
 
 export interface View { x: number; y: number; w: number; h: number; scale: number; camX: number; camY: number }
 
 const TEAM_COLORS = ['#4d8cff', '#ff8c33'];
-const FLOOR = '#33363a';
-const INDOOR = '#403a33';
-const ROOM_FLOORS: Record<string, string> = {
-  living: '#463d33', kitchen: '#3c4246', bedroom: '#433a3e', bathroom: '#3a4548', study: '#403f33', hallway: '#3d3a35',
-};
-const FOG = 'rgba(5, 5, 9, 0.8)';
-const TRACER_TIME = 0.08;
-const IMPACT_TIME = 0.4;
+const FOG = 'rgba(6, 8, 12, 0.78)';
 
 /** World position to screen position inside a view. */
 export function worldToScreen(v: View, x: number, y: number) {
@@ -52,111 +46,35 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
 }
 
 function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
-  const m = game.map;
-  ctx.fillStyle = FLOOR;
-  ctx.fillRect(0, 0, m.width, m.height);
-  ctx.fillStyle = INDOOR;
-  for (const r of m.indoor) ctx.fillRect(r.x, r.y, r.w, r.h);
-  for (const r of m.rooms ?? []) {
-    ctx.fillStyle = ROOM_FLOORS[r.type] ?? INDOOR;
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-  }
-  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = 50; x < m.width; x += 50) { ctx.moveTo(x, 0); ctx.lineTo(x, m.height); }
-  for (let y = 50; y < m.height; y += 50) { ctx.moveTo(0, y); ctx.lineTo(m.width, y); }
-  ctx.stroke();
-
-  for (const b of m.blocks) {
-    if (b.kind === 'window') {
-      // Glass: you can see and shoot through it, but not walk through.
-      ctx.fillStyle = 'rgba(150,205,255,0.55)';
-      ctx.fillRect(b.x, b.y, b.w, b.h);
-      ctx.strokeStyle = 'rgba(220,240,255,0.8)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      if (b.w > b.h) { ctx.moveTo(b.x, b.y + b.h / 2); ctx.lineTo(b.x + b.w, b.y + b.h / 2); }
-      else { ctx.moveTo(b.x + b.w / 2, b.y); ctx.lineTo(b.x + b.w / 2, b.y + b.h); }
-      ctx.stroke();
-      continue;
-    }
-    const fill = b.kind === 'crate' ? '#806647' : b.kind === 'low' ? '#5a665a' : '#8c9199';
-    ctx.fillStyle = fill;
-    ctx.fillRect(b.x, b.y, b.w, b.h);
-    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-    ctx.lineWidth = 2;
-    if (b.kind === 'low') {
-      ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-      ctx.strokeRect(b.x + 4, b.y + 4, b.w - 8, b.h - 8);
-    } else ctx.strokeRect(b.x, b.y, b.w, b.h);
-  }
-  for (const d of game.doors) {
-    if (d.open) {
-      ctx.strokeStyle = 'rgba(160,115,70,0.45)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(d.x, d.y, d.w, d.h);
-    } else {
-      ctx.fillStyle = '#8c6138';
-      ctx.fillRect(d.x, d.y, d.w, d.h);
-      ctx.strokeStyle = '#4d331a';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(d.x, d.y, d.w, d.h);
-    }
-  }
+  drawMapArt(ctx, game.map);
+  drawShotDecals(ctx, game.tracers, game.round);
+  for (const d of game.doors) drawDoorArt(ctx, d);
 }
 
 function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {
-  for (const t of game.tracers) {
-    const age = game.time - t.time;
-    const lineA = 1 - age / TRACER_TIME;
-    if (lineA > 0) {
-      ctx.strokeStyle = `rgba(255,235,150,${lineA})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(t.x1, t.y1); ctx.lineTo(t.x2, t.y2); ctx.stroke();
-      circle(ctx, t.x1, t.y1, 6, `rgba(255,200,100,${lineA})`);
-    }
-    const impA = 1 - age / IMPACT_TIME;
-    if (impA > 0) circle(ctx, t.x2, t.y2, t.hitPlayer ? 5 : 3, t.hitPlayer ? `rgba(255,64,50,${impA})` : `rgba(230,215,180,${impA})`);
-  }
+  drawShotEffects(ctx, game.tracers, game.time);
 }
 
 function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   const r = PLAYER.radius;
-  const color = TEAM_COLORS[p.team % TEAM_COLORS.length];
-  if (!p.alive) {
-    circle(ctx, p.x, p.y, r, '#222');
-    ctx.strokeStyle = '#c33';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(p.x - 8, p.y - 8); ctx.lineTo(p.x + 8, p.y + 8);
-    ctx.moveTo(p.x - 8, p.y + 8); ctx.lineTo(p.x + 8, p.y - 8);
-    ctx.stroke();
-    return;
-  }
-  const a = p.aim + p.recoil;
-  ctx.strokeStyle = '#1f1f1f';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(p.x + Math.cos(a) * 4, p.y + Math.sin(a) * 4);
-  ctx.lineTo(p.x + Math.cos(a) * (r + 16), p.y + Math.sin(a) * (r + 16));
-  ctx.stroke();
-  circle(ctx, p.x, p.y, r, p.hitFlash > 0 ? '#fff' : color);
-  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.stroke();
+  drawPlayerArt(ctx, p, p.weaponIndex);
+  if (!p.alive) return;
 
   // Reload / weapon switch progress ring.
   const w = game.weapon(p);
   const progress = p.reloadLeft > 0 ? 1 - p.reloadLeft / w.reloadTime : p.equipLeft > 0 ? 1 - p.equipLeft / w.equipTime : -1;
   if (progress >= 0) {
     ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-    ctx.beginPath(); ctx.arc(p.x, p.y, r + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress); ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress); ctx.stroke();
   }
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
   ctx.font = '13px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(p.name, p.x, p.y - r - 9);
+  ctx.shadowColor = 'black';
+  ctx.shadowBlur = 3;
+  ctx.fillText(p.name, p.x, p.y - r - 11);
+  ctx.shadowBlur = 0;
 }
 
 /** Darkens everything outside the vision polygon: a huge rectangle with the polygon cut out of it. */
