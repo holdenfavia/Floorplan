@@ -9,9 +9,15 @@ export interface Block extends Rect { kind: BlockKind; name?: string }
 export interface DoorDef extends Rect { startsOpen: boolean }
 export interface Spawn { x: number; y: number; angle: number }
 
-export type RoomType = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' | 'hallway';
+export type RoomType = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' | 'hallway' | 'concrete';
 /** The floor area of one room, inside its walls. */
 export interface Room extends Rect { type: RoomType }
+
+/** Training range ground: painted under everything else, in order. */
+export type GroundKind = 'grass' | 'mown' | 'path' | 'gravel' | 'concrete' | 'dirt';
+export interface Ground extends Rect { kind: GroundKind }
+/** Words painted on the ground, e.g. "25 m" on the firing range. */
+export interface Label { x: number; y: number; text: string; size?: number }
 
 export interface MapDef {
   seed?: number; // generated maps: the same seed always makes the same house
@@ -22,6 +28,9 @@ export interface MapDef {
   blocks: Block[];
   doors: DoorDef[];
   spawns: Spawn[]; // one per team
+  outdoor?: 'yard' | 'grass'; // what the ground outside looks like (default: concrete yard)
+  ground?: Ground[]; // training range: grass, paths, gravel...
+  labels?: Label[];
 }
 
 /** True if this kind of block stops vision and bullets. */

@@ -8,6 +8,7 @@ export interface ReceivedSnapshot { at: number; s: Snapshot } // at = performanc
 export class Connection {
   myId = -1; // your player id in the match (-1 until the match starts)
   team = -1;
+  training = false; // playing the training range
   lobby: LobbyInfo | null = null;
   readonly snapshots: ReceivedSnapshot[] = [];
   onLobby: (lobby: LobbyInfo) => void = () => {};
@@ -36,11 +37,13 @@ export class Connection {
       } else if (msg.t === 'started') {
         this.myId = msg.id;
         this.team = msg.team;
+        this.training = !!msg.training;
         this.snapshots.length = 0;
         this.onStarted();
       } else if (msg.t === 'left') {
         this.lobby = null;
         this.myId = -1;
+        this.training = false;
         this.snapshots.length = 0;
         this.onLeft();
       } else if (msg.t === 'map') {

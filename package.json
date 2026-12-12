@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx tests/gear.test.ts"
+    "test": "tsx tests/gear.test.ts && tsx tests/training.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
