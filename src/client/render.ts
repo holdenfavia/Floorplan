@@ -84,42 +84,17 @@ function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void 
   ctx.shadowBlur = 0;
 }
 
-// The fog is drawn on a small canvas (1/FOG_SCALE size) and blurred, which feathers its edge cheaply.
-const FOG_SCALE = 4;
-const FOG_FEATHER = 4; // blur radius in small-canvas pixels (about 16 screen pixels)
-let fogCanvas: HTMLCanvasElement | null = null;
-
-/** Darkens everything outside the vision polygon, with a soft feathered edge. */
+/** Darkens everything outside the vision polygon: a huge rectangle with the polygon cut out of it. */
 function drawFog(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View): void {
   const poly = game.visionPolygon(viewer);
-  const w = Math.ceil(ctx.canvas.width / FOG_SCALE), h = Math.ceil(ctx.canvas.height / FOG_SCALE);
-  if (!fogCanvas) fogCanvas = document.createElement('canvas');
-  if (fogCanvas.width !== w || fogCanvas.height !== h) { fogCanvas.width = w; fogCanvas.height = h; }
-  const f = fogCanvas.getContext('2d')!;
-  f.setTransform(1, 0, 0, 1, 0, 0);
-  f.globalCompositeOperation = 'source-over';
-  f.filter = 'none';
-  f.clearRect(0, 0, w, h);
-  f.fillStyle = FOG;
-  f.fillRect(0, 0, w, h);
-  // Same world-to-pixel mapping as the main canvas, shrunk to the small canvas.
-  const m = ctx.getTransform();
-  f.setTransform(m.a / FOG_SCALE, m.b / FOG_SCALE, m.c / FOG_SCALE, m.d / FOG_SCALE, m.e / FOG_SCALE, m.f / FOG_SCALE);
-  // Cut the vision polygon out, blurred so the edge fades.
-  f.globalCompositeOperation = 'destination-out';
-  f.filter = `blur(${FOG_FEATHER}px)`;
-  f.beginPath();
-  f.moveTo(poly[0].x, poly[0].y);
-  for (const pt of poly) f.lineTo(pt.x, pt.y);
-  f.closePath();
-  f.fillStyle = '#000';
-  f.fill();
-
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(fogCanvas, 0, 0, w * FOG_SCALE, h * FOG_SCALE);
-  ctx.restore();
+  const big = Math.max(v.w, v.h) / v.scale + 2000;
+  ctx.beginPath();
+  ctx.rect(v.camX - big, v.camY - big, big * 2, big * 2);
+  ctx.moveTo(poly[0].x, poly[0].y);
+  for (const pt of poly) ctx.lineTo(pt.x, pt.y);
+  ctx.closePath();
+  ctx.fillStyle = FOG;
+  ctx.fill('evenodd');
 }
 
 /** Two faint lines show the cone of fire; the circle at the crosshair is where bullets can land. */
