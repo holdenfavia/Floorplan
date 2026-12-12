@@ -1,7 +1,7 @@
 import { Game, type Player } from '../sim/game';
 import { angleDiff } from '../sim/geometry';
 import { LocalController, RawInput } from './input';
-import { LoadoutPicker, loadoutLabel, savedLoadout } from './loadout';
+import { kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
 import { Connection, type ReceivedSnapshot } from './net';
 import { drawRoster, drawView, screenToWorld, type View } from './render';
 
@@ -13,7 +13,7 @@ const TICK = 1 / 60;
 const INTERP_DELAY = 100; // ms
 const WORLD_HEIGHT_ON_SCREEN = 900;
 const CAMERA_LOOKAHEAD = 110;
-const HINT = 'Esc menu & change guns · WASD move · Mouse aim · Left click fire · Right click steady aim (double barrel: fire both) · R reload · Q swap gun · E door   (gamepad works too)';
+const HINT = 'Esc menu & loadout · WASD move · Mouse aim · Left click fire · Right click steady aim (double barrel: fire both) · R reload · Q swap gun · E door · G grenade · F gadget   (gamepad works too)';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -34,16 +34,38 @@ const startButton = $<HTMLButtonElement>('start');
 const lobbyStatus = $<HTMLParagraphElement>('lobby-status');
 
 const pauseScreen = $<HTMLDivElement>('pause');
+const loadoutScreen = $<HTMLDivElement>('loadout-screen');
 
-// The gun picker appears twice: in the lobby, and in the Esc menu during a match.
-function sendLoadout(l: Parameters<LoadoutPicker['set']>[0]): void {
-  pickers.forEach((p) => p.set(l));
-  conn?.send({ t: 'loadout', loadout: l });
+// --- Loadout ---------------------------------------------------------------------------
+// One loadout screen, opened from the menu, the lobby or the Esc menu. Done goes back.
+
+const picker = new LoadoutPicker($('loadout-picker'), (k) => { showKit(k); sendKit(k); }, savedKit());
+function sendKit(k: Kit): void {
+  conn?.send({ t: 'loadout', loadout: k.guns, gear: k.gear });
 }
-const pickers = [
-  new LoadoutPicker($('lobby-loadout'), sendLoadout, savedLoadout()),
-  new LoadoutPicker($('pause-loadout'), sendLoadout, savedLoadout()),
-];
+function showKit(k: Kit): void {
+  for (const id of ['menu-kit', 'lobby-kit', 'pause-kit']) $(id).textContent = kitLabel(k.guns, k.gear);
+}
+showKit(picker.value);
+
+let loadoutReturn: HTMLElement | null = null; // the screen to go back to
+function openLoadout(from: HTMLElement): void {
+  loadoutReturn = from;
+  from.hidden = true;
+  loadoutScreen.classList.toggle('dim', from === pauseScreen); // over the match: see-through
+  loadoutScreen.hidden = false;
+  $<HTMLButtonElement>('loadout-done').focus();
+}
+function closeLoadout(): void {
+  loadoutScreen.hidden = true;
+  if (loadoutReturn) loadoutReturn.hidden = false;
+  else if (conn?.inMatch) canvas.focus(); // the match started while you were picking: straight back in
+  loadoutReturn = null;
+}
+$('menu-loadout').addEventListener('click', () => openLoadout(menu));
+$('lobby-loadout').addEventListener('click', () => openLoadout(lobbyScreen));
+$('pause-loadout').addEventListener('click', () => openLoadout(pauseScreen));
+$('loadout-done').addEventListener('click', closeLoadout);
 
 const raw = new RawInput(canvas);
 const controller = new LocalController(raw, 0);
@@ -62,6 +84,13 @@ function show(screen: Screen): void {
   menu.hidden = screen !== 'menu';
   lobbyScreen.hidden = screen !== 'lobby';
   pauseScreen.hidden = true;
+  if (loadoutScreen.hidden === false) {
+    // Something moved us on (e.g. the match started): leave the loadout open, but come back to the new screen.
+    loadoutReturn = screen === 'menu' ? menu : screen === 'lobby' ? lobbyScreen : null;
+    loadoutScreen.classList.toggle('dim', screen === 'game');
+    if (loadoutReturn) loadoutReturn.hidden = true;
+    return;
+  }
   if (screen === 'game') canvas.focus();
 }
 
@@ -87,7 +116,7 @@ async function connectAndSend(msg: Parameters<Connection['send']>[0]): Promise<v
       conn = null;
       return;
     }
-    conn.send({ t: 'loadout', loadout: pickers[0].value }); // the server needs your guns before the match starts
+    sendKit(picker.value); // the server needs your loadout before the match starts
   }
   conn.send(msg);
 }
@@ -112,7 +141,7 @@ function wire(c: Connection): void {
         li.textContent = m.name + (m.id === lobby.host ? '  (host)' : '') + (m.id === lobby.you ? '  (you)' : '');
         const guns = document.createElement('span');
         guns.className = 'member-guns';
-        guns.textContent = loadoutLabel(m.loadout);
+        guns.textContent = kitLabel(m.loadout, m.gear);
         li.append(guns);
         list.append(li);
       }
@@ -161,6 +190,7 @@ $('leave').addEventListener('click', () => conn?.send({ t: 'leave' }));
 $('resume').addEventListener('click', () => { pauseScreen.hidden = true; canvas.focus(); });
 $('quit').addEventListener('click', () => conn?.send({ t: 'leave' }));
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !loadoutScreen.hidden) { closeLoadout(); return; }
   if (e.code === 'Escape' && conn?.inMatch) {
     pauseScreen.hidden = !pauseScreen.hidden;
     if (pauseScreen.hidden) canvas.focus();
@@ -208,7 +238,13 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): P
   game.players.push(...players);
   game.tracers.length = 0;
   game.tracers.push(...s.tracers);
-  s.doors.forEach((open, i) => { if (game.doors[i]) game.doors[i].open = open; });
+  game.thrown.length = 0;
+  game.thrown.push(...s.thrown);
+  game.blasts.length = 0;
+  game.blasts.push(...s.blasts);
+  game.pings.length = 0;
+  game.pings.push(...s.pings);
+  s.doors.forEach((open, i) => { if (game.doors[i]) { game.doors[i].open = open; game.doors[i].broken = s.broken[i]; } });
   game.scores = s.scores;
   game.round = s.round;
   game.banner = s.banner;
@@ -227,7 +263,7 @@ function frame(now: number): void {
   const me = conn?.inMatch && snaps.length ? applySnapshots(snaps, conn.myId, now) : undefined;
 
   if (conn && me) {
-    if (!pauseScreen.hidden) raw.keys.clear(); // don't walk while the Esc menu is open
+    if (!pauseScreen.hidden || !loadoutScreen.hidden) raw.keys.clear(); // don't walk while a menu is open
     // Send input at a steady 60 per second.
     controller.mouseWorld = screenToWorld(view, raw.mouseX, raw.mouseY);
     controller.playerPos = { x: me.x, y: me.y };

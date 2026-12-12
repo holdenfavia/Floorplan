@@ -433,6 +433,22 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
   ctx.fillRect(0, -thick / 2, len, 1.5);
   ctx.fillRect(0, thick / 2 - 1.5, len, 1.5);
 
+  if (d.broken) {
+    // Blown off its hinges: a scorch mark and splinters where the door was.
+    ctx.fillStyle = 'rgba(15,12,10,0.55)';
+    ctx.beginPath(); ctx.ellipse(len / 2, 0, len * 0.55, thick * 1.6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#6a4629';
+    const r = rng(Math.round(d.x * 31 + d.y * 17));
+    for (let i = 0; i < 9; i++) {
+      ctx.save();
+      ctx.translate(r() * len, (r() - 0.5) * thick * 4);
+      ctx.rotate(r() * Math.PI);
+      ctx.fillRect(-4 - r() * 4, -1.2, 8 + r() * 6, 2.4);
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
   const panel = 6;
   if (d.open) {
     // Swing arc.

@@ -12,6 +12,8 @@ export interface InputState {
   reloadPressed: boolean;
   swapPressed: boolean;
   interactPressed: boolean;
+  grenadePressed: boolean; // throw your grenade (G)
+  gadgetPressed: boolean; // use your gadget (F)
 }
 
 export function emptyInput(aimAngle = 0): InputState {
@@ -19,6 +21,7 @@ export function emptyInput(aimAngle = 0): InputState {
     moveX: 0, moveY: 0, aimAngle, aimDistance: 200,
     fireHeld: false, firePressed: false, steady: false, steadyPressed: false,
     reloadPressed: false, swapPressed: false, interactPressed: false,
+    grenadePressed: false, gadgetPressed: false,
   };
 }
 

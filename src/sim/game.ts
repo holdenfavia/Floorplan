@@ -3,6 +3,10 @@ import { blocksSight, TEST_MAP, type MapDef } from './map';
 import { PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon } from './weapons';
+import {
+  BLIND_THRESHOLD, BREACH, DECOY, DEFAULT_GEAR, FLASH, FRAG, GEAR, SENSOR, SMOKE, THROW,
+  type Gear, type GearId,
+} from './gear';
 import type { Snapshot } from './protocol';
 
 /** One soldier's full state. Plain data, so it can be sent over the network as JSON later. */
@@ -31,9 +35,42 @@ export interface Player {
   instability: number; // 0 = settled, 1 = wildly inaccurate
   recoil: number; // extra sideways angle from recoil
   hitFlash: number;
+  gear: Gear; // [grenade, gadget]
+  nextGear: Gear; // what you picked; you get it the next time you spawn
+  gearLeft: number[]; // how many of each you still have this round
+  throwLeft: number; // seconds until you can shoot again after throwing or planting
+  blind: number; // seconds of flashbang blindness left
 }
 
-export interface Door extends Rect { open: boolean; startsOpen: boolean }
+export interface Door extends Rect { open: boolean; startsOpen: boolean; broken: boolean }
+
+/** A grenade or gadget in the world: flying, sliding, waiting to go off, or running (smoke, sensor, decoy). */
+export interface Thrown {
+  id: number;
+  kind: GearId;
+  owner: number; // player id of whoever threw it
+  team: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  timer: number; // seconds until it goes off (grenades, charges) or switches on (smoke, sensor, decoy)
+  active: boolean; // smoke cloud out, sensor scanning, decoy firing
+  life: number; // seconds left once active
+  radius: number; // smoke: how big the cloud is right now
+  door: number; // breaching charge: which door it is stuck to (-1 otherwise)
+  next: number; // sensor: seconds to the next scan. decoy: seconds to the next fake shot
+  burst: number; // decoy: fake shots left in this burst
+  dir: number; // decoy: which way the fake gun points
+}
+
+/** An explosion or flash going off, shown for a moment to everyone (they're loud). */
+export interface Blast { kind: 'frag' | 'flash' | 'breach'; x: number; y: number; time: number }
+
+/** A motion sensor spotted an enemy here. Only the sensor owner's team gets these. */
+export interface Ping { team: number; x: number; y: number; time: number }
+
+interface Circle { x: number; y: number; r: number }
 
 export interface Tracer { x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number }
 
@@ -46,6 +83,9 @@ export class Game {
   /** If set, called at the start of every round to get a fresh map (the server uses this for random houses). */
   nextMap: ((round: number) => MapDef) | null = null;
   readonly tracers: Tracer[] = [];
+  readonly thrown: Thrown[] = [];
+  readonly blasts: Blast[] = [];
+  readonly pings: Ping[] = [];
   scores = [0, 0];
   round = 0;
   time = 0;
@@ -55,24 +95,25 @@ export class Game {
   private roundActive = true;
 
   private nextId = 1;
+  private nextThrownId = 1;
 
   constructor(map: MapDef = TEST_MAP) {
     this.map = map;
-    this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen }));
+    this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen, broken: false }));
   }
 
   /** Swaps in a different map. Doors go back to how the new map starts. */
   setMap(map: MapDef): void {
     this.map = map;
-    this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen }));
+    this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen, broken: false }));
   }
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
-  addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number, loadout: Loadout = DEFAULT_LOADOUT): Player | null {
+  addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number, loadout: Loadout = DEFAULT_LOADOUT, gear: Gear = DEFAULT_GEAR): Player | null {
     const counts = [0, 1].map((t) => this.players.filter((p) => p.team === t).length);
     const team = wantedTeam ?? (counts[0] <= counts[1] ? 0 : 1);
     if (counts[team] >= maxPerTeam) return null;
-    const p = newPlayer(this.nextId++, name, team, loadout);
+    const p = newPlayer(this.nextId++, name, team, loadout, gear);
     this.players.push(p);
     if (counts[team] === 0 && counts[1 - team] > 0) {
       this.startRound(); // the first opponent just arrived: start a fresh round
@@ -104,10 +145,12 @@ export class Game {
     return WEAPONS[p.loadout[p.weaponIndex]];
   }
 
-  /** Picks the guns a player gets from their next spawn on. */
-  setLoadout(id: number, loadout: Loadout): void {
+  /** Picks the guns and gear a player gets from their next spawn on. */
+  setLoadout(id: number, loadout: Loadout, gear?: Gear): void {
     const p = this.players.find((o) => o.id === id);
-    if (p) p.nextLoadout = [...loadout];
+    if (!p) return;
+    p.nextLoadout = [...loadout];
+    if (gear) p.nextGear = [...gear];
   }
 
   resetMatch(): void {
@@ -125,7 +168,10 @@ export class Game {
       teamCount.set(p.team, n + 1);
       this.placeAtSpawn(p, n); // teammates spawn a little apart
     }
-    for (const d of this.doors) d.open = d.startsOpen;
+    for (const d of this.doors) { d.open = d.startsOpen; d.broken = false; }
+    this.thrown.length = 0;
+    this.blasts.length = 0;
+    this.pings.length = 0;
     this.roundActive = true;
     this.restartAt = -1;
     this.showBanner(`Round ${this.round}`, 1.5);
@@ -136,7 +182,10 @@ export class Game {
     this.time += dt;
     for (const p of this.players) this.simulatePlayer(p, inputs.get(p.id) ?? emptyInput(p.aim), dt);
     this.separatePlayers();
+    this.stepThrown(dt);
     while (this.tracers.length && this.time - this.tracers[0].time > 1) this.tracers.shift();
+    while (this.blasts.length && this.time - this.blasts[0].time > 2) this.blasts.shift();
+    while (this.pings.length && this.time - this.pings[0].time > SENSOR.pingTime) this.pings.shift();
     if (this.restartAt >= 0 && this.time >= this.restartAt) this.startRound();
   }
 
@@ -166,35 +215,65 @@ export class Game {
     return p.steady ? PLAYER.steadyVisionRange : PLAYER.visionRange;
   }
 
-  canSeePoint(p: Player, x: number, y: number, blockers = this.sightBlockers()): boolean {
+  /** Smoke clouds that are out right now. */
+  smokes(): Circle[] {
+    return this.thrown.filter((t) => t.kind === 'smoke' && t.active && t.radius > 0).map((t) => ({ x: t.x, y: t.y, r: t.radius }));
+  }
+
+  /** How far you can see along a ray: walls, closed doors and smoke all stop it.
+   *  From inside smoke you only see a few steps. */
+  sightDistance(ox: number, oy: number, angle: number, max: number, blockers = this.sightBlockers(), smokes = this.smokes()): number {
+    let d = castRay(ox, oy, angle, max, blockers);
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    for (const s of smokes) {
+      if ((ox - s.x) ** 2 + (oy - s.y) ** 2 < s.r * s.r) { d = Math.min(d, SMOKE.seeInside); continue; }
+      const t = rayCircle(ox, oy, dx, dy, s.x, s.y, s.r);
+      if (t < d) d = Math.min(d, t + 10);
+    }
+    return d;
+  }
+
+  /** True if nothing solid (and, if withSmoke, no smoke) is between the two points. */
+  clearLine(x1: number, y1: number, x2: number, y2: number, withSmoke: boolean): boolean {
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    const reach = withSmoke ? this.sightDistance(x1, y1, a, dist) : castRay(x1, y1, a, dist, this.sightBlockers());
+    return reach >= dist - 0.01;
+  }
+
+  canSeePoint(p: Player, x: number, y: number, blockers = this.sightBlockers(), smokes = this.smokes()): boolean {
     const dx = x - p.x, dy = y - p.y;
     const dist = Math.hypot(dx, dy);
     if (dist > PLAYER.peripheralRadius) {
+      if (p.blind > BLIND_THRESHOLD) return false; // flashed: you can't see past arm's reach
       if (dist > this.visionRange(p)) return false;
       if (Math.abs(angleDiff(p.aim, Math.atan2(dy, dx))) > this.fov(p) / 2) return false;
     }
-    return castRay(p.x, p.y, Math.atan2(dy, dx), dist, blockers) >= dist - 0.01;
+    return this.sightDistance(p.x, p.y, Math.atan2(dy, dx), dist, blockers, smokes) >= dist - 0.01;
   }
 
   /** True if any part of the other player is inside p's vision cone with no wall in between. */
   canSee(p: Player, other: Player): boolean {
     const blockers = this.sightBlockers();
+    const smokes = this.smokes();
     const len = Math.hypot(other.x - p.x, other.y - p.y) || 1;
     const sx = (-(other.y - p.y) / len) * PLAYER.radius * 0.8;
     const sy = ((other.x - p.x) / len) * PLAYER.radius * 0.8;
-    return this.canSeePoint(p, other.x, other.y, blockers)
-      || this.canSeePoint(p, other.x + sx, other.y + sy, blockers)
-      || this.canSeePoint(p, other.x - sx, other.y - sy, blockers);
+    return this.canSeePoint(p, other.x, other.y, blockers, smokes)
+      || this.canSeePoint(p, other.x + sx, other.y + sy, blockers, smokes)
+      || this.canSeePoint(p, other.x - sx, other.y - sy, blockers, smokes);
   }
 
   /** The outline of everything p can see: a full circle of rays, long inside the cone,
    *  short (peripheral) outside it, each stopped by walls. */
   visionPolygon(p: Player): { x: number; y: number }[] {
     const blockers = this.sightBlockers();
-    const fov = this.fov(p), half = fov / 2, reach = this.visionRange(p);
+    const smokes = this.smokes();
+    const fov = this.fov(p), half = fov / 2;
+    const reach = p.blind > BLIND_THRESHOLD ? PLAYER.peripheralRadius : this.visionRange(p);
     const pts: { x: number; y: number }[] = [];
     const add = (a: number, max: number) => {
-      const d = castRay(p.x, p.y, a, max, blockers);
+      const d = this.sightDistance(p.x, p.y, a, max, blockers, smokes);
       pts.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d });
     };
     const coneSteps = Math.ceil(fov / deg(0.75));
@@ -228,6 +307,7 @@ export class Game {
 
   private simulatePlayer(p: Player, inp: InputState, dt: number): void {
     p.hitFlash = Math.max(0, p.hitFlash - dt);
+    p.blind = Math.max(0, p.blind - dt);
     if (!p.alive) {
       p.vx = p.vy = 0;
       return;
@@ -259,6 +339,9 @@ export class Game {
     if (dt > 0) { p.vx = (p.x - ox) / dt; p.vy = (p.y - oy) / dt; }
 
     if (inp.interactPressed) this.interact(p);
+    if (inp.grenadePressed) this.useGear(p, 0);
+    else if (inp.gadgetPressed) this.useGear(p, 1);
+    if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing: no shooting
     this.updateWeapon(p, inp, dt, Math.abs(turn));
   }
 
@@ -357,6 +440,14 @@ export class Game {
       const t = rayCircle(shooter.x, shooter.y, dx, dy, o.x, o.y, PLAYER.radius);
       if (t < dist) { dist = t; victim = o; }
     }
+    // Sensors and decoys on the ground can be shot to pieces.
+    let gadget: Thrown | null = null;
+    for (const g of this.thrown) {
+      if (g.kind !== 'sensor' && g.kind !== 'decoy') continue;
+      const t = rayCircle(shooter.x, shooter.y, dx, dy, g.x, g.y, g.kind === 'sensor' ? SENSOR.hitRadius : DECOY.hitRadius);
+      if (t < dist) { dist = t; victim = null; gadget = g; }
+    }
+    if (gadget) this.thrown.splice(this.thrown.indexOf(gadget), 1);
     const muzzle = Math.min(PLAYER.radius + (w.barrelLength ?? 16), dist);
     this.tracers.push({
       x1: shooter.x + dx * muzzle, y1: shooter.y + dy * muzzle,
@@ -395,6 +486,7 @@ export class Game {
     let best: Door | null = null;
     let bestDist = PLAYER.doorReach;
     for (const d of this.doors) {
+      if (d.broken) continue; // blown off its hinges
       const dist = Math.hypot(d.x + d.w / 2 - p.x, d.y + d.h / 2 - p.y);
       if (dist < bestDist) { best = d; bestDist = dist; }
     }
@@ -404,25 +496,166 @@ export class Game {
     best.open = !best.open;
   }
 
+  // --- Grenades and gadgets -------------------------------------------------------
+
+  /** slot 0 = grenade, 1 = gadget. Throws it toward your crosshair, or plants a breaching charge. */
+  private useGear(p: Player, slot: number): void {
+    if (p.gearLeft[slot] <= 0 || p.throwLeft > 0) return;
+    const kind = p.gear[slot];
+    const base = {
+      id: this.nextThrownId++, kind, owner: p.id, team: p.team, vx: 0, vy: 0,
+      active: false, life: 0, radius: 0, door: -1, next: 0, burst: 3, dir: p.aim,
+    };
+    if (kind === 'breach') {
+      const di = this.nearestDoor(p, PLAYER.doorReach + 10);
+      if (di < 0) return; // nothing to stick it to
+      const d = this.doors[di];
+      const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+      const vertical = d.h >= d.w;
+      // Stuck to your side of the door.
+      const x = vertical ? cx + Math.sign(p.x - cx || 1) * (d.w / 2 + 3) : cx;
+      const y = vertical ? cy : cy + Math.sign(p.y - cy || 1) * (d.h / 2 + 3);
+      this.thrown.push({ ...base, x, y, timer: BREACH.fuse, door: di });
+      p.throwLeft = BREACH.plantTime;
+    } else {
+      const dist = clamp(p.aimDistance, THROW.minRange, THROW.maxRange);
+      const speed = Math.sqrt(2 * THROW.friction * dist); // slides to a stop right at the crosshair
+      const timer = kind === 'frag' ? FRAG.fuse : kind === 'flash' ? FLASH.fuse : kind === 'smoke' ? SMOKE.fuse
+        : kind === 'sensor' ? SENSOR.armTime : DECOY.armTime;
+      this.thrown.push({ ...base, x: p.x, y: p.y, vx: Math.cos(p.aim) * speed, vy: Math.sin(p.aim) * speed, timer });
+      p.throwLeft = THROW.busyTime;
+    }
+    p.gearLeft[slot]--;
+    p.reloadLeft = 0;
+    p.burstLeft = 0;
+  }
+
+  /** Index of the closest door that isn't blown off, within reach, or -1. */
+  private nearestDoor(p: Player, reach: number): number {
+    let best = -1, bestDist = reach;
+    this.doors.forEach((d, i) => {
+      if (d.broken) return;
+      const dist = Math.hypot(d.x + d.w / 2 - p.x, d.y + d.h / 2 - p.y);
+      if (dist < bestDist) { best = i; bestDist = dist; }
+    });
+    return best;
+  }
+
+  private stepThrown(dt: number): void {
+    const rects = this.sightBlockers(); // grenades bounce off walls, crates and closed doors, and fly over low cover and windows
+    const solid = (x: number, y: number) => rects.some((r) => x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 3);
+    for (const t of [...this.thrown]) {
+      if (!this.thrown.includes(t)) continue; // destroyed earlier this tick
+      // Slide, slow down, bounce off walls.
+      const speed = Math.hypot(t.vx, t.vy);
+      if (speed > 0) {
+        const keep = Math.max(0, speed - THROW.friction * dt) / speed;
+        t.vx *= keep; t.vy *= keep;
+        const nx = t.x + t.vx * dt;
+        if (solid(nx, t.y)) { t.vx *= -THROW.bounce; t.vy *= 0.8; } else t.x = nx;
+        const ny = t.y + t.vy * dt;
+        if (solid(t.x, ny)) { t.vy *= -THROW.bounce; t.vx *= 0.8; } else t.y = ny;
+      }
+      const stopped = Math.hypot(t.vx, t.vy) < 1;
+      if (!t.active) {
+        t.timer -= dt;
+        if (t.timer > 0) continue;
+        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach') { this.detonate(t); continue; }
+        if (!stopped) continue; // smoke, sensor and decoy switch on once they come to rest
+        t.vx = t.vy = 0;
+        t.active = true;
+        t.life = t.kind === 'smoke' ? SMOKE.duration : t.kind === 'sensor' ? SENSOR.duration : DECOY.duration;
+        t.next = 0;
+      }
+      t.life -= dt;
+      if (t.life <= 0) { this.thrown.splice(this.thrown.indexOf(t), 1); continue; }
+      if (t.kind === 'smoke') {
+        const age = SMOKE.duration - t.life;
+        t.radius = SMOKE.radius * Math.min(1, age / SMOKE.growTime, (t.life + 0.3) / SMOKE.fadeTime);
+      } else if (t.kind === 'sensor') {
+        t.next -= dt;
+        if (t.next <= 0) {
+          t.next = SENSOR.scanEvery;
+          for (const o of this.players) {
+            if (!o.alive || o.team === t.team) continue;
+            if (Math.hypot(o.x - t.x, o.y - t.y) > SENSOR.radius) continue;
+            if (!this.clearLine(t.x, t.y, o.x, o.y, false)) continue; // walls block it, smoke doesn't
+            this.pings.push({ team: t.team, x: o.x, y: o.y, time: this.time });
+          }
+        }
+      } else if (t.kind === 'decoy') {
+        this.stepDecoy(t, dt);
+      }
+    }
+  }
+
+  /** Fake gunfire: short bursts in random directions with pauses in between, like someone fighting. */
+  private stepDecoy(t: Thrown, dt: number): void {
+    t.next -= dt;
+    if (t.next > 0) return;
+    if (t.burst <= 0) {
+      t.burst = 2 + Math.floor(Math.random() * 4);
+      t.dir = Math.random() * TAU;
+    }
+    t.burst--;
+    t.next = t.burst > 0 ? 0.12 + Math.random() * 0.05 : 0.6 + Math.random() * 1.2;
+    const a = t.dir + (Math.random() - 0.5) * 0.12;
+    const dist = castRay(t.x, t.y, a, 700, this.sightBlockers());
+    const m = Math.min(18, dist);
+    this.tracers.push({
+      x1: t.x + Math.cos(a) * m, y1: t.y + Math.sin(a) * m,
+      x2: t.x + Math.cos(a) * dist, y2: t.y + Math.sin(a) * dist,
+      hitPlayer: false, time: this.time,
+    });
+  }
+
+  private detonate(t: Thrown): void {
+    this.thrown.splice(this.thrown.indexOf(t), 1);
+    if (t.kind === 'breach') {
+      const d = this.doors[t.door];
+      if (d) { d.open = true; d.broken = true; }
+    }
+    this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
+    for (const o of this.players) {
+      if (!o.alive) continue;
+      const dist = Math.hypot(o.x - t.x, o.y - t.y);
+      if (t.kind === 'flash') {
+        if (dist > FLASH.radius || !this.clearLine(t.x, t.y, o.x, o.y, true)) continue;
+        // Facing it: blinded. Looking away (or very close either way): a shorter flash.
+        const facing = Math.abs(angleDiff(o.aim, Math.atan2(t.y - o.y, t.x - o.x))) <= this.fov(o) / 2;
+        const near = 1 - 0.5 * (dist / FLASH.radius);
+        const blind = facing || dist < FLASH.closeRange ? FLASH.maxBlind * near : FLASH.lookingAwayBlind;
+        o.blind = Math.max(o.blind, blind);
+        continue;
+      }
+      const spec = t.kind === 'frag' ? FRAG : { ...BREACH, killRadius: 20 };
+      if (dist > spec.radius || !this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
+      const f = dist <= spec.killRadius ? 1 : 1 - (dist - spec.killRadius) / (spec.radius - spec.killRadius);
+      if (t.kind === 'breach') o.blind = Math.max(o.blind, BREACH.stun * f + 0.3);
+      this.damage(o, spec.maxDamage * f);
+    }
+  }
+
   private showBanner(text: string, seconds: number): void {
     this.banner = text;
     this.bannerUntil = this.time + seconds;
   }
 }
 
-function newPlayer(id: number, name: string, team: number, loadout: Loadout): Player {
+function newPlayer(id: number, name: string, team: number, loadout: Loadout, gear: Gear): Player {
   return {
     id, name, team, x: 0, y: 0, vx: 0, vy: 0, aim: 0, aimDistance: 200,
     health: PLAYER.maxHealth, alive: true, steady: false,
     loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0,
     instability: 0, recoil: 0, hitFlash: 0,
+    gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
   };
 }
 
 /** Back to full health and ammo at a spawn point, carrying the guns you last picked. */
 function respawn(p: Player, x: number, y: number, angle: number): void {
-  Object.assign(p, newPlayer(p.id, p.name, p.team, p.nextLoadout));
+  Object.assign(p, newPlayer(p.id, p.name, p.team, p.nextLoadout, p.nextGear));
   p.x = x;
   p.y = y;
   p.aim = angle;
@@ -433,6 +666,12 @@ export function snapshotFor(game: Game, viewerId: number): Snapshot {
   const viewer = game.players.find((p) => p.id === viewerId);
   const players = game.players.filter((p) =>
     !viewer || !viewer.alive || p === viewer || p.team === viewer.team || game.canSee(viewer, p));
+  const team = viewer?.team ?? -1;
+  // Smoke clouds are seen by everyone. Other grenades and gadgets only if they're yours or your
+  // team's, you can see them, or they landed close enough to hear.
+  const thrown = game.thrown.filter((t) =>
+    !viewer || !viewer.alive || t.team === team || (t.kind === 'smoke' && t.active)
+    || Math.hypot(t.x - viewer.x, t.y - viewer.y) < THROW.hearRadius || game.canSeePoint(viewer, t.x, t.y));
   return {
     t: 'state',
     you: viewerId,
@@ -442,8 +681,12 @@ export function snapshotFor(game: Game, viewerId: number): Snapshot {
     banner: game.banner,
     bannerUntil: game.bannerUntil,
     doors: game.doors.map((d) => d.open),
+    broken: game.doors.map((d) => d.broken),
     players,
     tracers: game.tracers,
+    thrown,
+    blasts: game.blasts,
+    pings: game.pings.filter((p) => p.team === team),
     roster: game.players.map((p) => ({ id: p.id, name: p.name, team: p.team, alive: p.alive })),
   };
 }

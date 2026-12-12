@@ -1,4 +1,5 @@
-import type { Player, Tracer } from './game';
+import type { Blast, Ping, Player, Thrown, Tracer } from './game';
+import type { Gear } from './gear';
 import type { MapDef } from './map';
 import type { InputState } from './types';
 import type { Loadout } from './weapons';
@@ -10,11 +11,11 @@ export type ClientMessage =
   | { t: 'join'; name: string; code: string } // join a friend's lobby by its 2-digit code
   | { t: 'team'; team: number } // switch to the other team while in the lobby
   | { t: 'start' } // host only: start the match
-  | { t: 'loadout'; loadout: Loadout } // your main gun and pistol; in a match they apply from your next spawn
+  | { t: 'loadout'; loadout: Loadout; gear?: Gear } // your guns and grenade/gadget; in a match they apply from your next spawn
   | { t: 'leave' } // go back to the menu
   | { t: 'input'; input: InputState };
 
-export interface LobbyMember { id: number; name: string; team: number; loadout: Loadout }
+export interface LobbyMember { id: number; name: string; team: number; loadout: Loadout; gear: Gear }
 
 /** Everything the lobby screen shows. Sent whenever anything about the lobby changes. */
 export interface LobbyInfo {
@@ -39,8 +40,12 @@ export interface Snapshot {
   banner: string;
   bannerUntil: number;
   doors: boolean[]; // open?
+  broken: boolean[]; // blown off by a breaching charge?
   players: Player[]; // only the ones you can see (yourself, teammates, visible enemies)
   tracers: Tracer[]; // gunfire is always visible
+  thrown: Thrown[]; // grenades and gadgets you can see or hear, and every smoke cloud
+  blasts: Blast[]; // explosions and flashes are always visible
+  pings: Ping[]; // enemies your team's motion sensors picked up
   roster: RosterEntry[]; // everyone in the match, for the scoreboard
 }
 

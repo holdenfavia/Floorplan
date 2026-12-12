@@ -1,28 +1,37 @@
 import { PLAYER } from '../sim/tuning';
 import { cleanLoadout, fullReloadTime, PRIMARIES, SECONDARIES, WEAPONS, type Loadout, type Weapon } from '../sim/weapons';
+import { cleanGear, GADGETS, GEAR, GRENADES, type Gear, type GearInfo } from '../sim/gear';
 
-/** The gun picker shown in the lobby and in the Esc menu: one main gun and one pistol.
- *  Your pick is remembered in this browser. */
+/** The loadout screen: main gun, pistol, grenade and gadget. It opens from the main menu,
+ *  the lobby and the Esc menu. Your pick is remembered in this browser (localStorage). */
 
-const STORAGE_KEY = 'floorplan-loadout';
+const GUNS_KEY = 'floorplan-loadout';
+const GEAR_KEY = 'floorplan-gear';
 
-export function savedLoadout(): Loadout {
+/** Everything you carry. */
+export interface Kit { guns: Loadout; gear: Gear }
+
+export function savedKit(): Kit {
+  const read = (key: string) => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
+  const guns = read(GUNS_KEY), gear = read(GEAR_KEY);
+  return { guns: cleanLoadout(guns?.[0], guns?.[1]), gear: cleanGear(gear?.[0], gear?.[1]) };
+}
+
+function save(k: Kit): void {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
-    return cleanLoadout(raw?.[0], raw?.[1]);
-  } catch { return cleanLoadout(null, null); }
+    localStorage.setItem(GUNS_KEY, JSON.stringify(k.guns));
+    localStorage.setItem(GEAR_KEY, JSON.stringify(k.gear));
+  } catch { /* private mode */ }
 }
 
-function save(l: Loadout): void {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(l)); } catch { /* private mode */ }
-}
-
-export function loadoutLabel(l: Loadout): string {
-  return `${WEAPONS[l[0]].name} + ${WEAPONS[l[1]].name}`;
+/** e.g. "Carbine + Pistol · Flashbang + Breaching charge" */
+export function kitLabel(guns: Loadout, gear?: Gear): string {
+  const g = `${WEAPONS[guns[0]].name} + ${WEAPONS[guns[1]].name}`;
+  return gear ? `${g} · ${GEAR[gear[0]].name} + ${GEAR[gear[1]].name}` : g;
 }
 
 /** Short stats line, e.g. "3 hits to kill · 20 rounds · 500 per min · 2.4s reload". */
-function stats(w: Weapon): string {
+function gunStats(w: Weapon): string {
   const pellets = w.pellets ?? 1;
   const hits = Math.ceil(PLAYER.maxHealth / w.damage);
   const closeShots = Math.ceil(PLAYER.maxHealth / (w.damage * pellets));
@@ -36,51 +45,71 @@ function stats(w: Weapon): string {
   return parts.join(' · ');
 }
 
-/** Fills `root` with the picker. Calls onChange whenever the player picks a different gun. */
+function gearStats(g: GearInfo, key: string): string {
+  return `${g.count} per round · press ${key} to ${g.id === 'breach' ? 'plant' : 'throw'}`;
+}
+
+interface Choice { id: string; name: string; blurb: string; stats: string }
+interface Slot { label: string; choices: Choice[] }
+
+const SLOTS: Slot[] = [
+  { label: 'Main gun', choices: PRIMARIES.map((w) => ({ id: w.id, name: w.name, blurb: w.blurb, stats: gunStats(w) })) },
+  { label: 'Pistol', choices: SECONDARIES.map((w) => ({ id: w.id, name: w.name, blurb: w.blurb, stats: gunStats(w) })) },
+  { label: 'Grenade', choices: GRENADES.map((g) => ({ id: g.id, name: g.name, blurb: g.blurb, stats: gearStats(g, 'G') })) },
+  { label: 'Gadget', choices: GADGETS.map((g) => ({ id: g.id, name: g.name, blurb: g.blurb, stats: gearStats(g, 'F') })) },
+];
+
+const toArray = (k: Kit): string[] => [...k.guns, ...k.gear];
+const toKit = (a: string[]): Kit => ({ guns: cleanLoadout(a[0], a[1]), gear: cleanGear(a[2], a[3]) });
+
+/** Fills `root` with four rows of choices. Calls onChange whenever the player picks something. */
 export class LoadoutPicker {
-  private loadout: Loadout;
+  private picks: string[];
   private readonly rows: HTMLDivElement[] = [];
   private readonly infos: HTMLParagraphElement[] = [];
 
-  constructor(root: HTMLElement, private readonly onChange: (l: Loadout) => void, initial: Loadout) {
-    this.loadout = [...initial];
+  constructor(root: HTMLElement, private readonly onChange: (k: Kit) => void, initial: Kit) {
+    this.picks = toArray(initial);
     root.classList.add('loadout');
     root.replaceChildren();
-    [PRIMARIES, SECONDARIES].forEach((guns, slot) => {
+    SLOTS.forEach((slot, i) => {
+      const box = document.createElement('section');
+      box.className = 'slot';
       const label = document.createElement('div');
       label.className = 'slot-label';
-      label.textContent = slot === 0 ? 'Main gun' : 'Pistol';
+      label.textContent = slot.label;
       const row = document.createElement('div');
       row.className = 'guns';
-      for (const w of guns) {
+      for (const c of slot.choices) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.textContent = w.name;
-        b.dataset.id = w.id;
-        b.title = w.blurb;
-        b.addEventListener('click', () => this.pick(slot, w));
+        b.textContent = c.name;
+        b.dataset.id = c.id;
+        b.title = c.blurb;
+        b.addEventListener('click', () => this.pick(i, c.id));
         row.append(b);
       }
       const info = document.createElement('p');
       info.className = 'gun-info';
       this.rows.push(row);
       this.infos.push(info);
-      root.append(label, row, info);
+      box.append(label, row, info);
+      root.append(box);
     });
     this.render();
   }
 
-  get value(): Loadout { return [...this.loadout]; }
+  get value(): Kit { return toKit(this.picks); }
 
-  set(l: Loadout): void {
-    this.loadout = [...l];
+  set(k: Kit): void {
+    this.picks = toArray(k);
     this.render();
   }
 
-  private pick(slot: number, w: Weapon): void {
-    if (this.loadout[slot] === w.id) return;
-    this.loadout[slot] = w.id;
-    save(this.loadout);
+  private pick(slot: number, id: string): void {
+    if (this.picks[slot] === id) return;
+    this.picks[slot] = id;
+    save(this.value);
     this.render();
     this.onChange(this.value);
   }
@@ -88,12 +117,12 @@ export class LoadoutPicker {
   private render(): void {
     this.rows.forEach((row, slot) => {
       for (const b of row.querySelectorAll('button')) {
-        const on = b.dataset.id === this.loadout[slot];
+        const on = b.dataset.id === this.picks[slot];
         b.classList.toggle('picked', on);
         b.setAttribute('aria-pressed', String(on));
       }
-      const w = WEAPONS[this.loadout[slot]];
-      this.infos[slot].replaceChildren(w.blurb, document.createElement('br'), stats(w));
+      const c = SLOTS[slot].choices.find((x) => x.id === this.picks[slot])!;
+      this.infos[slot].replaceChildren(c.blurb, document.createElement('br'), c.stats);
     });
   }
 }

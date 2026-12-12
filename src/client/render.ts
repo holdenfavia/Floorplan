@@ -3,6 +3,7 @@ import type { RosterEntry } from '../sim/protocol';
 import { PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects } from './art';
+import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
 
 export interface View { x: number; y: number; w: number; h: number; scale: number; camX: number; camY: number }
 
@@ -37,12 +38,16 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   drawTracers(ctx, game);
   // The server only sends players this viewer can see, so draw them all.
   for (const p of game.players) drawPlayer(ctx, game, p);
-  if (viewer.alive) {
-    drawFog(ctx, game, viewer, v);
-    drawAim(ctx, game, viewer);
-  }
+  drawThrownItems(ctx, game, viewer);
+  if (viewer.alive) drawFog(ctx, game, viewer, v);
+  // Smoke, explosions and sensor pings show through the fog.
+  drawSmoke(ctx, game);
+  drawBlasts(ctx, game.blasts, game.time);
+  drawPings(ctx, game.pings, game.time);
+  if (viewer.alive) drawAim(ctx, game, viewer);
   ctx.restore();
 
+  drawBlindness(ctx, viewer, v.w, v.h);
   drawHud(ctx, game, viewer, v, hint);
   ctx.restore();
 }

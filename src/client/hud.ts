@@ -1,6 +1,7 @@
 import type { Game, Player } from '../sim/game';
 import { PLAYER } from '../sim/tuning';
 import type { WeaponId } from '../sim/weapons';
+import type { GearId } from '../sim/gear';
 
 /** The bottom-centre HUD strip: health, rounds left in the magazine (or a reload/switch bar),
  *  and both guns with the one in your hands highlighted.
@@ -24,7 +25,7 @@ export function drawWeaponHud(ctx: Ctx, game: Game, p: Player, vw: number, vh: n
 /** One slim strip along the bottom centre. Health on the left, ammo in the middle,
  *  both guns as small icons on the right. */
 function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): void {
-  const W = 460, H = 40;
+  const W = 590, H = 40;
   // Shrink on narrow (phone) screens so the bottom corners stay free.
   const s = Math.min(1, Math.max(0.6, (vw - 520) / (W + 20)));
   const w = game.weapon(p);
@@ -96,6 +97,64 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
     if (active) { ctx.fillStyle = TEXT; ctx.beginPath(); ctx.arc(x + 31, H - 6, 2, 0, Math.PI * 2); ctx.fill(); }
     ctx.globalAlpha = 1;
   });
+
+  // Grenade and gadget: icon, how many are left, and the key that uses them.
+  ctx.fillStyle = 'rgba(255,255,255,0.15)';
+  ctx.fillRect(left + 456, 8, 1, H - 16);
+  p.gear.forEach((id, i) => {
+    const x = left + 466 + i * 62;
+    const left_ = p.gearLeft[i] ?? 0;
+    ctx.globalAlpha = left_ > 0 ? 1 : 0.3;
+    drawGearIcon(ctx, id, x, 10, 22, 20);
+    ctx.textAlign = 'left';
+    ctx.font = `600 14px ${FONT}`;
+    ctx.fillStyle = TEXT;
+    ctx.fillText(`${left_}`, x + 27, H / 2 + 1);
+    ctx.font = `600 9px ${FONT}`;
+    ctx.fillStyle = TEXT_DIM;
+    ctx.fillText(i === 0 ? 'G' : 'F', x + 40, H / 2 + 1);
+    ctx.globalAlpha = 1;
+  });
+  ctx.restore();
+}
+
+/** Small silhouettes for the grenade and gadget slots, in a 22 x 20 box. */
+function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(w / 22, h / 20);
+  ctx.fillStyle = TEXT;
+  ctx.strokeStyle = TEXT;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  if (id === 'frag') {
+    ctx.ellipse(10, 12, 6.5, 7.5, 0, 0, Math.PI * 2);
+    ctx.rect(7, 2, 6, 3);
+    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(13, 4); ctx.lineTo(18, 8); ctx.stroke(); // spoon
+  } else if (id === 'flash' || id === 'smoke') {
+    ctx.rect(5, 4, 12, 16);
+    ctx.rect(8, 1, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(12,14,18,0.8)';
+    if (id === 'flash') { for (const yy of [8, 12, 16]) ctx.fillRect(5, yy, 12, 1.2); }
+    else ctx.fillRect(5, 10, 12, 3);
+  } else if (id === 'breach') {
+    ctx.rect(3, 5, 16, 11);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(12,14,18,0.8)';
+    ctx.fillRect(6, 8, 6, 4);
+    ctx.beginPath(); ctx.moveTo(15, 5); ctx.quadraticCurveTo(18, 0, 21, 2); ctx.stroke(); // wire
+  } else if (id === 'sensor') {
+    ctx.arc(11, 11, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath(); ctx.arc(11, 11, 10, -2.4, -0.7); ctx.stroke();
+  } else {
+    ctx.rect(3, 7, 12, 9);
+    ctx.rect(15, 10, 6, 2.5);
+    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(17, 6); ctx.lineTo(20, 3); ctx.moveTo(18, 8); ctx.lineTo(22, 7); ctx.stroke(); // "bang" lines
+  }
   ctx.restore();
 }
 
