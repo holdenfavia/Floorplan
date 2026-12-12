@@ -47,6 +47,11 @@
       .screen .loadout .guns button.picked { background: #eef0f2; color: #141416; font-weight: 700; }
       .loadout .gun-info { font-size: 13px; line-height: 1.4; min-height: 2.8em; }
       .note { font-size: 13px; }
+      .kit { font-size: 14px; color: #cfd2d6 !important; }
+      #loadout-screen { overflow-y: auto; place-content: start center; padding: 28px 16px; box-sizing: border-box; }
+      #loadout-screen .loadout { gap: 4px; }
+      .loadout .slot { display: grid; gap: 6px; justify-items: center; width: 100%; padding: 8px 0 2px; border-top: 1px solid #2c2f34; }
+      .loadout .slot:first-child { border-top: 0; }
     </style>
   </head>
   <body>
@@ -57,6 +62,8 @@
       <p>Slow, tactical 2v2 room clearing.</p>
       <input id="name" maxlength="16" placeholder="Your name" autocomplete="nickname" autofocus />
       <button type="button" id="create">Create lobby</button>
+      <button type="button" class="quiet" id="menu-loadout">Loadout</button>
+      <p class="kit" id="menu-kit"></p>
       <p class="or">or join a friend's lobby</p>
       <div class="row">
         <input id="code-input" maxlength="2" inputmode="numeric" pattern="[0-9]*" placeholder="00" autocomplete="off" aria-label="Lobby code" />
@@ -74,8 +81,9 @@
         <div class="team team-0"><h3>Blue</h3><ul id="team-0"></ul></div>
         <div class="team team-1"><h3>Orange</h3><ul id="team-1"></ul></div>
       </div>
-      <div id="lobby-loadout"></div>
+      <p class="kit" id="lobby-kit"></p>
       <div class="row">
+        <button type="button" class="quiet" id="lobby-loadout">Loadout</button>
         <button type="button" class="quiet" id="switch-team">Switch team</button>
         <button type="button" id="start">Start match</button>
         <button type="button" class="quiet" id="leave">Leave</button>
@@ -86,12 +94,21 @@
     <!-- In a match: Esc opens this -->
     <div id="pause" class="screen dim" hidden>
       <h2>Lobby <span id="pause-code"></span></h2>
-      <div id="pause-loadout"></div>
-      <p class="note">New guns take effect when you next spawn.</p>
+      <p class="kit" id="pause-kit"></p>
+      <p class="note">Loadout changes take effect when you next spawn.</p>
       <div class="row">
         <button type="button" id="resume">Keep playing</button>
+        <button type="button" class="quiet" id="pause-loadout">Loadout</button>
         <button type="button" class="quiet" id="quit">Leave match</button>
       </div>
+    </div>
+
+    <!-- Loadout: main gun, pistol, grenade, gadget. Opens from the menu, the lobby and the Esc menu -->
+    <div id="loadout-screen" class="screen" hidden>
+      <h2>Loadout</h2>
+      <p class="note">Saved in this browser. Changes during a match apply when you next spawn.</p>
+      <div id="loadout-picker"></div>
+      <button type="button" id="loadout-done">Done</button>
     </div>
 
     <script type="module" src="/src/client/main.ts"></script>

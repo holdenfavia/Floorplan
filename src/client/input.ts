@@ -37,12 +37,12 @@ export class RawInput {
 }
 
 /** Which buttons a player has. "Held" values are read each tick; "pressed" ones fire once per press. */
-interface Buttons { fire: boolean; steady: boolean; reload: boolean; swap: boolean; interact: boolean }
+interface Buttons { fire: boolean; steady: boolean; reload: boolean; swap: boolean; interact: boolean; grenade: boolean; gadget: boolean }
 
 /** Turns raw input into one player's InputState, once per simulation tick. */
 export abstract class PlayerController {
   protected aimAngle: number;
-  private prev: Buttons = { fire: false, steady: false, reload: false, swap: false, interact: false };
+  private prev: Buttons = { fire: false, steady: false, reload: false, swap: false, interact: false, grenade: false, gadget: false };
 
   constructor(startAngle: number) {
     this.aimAngle = startAngle;
@@ -75,6 +75,8 @@ export abstract class PlayerController {
     s.reloadPressed = b.reload && !this.prev.reload;
     s.swapPressed = b.swap && !this.prev.swap;
     s.interactPressed = b.interact && !this.prev.interact;
+    s.grenadePressed = b.grenade && !this.prev.grenade;
+    s.gadgetPressed = b.gadget && !this.prev.gadget;
     s.aimDistance = this.updateAim(dt, b.steady);
     this.lastAimDistance = s.aimDistance;
     s.aimAngle = this.aimAngle;
@@ -112,6 +114,8 @@ export class LocalController extends PlayerController {
       reload: this.raw.key('KeyR') || btn(2), // X / Square
       swap: this.raw.key('KeyQ') || btn(3), // Y / Triangle
       interact: this.raw.key('KeyE') || btn(0), // A / Cross
+      grenade: this.raw.key('KeyG') || btn(5), // RB / R1
+      gadget: this.raw.key('KeyF') || btn(4), // LB / L1
     };
   }
 

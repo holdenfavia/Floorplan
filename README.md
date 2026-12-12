@@ -74,6 +74,8 @@ The server goes to sleep when nobody is playing, so a small game like this costs
 | Reload | R | X / Square |
 | Switch gun | Q | Y / Triangle |
 | Open / close door | E | A / Cross |
+| Throw grenade | G | RB / R1 |
+| Use gadget | F | LB / L1 |
 
 Click the game once so it gets your keyboard. For a gamepad, press any button on it after the page loads so the browser notices it.
 
@@ -89,10 +91,13 @@ Click the game once so it gets your keyboard. For a gamepad, press any button on
 - **Vision.** You only see inside your vision cone (plus a small circle right around you). Walls, crates and closed doors block vision. Enemies you can't see aren't shown (the server doesn't even send them). Gunfire tracers are always visible, so shooting gives away your position.
 - **Accuracy settles.** Moving, turning and shooting make you unsteady; stand still for a moment and your aim settles. The circle at your crosshair shows where your next bullet can land.
 - **Lethal guns.** Everyone has 100 health.
-  - **Loadout**: pick one main gun and one pistol in the lobby (or in the Esc menu during a match; it applies when you next spawn). Q swaps between them.
+  - **Loadout**: pick a main gun, a pistol, a grenade and a gadget on the Loadout screen. Open it from the main menu, the lobby or the Esc menu. Your pick is saved in your browser; during a match it applies when you next spawn. Q swaps guns.
   - **Main guns**: Carbine, Marksman rifle, SMG, Burst PDW, Assault rifle, LMG, DMR, Pump shotgun, Slug shotgun, Double barrel, SPAS-12.
   - **Pistols**: Service pistol, Revolver, Machine pistol.
   - Every gun's numbers (damage, magazine, reload, accuracy, recoil, pellets, bursts, how much it slows you) are in `src/sim/weapons.ts`.
+- **Grenades** (G, thrown to your crosshair, they bounce off walls and fly over low cover and windows): **Frag** explodes after 2.5s (walls stop the blast, it hurts teammates too). **Flashbang** blinds anyone who can see it; look away to shrug it off. **Smoke** makes a cloud nobody can see through for 14s (bullets still go through).
+- **Gadgets** (F): **Breaching charge** sticks to the door you're next to and blows it off after 2.5s, hurting and stunning whoever is behind it. **Motion sensor** marks enemies near it for your team every 1.5s (enemies can shoot it). **Decoy** fakes bursts of gunfire for 8s.
+- Grenade and gadget numbers are in `src/sim/gear.ts`.
 - **Recoil** kicks your aim sideways each shot and recovers over a fraction of a second.
 - **Cover.** Grey walls, brown crates and doors block everything. Green counters are **low cover**: they block movement but you can see and shoot over them.
 

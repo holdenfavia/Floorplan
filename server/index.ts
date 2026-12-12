@@ -18,6 +18,7 @@ import type { MapDef } from '../src/sim/map';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
 import { emptyInput, type InputState } from '../src/sim/types';
 import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
+import { cleanGear, DEFAULT_GEAR, type Gear } from '../src/sim/gear';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const TICK = 1 / 60; // simulation steps per second: 60
@@ -35,6 +36,7 @@ interface Client {
   name: string;
   team: number;
   loadout: Loadout; // the guns this player picked
+  gear: Gear; // their grenade and gadget
   lobby: Lobby | null;
   playerId: number | null; // the player this browser controls, once the match has started
   inputs: InputState[]; // inputs waiting to be used, one per tick
@@ -94,7 +96,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 
 wss.on('connection', (ws) => {
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], lobby: null, playerId: null, inputs: [], last: emptyInput(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], lobby: null, playerId: null, inputs: [], last: emptyInput(),
   };
 
   ws.on('message', (data) => {
@@ -126,7 +128,8 @@ wss.on('connection', (ws) => {
       sendLobby(client.lobby);
     } else if (msg.t === 'loadout') {
       client.loadout = cleanLoadout(msg.loadout?.[0], msg.loadout?.[1]);
-      if (client.lobby?.game && client.playerId !== null) client.lobby.game.setLoadout(client.playerId, client.loadout);
+      if (msg.gear) client.gear = cleanGear(msg.gear[0], msg.gear[1]);
+      if (client.lobby?.game && client.playerId !== null) client.lobby.game.setLoadout(client.playerId, client.loadout, client.gear);
       if (client.lobby) sendLobby(client.lobby);
     } else if (msg.t === 'start' && client.lobby && client.lobby.host === client && !client.lobby.game) {
       startMatch(client.lobby);
@@ -180,7 +183,7 @@ function leaveLobby(client: Client): void {
 }
 
 function sendLobby(lobby: Lobby): void {
-  const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout }));
+  const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout, gear: m.gear }));
   for (const m of lobby.members) {
     send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game });
   }
@@ -198,8 +201,8 @@ function startMatch(lobby: Lobby): void {
 }
 
 function joinGame(client: Client, game: Game): void {
-  const p = game.addPlayer(client.name, MAX_PER_TEAM, client.team, client.loadout)
-    ?? game.addPlayer(client.name, MAX_PER_TEAM, undefined, client.loadout);
+  const p = game.addPlayer(client.name, MAX_PER_TEAM, client.team, client.loadout, client.gear)
+    ?? game.addPlayer(client.name, MAX_PER_TEAM, undefined, client.loadout, client.gear);
   if (!p) return;
   client.team = p.team;
   client.playerId = p.id;
@@ -219,6 +222,8 @@ function queueInput(client: Client, input: InputState): void {
     next.reloadPressed ||= dropped.reloadPressed;
     next.swapPressed ||= dropped.swapPressed;
     next.interactPressed ||= dropped.interactPressed;
+    next.grenadePressed ||= dropped.grenadePressed;
+    next.gadgetPressed ||= dropped.gadgetPressed;
   }
 }
 
@@ -243,7 +248,7 @@ setInterval(() => {
         if (c.playerId === null) continue;
         const next = c.inputs.shift();
         if (next) c.last = next;
-        else c.last = { ...c.last, firePressed: false, reloadPressed: false, swapPressed: false, interactPressed: false };
+        else c.last = { ...c.last, firePressed: false, reloadPressed: false, swapPressed: false, interactPressed: false, grenadePressed: false, gadgetPressed: false };
         inputs.set(c.playerId, next ?? c.last);
       }
       game.step(inputs, TICK);
