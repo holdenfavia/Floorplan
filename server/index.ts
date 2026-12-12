@@ -17,6 +17,7 @@ import { generateHouse, randomSeed } from '../src/sim/housegen';
 import type { MapDef } from '../src/sim/map';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
 import { emptyInput, type InputState } from '../src/sim/types';
+import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const TICK = 1 / 60; // simulation steps per second: 60
@@ -33,6 +34,7 @@ interface Client {
   memberId: number; // this browser's id in its lobby
   name: string;
   team: number;
+  loadout: Loadout; // the guns this player picked
   lobby: Lobby | null;
   playerId: number | null; // the player this browser controls, once the match has started
   inputs: InputState[]; // inputs waiting to be used, one per tick
@@ -92,7 +94,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 
 wss.on('connection', (ws) => {
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, lobby: null, playerId: null, inputs: [], last: emptyInput(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], lobby: null, playerId: null, inputs: [], last: emptyInput(),
   };
 
   ws.on('message', (data) => {
@@ -122,6 +124,10 @@ wss.on('connection', (ws) => {
       const team = msg.team === 1 ? 1 : 0;
       if (teamCount(client.lobby, team) < MAX_PER_TEAM) client.team = team;
       sendLobby(client.lobby);
+    } else if (msg.t === 'loadout') {
+      client.loadout = cleanLoadout(msg.loadout?.[0], msg.loadout?.[1]);
+      if (client.lobby?.game && client.playerId !== null) client.lobby.game.setLoadout(client.playerId, client.loadout);
+      if (client.lobby) sendLobby(client.lobby);
     } else if (msg.t === 'start' && client.lobby && client.lobby.host === client && !client.lobby.game) {
       startMatch(client.lobby);
     } else if (msg.t === 'leave' && client.lobby) {
@@ -174,7 +180,7 @@ function leaveLobby(client: Client): void {
 }
 
 function sendLobby(lobby: Lobby): void {
-  const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team }));
+  const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout }));
   for (const m of lobby.members) {
     send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game });
   }
@@ -192,7 +198,8 @@ function startMatch(lobby: Lobby): void {
 }
 
 function joinGame(client: Client, game: Game): void {
-  const p = game.addPlayer(client.name, MAX_PER_TEAM, client.team) ?? game.addPlayer(client.name, MAX_PER_TEAM);
+  const p = game.addPlayer(client.name, MAX_PER_TEAM, client.team, client.loadout)
+    ?? game.addPlayer(client.name, MAX_PER_TEAM, undefined, client.loadout);
   if (!p) return;
   client.team = p.team;
   client.playerId = p.id;

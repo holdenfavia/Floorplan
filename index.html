@@ -39,6 +39,14 @@
       .team-0 h3 { color: #4d8cff; }
       .team-1 h3 { color: #ff8c33; }
       #invite { font-size: 14px; }
+      .member-guns { display: block; color: #8a8f96; font-size: 13px; }
+      .loadout { display: grid; gap: 6px; justify-items: center; max-width: 46em; margin: 4px 0; }
+      .loadout .slot-label { color: #a9adb3; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 4px; }
+      .loadout .guns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+      .screen .loadout .guns button { background: #26292d; color: #cfd2d6; font-weight: 500; padding: 6px 12px; min-height: 36px; font-size: 15px; }
+      .screen .loadout .guns button.picked { background: #eef0f2; color: #141416; font-weight: 700; }
+      .loadout .gun-info { font-size: 13px; line-height: 1.4; min-height: 2.8em; }
+      .note { font-size: 13px; }
     </style>
   </head>
   <body>
@@ -66,6 +74,7 @@
         <div class="team team-0"><h3>Blue</h3><ul id="team-0"></ul></div>
         <div class="team team-1"><h3>Orange</h3><ul id="team-1"></ul></div>
       </div>
+      <div id="lobby-loadout"></div>
       <div class="row">
         <button type="button" class="quiet" id="switch-team">Switch team</button>
         <button type="button" id="start">Start match</button>
@@ -77,6 +86,8 @@
     <!-- In a match: Esc opens this -->
     <div id="pause" class="screen dim" hidden>
       <h2>Lobby <span id="pause-code"></span></h2>
+      <div id="pause-loadout"></div>
+      <p class="note">New guns take effect when you next spawn.</p>
       <div class="row">
         <button type="button" id="resume">Keep playing</button>
         <button type="button" class="quiet" id="quit">Leave match</button>

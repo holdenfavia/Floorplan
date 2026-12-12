@@ -59,7 +59,7 @@ function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {
 
 function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   const r = PLAYER.radius;
-  drawPlayerArt(ctx, p, p.weaponIndex);
+  drawPlayerArt(ctx, p, game.weapon(p).id);
   if (!p.alive) return;
 
   // Reload / weapon switch progress ring.

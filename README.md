@@ -89,8 +89,10 @@ Click the game once so it gets your keyboard. For a gamepad, press any button on
 - **Vision.** You only see inside your vision cone (plus a small circle right around you). Walls, crates and closed doors block vision. Enemies you can't see aren't shown (the server doesn't even send them). Gunfire tracers are always visible, so shooting gives away your position.
 - **Accuracy settles.** Moving, turning and shooting make you unsteady; stand still for a moment and your aim settles. The circle at your crosshair shows where your next bullet can land.
 - **Lethal guns.** Everyone has 100 health.
-  - **Carbine**: 55 damage (two hits), 8 rounds, 2 s reload.
-  - **Marksman rifle**: 100 damage (one hit), 4 rounds, 3 s reload, very inaccurate on the move.
+  - **Loadout**: pick one main gun and one pistol in the lobby (or in the Esc menu during a match; it applies when you next spawn). Q swaps between them.
+  - **Main guns**: Carbine, Marksman rifle, SMG, Burst PDW, Assault rifle, LMG, DMR, Pump shotgun, Slug shotgun, Double barrel, SPAS-12.
+  - **Pistols**: Service pistol, Revolver, Machine pistol.
+  - Every gun's numbers (damage, magazine, reload, accuracy, recoil, pellets, bursts, how much it slows you) are in `src/sim/weapons.ts`.
 - **Recoil** kicks your aim sideways each shot and recovers over a fraction of a second.
 - **Cover.** Grey walls, brown crates and doors block everything. Green counters are **low cover**: they block movement but you can see and shoot over them.
 

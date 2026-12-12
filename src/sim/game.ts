@@ -2,7 +2,7 @@ import { angleDiff, castRay, clamp, deg, pushCircleOutOfRect, rayCircle, TAU } f
 import { blocksSight, TEST_MAP, type MapDef } from './map';
 import { PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect } from './types';
-import { LOADOUT, type Weapon } from './weapons';
+import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon } from './weapons';
 import type { Snapshot } from './protocol';
 
 /** One soldier's full state. Plain data, so it can be sent over the network as JSON later. */
@@ -19,8 +19,11 @@ export interface Player {
   health: number;
   alive: boolean;
   steady: boolean;
-  weaponIndex: number;
+  loadout: Loadout; // [main gun, pistol]
+  nextLoadout: Loadout; // what you picked; you get it the next time you spawn
+  weaponIndex: number; // 0 = main gun, 1 = pistol
   ammo: number[];
+  burstLeft: number; // rounds still to come in the current burst
   reloadLeft: number;
   equipLeft: number;
   cooldown: number;
@@ -64,11 +67,11 @@ export class Game {
   }
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
-  addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number): Player | null {
+  addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number, loadout: Loadout = DEFAULT_LOADOUT): Player | null {
     const counts = [0, 1].map((t) => this.players.filter((p) => p.team === t).length);
     const team = wantedTeam ?? (counts[0] <= counts[1] ? 0 : 1);
     if (counts[team] >= maxPerTeam) return null;
-    const p = newPlayer(this.nextId++, name, team);
+    const p = newPlayer(this.nextId++, name, team, loadout);
     this.players.push(p);
     if (counts[team] === 0 && counts[1 - team] > 0) {
       this.startRound(); // the first opponent just arrived: start a fresh round
@@ -97,7 +100,13 @@ export class Game {
   }
 
   weapon(p: Player): Weapon {
-    return LOADOUT[p.weaponIndex];
+    return WEAPONS[p.loadout[p.weaponIndex]];
+  }
+
+  /** Picks the guns a player gets from their next spawn on. */
+  setLoadout(id: number, loadout: Loadout): void {
+    const p = this.players.find((o) => o.id === id);
+    if (p) p.nextLoadout = [...loadout];
   }
 
   resetMatch(): void {
@@ -225,7 +234,8 @@ export class Game {
     let mx = inp.moveX, my = inp.moveY;
     const ml = Math.hypot(mx, my);
     if (ml > 1) { mx /= ml; my /= ml; }
-    const speed = PLAYER.moveSpeed * (p.steady ? PLAYER.steadyMoveMultiplier : 1);
+    const heavy = this.weapon(p).moveSpeedMultiplier ?? 1; // e.g. the LMG slows you down
+    const speed = PLAYER.moveSpeed * heavy * (p.steady ? PLAYER.steadyMoveMultiplier : 1);
     const tx = mx * speed - p.vx, ty = my * speed - p.vy;
     const tl = Math.hypot(tx, ty), maxDv = PLAYER.acceleration * dt;
     if (tl <= maxDv) { p.vx += tx; p.vy += ty; } else { p.vx += (tx / tl) * maxDv; p.vy += (ty / tl) * maxDv; }
@@ -267,10 +277,11 @@ export class Game {
     p.instability = Math.max(p.instability - dt / w.settleTime, moveFloor);
     p.instability = Math.min(p.instability + turned * w.turnInstability, 1);
 
-    if (inp.swapPressed && LOADOUT.length > 1) {
-      p.weaponIndex = (p.weaponIndex + 1) % LOADOUT.length;
+    if (inp.swapPressed && p.loadout.length > 1) {
+      p.weaponIndex = (p.weaponIndex + 1) % p.loadout.length;
       p.reloadLeft = 0;
       p.cooldown = 0;
+      p.burstLeft = 0;
       p.equipLeft = this.weapon(p).equipTime;
       p.instability = Math.min(p.instability + 0.3, 1);
       return;
@@ -281,17 +292,29 @@ export class Game {
       if (p.reloadLeft <= 0) p.ammo[p.weaponIndex] = w.magazineSize;
       return;
     }
-    if (inp.reloadPressed && p.ammo[p.weaponIndex] < w.magazineSize) { p.reloadLeft = w.reloadTime; return; }
+    if (inp.reloadPressed && p.ammo[p.weaponIndex] < w.magazineSize) { p.reloadLeft = w.reloadTime; p.burstLeft = 0; return; }
 
-    const wantsFire = w.automatic ? inp.fireHeld : inp.firePressed;
+    const inBurst = p.burstLeft > 0;
+    const wantsFire = inBurst || (w.automatic ? inp.fireHeld : inp.firePressed);
     if (!wantsFire || p.cooldown > 0) return;
-    if (p.ammo[p.weaponIndex] <= 0) { p.reloadLeft = w.reloadTime; return; } // dry trigger pull reloads
+    if (p.ammo[p.weaponIndex] <= 0) { // dry trigger pull reloads
+      p.burstLeft = 0;
+      if (!inBurst) p.reloadLeft = w.reloadTime;
+      return;
+    }
 
+    // Burst guns: one trigger pull queues several rounds, fired burstInterval apart.
+    if (!inBurst && (w.burstCount ?? 1) > 1) p.burstLeft = w.burstCount!;
     p.ammo[p.weaponIndex]--;
-    p.cooldown = w.fireInterval;
+    if (p.burstLeft > 0) p.burstLeft--;
+    p.cooldown = p.burstLeft > 0 ? (w.burstInterval ?? 0.07) : w.fireInterval;
     // Random angle inside the cone, more likely near the middle.
     const angle = p.aim + p.recoil + (Math.random() - Math.random()) * this.spread(p) * 0.5;
-    this.fireHitscan(p, angle, w);
+    const pellets = w.pellets ?? 1;
+    for (let i = 0; i < pellets; i++) {
+      const fan = pellets > 1 ? (Math.random() - 0.5) * deg(w.pelletSpreadDeg ?? 0) : 0;
+      this.fireHitscan(p, angle + fan, w);
+    }
     p.instability = Math.min(p.instability + w.shotInstability, 1);
     const kick = deg(w.recoilKickDeg);
     p.recoil = clamp(p.recoil + kick * (Math.random() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
@@ -307,16 +330,17 @@ export class Game {
       const t = rayCircle(shooter.x, shooter.y, dx, dy, o.x, o.y, PLAYER.radius);
       if (t < dist) { dist = t; victim = o; }
     }
-    const muzzle = Math.min(PLAYER.radius + 16, dist);
+    const muzzle = Math.min(PLAYER.radius + (w.barrelLength ?? 16), dist);
     this.tracers.push({
       x1: shooter.x + dx * muzzle, y1: shooter.y + dy * muzzle,
       x2: shooter.x + dx * dist, y2: shooter.y + dy * dist,
       hitPlayer: victim !== null, time: this.time,
     });
-    if (victim) this.damage(victim, w.damage);
+    if (victim) this.damage(victim, damageAt(w, dist));
   }
 
   private damage(p: Player, amount: number): void {
+    if (!p.alive) return; // e.g. several shotgun pellets hitting someone already down
     p.health -= amount;
     p.hitFlash = 0.12;
     if (p.health > 0) return;
@@ -359,17 +383,19 @@ export class Game {
   }
 }
 
-function newPlayer(id: number, name: string, team: number): Player {
+function newPlayer(id: number, name: string, team: number, loadout: Loadout): Player {
   return {
     id, name, team, x: 0, y: 0, vx: 0, vy: 0, aim: 0, aimDistance: 200,
-    health: PLAYER.maxHealth, alive: true, steady: false, weaponIndex: 0,
-    ammo: LOADOUT.map((w) => w.magazineSize), reloadLeft: 0, equipLeft: 0, cooldown: 0,
+    health: PLAYER.maxHealth, alive: true, steady: false,
+    loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
+    ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, equipLeft: 0, cooldown: 0,
     instability: 0, recoil: 0, hitFlash: 0,
   };
 }
 
+/** Back to full health and ammo at a spawn point, carrying the guns you last picked. */
 function respawn(p: Player, x: number, y: number, angle: number): void {
-  Object.assign(p, newPlayer(p.id, p.name, p.team));
+  Object.assign(p, newPlayer(p.id, p.name, p.team, p.nextLoadout));
   p.x = x;
   p.y = y;
   p.aim = angle;

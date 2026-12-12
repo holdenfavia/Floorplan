@@ -1,6 +1,7 @@
 import type { Door, Player, Tracer } from '../sim/game';
 import type { Block, MapDef } from '../sim/map';
 import { PLAYER } from '../sim/tuning';
+import { WEAPONS, type WeaponId } from '../sim/weapons';
 
 /** All of the game's art, drawn with code (no image files). The look is "grounded tactical":
  *  a concrete yard, a wooden-floored building, concrete walls with soft shadows, wooden crates,
@@ -463,8 +464,8 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
 // ---------------------------------------------------------------- players
 
 /** A top-down operator: helmet, shoulders in a plate carrier, arms holding the gun.
- *  `weapon` is 0 for the carbine, 1 for the marksman rifle. */
-export function drawPlayerArt(ctx: Ctx, p: Player, weapon: number): void {
+ *  `weapon` is the gun in their hands. */
+export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId): void {
   const r = PLAYER.radius;
   const team = p.team % TEAM_ACCENT.length;
   if (!p.alive) { drawBody(ctx, p, team); return; }
@@ -483,9 +484,10 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: number): void {
   ctx.translate(p.x, p.y);
   ctx.rotate(a);
   drawGun(ctx, weapon);
-  // Arms: right hand on the grip, left hand forward on the handguard.
-  limb(ctx, -1, 11, 9, 2.5);
-  limb(ctx, -1, -11, weapon === 1 ? 19 : 17, -1);
+  // Arms: right hand on the grip, left hand forward on the handguard (both on the grip for pistols).
+  const [grip, front] = HANDS[weapon] ?? HANDS.carbine;
+  limb(ctx, -1, 11, grip, 2.5);
+  limb(ctx, -1, -11, front, grip === front ? 0.5 : -1);
   // Torso: shoulders and plate carrier.
   roundRect(ctx, -8, -r + 1, 15, (r - 1) * 2, 7);
   ctx.fillStyle = SLEEVE;
@@ -533,29 +535,149 @@ function limb(ctx: Ctx, sx: number, sy: number, hx: number, hy: number) {
   ctx.beginPath(); ctx.arc(hx, hy, 2.8, 0, Math.PI * 2); ctx.fill();
 }
 
+/** Where the hands go on each gun: [grip x, front hand x]. Player space, facing +x. */
+const HANDS: Record<WeaponId, [number, number]> = {
+  carbine: [9, 17], marksman: [9, 19], smg: [8, 14], pdw: [8, 15], rifle: [9, 18], lmg: [9, 20],
+  shotgun: [9, 19], slug: [9, 19], doublebarrel: [9, 17], spas12: [9, 19], dmr: [9, 19], pistol: [15, 15], revolver: [16, 16], machinepistol: [15, 15],
+};
+
 /** Guns seen from above, pointing along +x. They end where the game puts the muzzle. */
-function drawGun(ctx: Ctx, weapon: number) {
-  const r = PLAYER.radius;
-  const muzzle = r + 16;
-  if (weapon === 1) {
-    // Marksman rifle: long barrel, fixed stock, big scope.
-    ctx.fillStyle = GUN;
-    ctx.fillRect(-2, 0, muzzle - 6, 4);
-    ctx.fillRect(muzzle - 8, 1, 8, 2);
-    ctx.fillStyle = GUN_LIGHT;
-    ctx.fillRect(6, -0.5, 13, 5);
-    ctx.fillStyle = '#0c0c0d';
-    ctx.fillRect(8, 0.2, 9, 3.6);
-    ctx.fillStyle = 'rgba(120,170,255,0.6)';
-    ctx.fillRect(18, 1, 1.2, 2);
-  } else {
-    // Carbine: short barrel, rail on top, stubby suppressor.
-    ctx.fillStyle = GUN;
-    ctx.fillRect(-1, -0.5, muzzle - 8, 5);
-    ctx.fillStyle = GUN_LIGHT;
-    ctx.fillRect(muzzle - 10, 0, 10, 4);
+function drawGun(ctx: Ctx, id: WeaponId) {
+  const muzzle = PLAYER.radius + (WEAPONS[id].barrelLength ?? 16);
+  const ridges = (from: number, to: number) => {
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    for (let x = 4; x < muzzle - 12; x += 2.5) ctx.fillRect(x, 0.5, 1, 3);
+    for (let x = from; x < to; x += 2.5) ctx.fillRect(x, 0.5, 1, 3);
+  };
+  switch (id) {
+    case 'marksman':
+      // Long barrel, fixed stock, big scope.
+      ctx.fillStyle = GUN;
+      ctx.fillRect(-2, 0, muzzle - 6, 4);
+      ctx.fillRect(muzzle - 8, 1, 8, 2);
+      ctx.fillStyle = GUN_LIGHT;
+      ctx.fillRect(6, -0.5, 13, 5);
+      ctx.fillStyle = '#0c0c0d';
+      ctx.fillRect(8, 0.2, 9, 3.6);
+      ctx.fillStyle = 'rgba(120,170,255,0.6)';
+      ctx.fillRect(18, 1, 1.2, 2);
+      break;
+    case 'dmr':
+      // Long rifle with a smaller scope and a magazine sticking out.
+      ctx.fillStyle = GUN;
+      ctx.fillRect(-2, -0.5, muzzle - 5, 5);
+      ctx.fillRect(muzzle - 7, 0.8, 7, 2.4);
+      ctx.fillStyle = '#2a2b2e';
+      ctx.fillRect(9, 4.5, 4, 3);
+      ctx.fillStyle = GUN_LIGHT;
+      ctx.fillRect(7, 0, 9, 4);
+      ctx.fillStyle = 'rgba(120,170,255,0.5)';
+      ctx.fillRect(15.5, 1, 1, 2);
+      break;
+    case 'smg':
+      // Short and boxy, with a long straight magazine.
+      ctx.fillStyle = GUN;
+      ctx.fillRect(0, -1, muzzle - 3, 6);
+      ctx.fillRect(muzzle - 4, 0.5, 4, 3);
+      ctx.fillStyle = '#2a2b2e';
+      ctx.fillRect(10, 5, 3, 6);
+      ridges(3, muzzle - 6);
+      break;
+    case 'pdw':
+      // Compact bullpup with a top rail and a red-dot sight.
+      ctx.fillStyle = GUN;
+      roundRect(ctx, -1, -1.5, muzzle - 2, 7, 2.5);
+      ctx.fill();
+      ctx.fillRect(muzzle - 4, 0.6, 4, 2.8);
+      ctx.fillStyle = GUN_LIGHT;
+      ctx.fillRect(9, 0.3, 5, 3.4);
+      ctx.fillStyle = 'rgba(255,80,60,0.8)';
+      ctx.fillRect(13, 1.5, 1, 1);
+      break;
+    case 'rifle':
+      // Standard rifle: rail, curved magazine.
+      ctx.fillStyle = GUN;
+      ctx.fillRect(-1, -0.5, muzzle - 6, 5);
+      ctx.fillRect(muzzle - 7, 0.7, 7, 2.6);
+      ctx.fillStyle = '#2a2b2e';
+      ctx.beginPath(); ctx.moveTo(10, 4.5); ctx.lineTo(14, 4.5); ctx.lineTo(16, 10); ctx.lineTo(12.5, 10.5); ctx.closePath(); ctx.fill();
+      ridges(4, muzzle - 9);
+      break;
+    case 'lmg':
+      // Heavy: thick body, box magazine on the side, folded bipod near the muzzle.
+      ctx.fillStyle = GUN;
+      ctx.fillRect(-2, -1.5, muzzle - 8, 7);
+      ctx.fillRect(muzzle - 10, 0.5, 10, 3);
+      ctx.fillStyle = '#3b3d2f';
+      ctx.fillRect(7, -7, 8, 6);
+      ctx.fillStyle = GUN_LIGHT;
+      ctx.fillRect(muzzle - 9, -1.2, 1.2, 6.4);
+      ctx.fillRect(muzzle - 6, -1.2, 1.2, 6.4);
+      ridges(3, 7);
+      break;
+    case 'shotgun':
+      // Long tube with a wooden pump.
+      ctx.fillStyle = GUN;
+      ctx.fillRect(-2, 0, muzzle - 2, 4);
+      ctx.fillRect(muzzle - 4, -0.4, 4, 4.8);
+      ctx.fillStyle = '#6b4a2b';
+      ctx.fillRect(16, -0.5, 7, 5);
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      for (let x = 17; x < 23; x += 2) ctx.fillRect(x, -0.5, 0.8, 5);
+      break;
+    case 'slug':
+      // Pump gun with a rifled barrel and a small scope, green furniture.
+      ctx.fillStyle = GUN;
+      ctx.fillRect(-2, 0, muzzle - 2, 4);
+      ctx.fillStyle = '#4a5238';
+      ctx.fillRect(16, -0.5, 7, 5);
+      ctx.fillStyle = GUN_LIGHT;
+      ctx.fillRect(6, 0.2, 7, 3.6);
+      ctx.fillStyle = 'rgba(120,170,255,0.5)';
+      ctx.fillRect(12.5, 1.2, 1, 1.6);
+      break;
+    case 'doublebarrel':
+      // Two barrels side by side on a wooden stock.
+      ctx.fillStyle = '#6b4a2b';
+      ctx.fillRect(-2, -0.5, 14, 6);
+      ctx.fillStyle = GUN;
+      ctx.fillRect(11, -1, muzzle - 11, 2.8);
+      ctx.fillRect(11, 2.2, muzzle - 11, 2.8);
+      ctx.fillStyle = 'rgba(255,255,255,0.15)';
+      ctx.fillRect(11, 1.6, muzzle - 11, 0.8);
+      break;
+    case 'spas12':
+      // Chunky black shotgun: folding stock on top, ribbed pump, tube under the barrel.
+      ctx.fillStyle = GUN;
+      ctx.fillRect(1, -1, muzzle - 1, 6);
+      ctx.fillStyle = GUN_LIGHT;
+      ctx.fillRect(-4, -2.5, 8, 1.4);
+      ctx.fillRect(15, -1.5, 8, 7);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      for (let x = 16; x < 23; x += 1.6) ctx.fillRect(x, -1.5, 0.6, 7);
+      break;
+    case 'pistol':
+    case 'machinepistol':
+      // A handgun held out in front with both hands.
+      ctx.fillStyle = GUN;
+      ctx.fillRect(12, 0, muzzle - 12, 3.6);
+      if (id === 'machinepistol') {
+        ctx.fillStyle = '#2a2b2e';
+        ctx.fillRect(15, 3.6, 2.5, 6);
+      }
+      break;
+    case 'revolver':
+      ctx.fillStyle = GUN;
+      ctx.fillRect(13, 0.4, muzzle - 13, 3);
+      ctx.fillStyle = GUN_LIGHT;
+      ctx.beginPath(); ctx.arc(16.5, 1.9, 2.6, 0, Math.PI * 2); ctx.fill();
+      break;
+    default:
+      // Carbine: short barrel, rail on top, stubby suppressor.
+      ctx.fillStyle = GUN;
+      ctx.fillRect(-1, -0.5, muzzle - 8, 5);
+      ctx.fillStyle = GUN_LIGHT;
+      ctx.fillRect(muzzle - 10, 0, 10, 4);
+      ridges(4, muzzle - 12);
   }
 }
 
@@ -580,7 +702,7 @@ function drawBody(ctx: Ctx, p: Player, team: number) {
   limb(ctx, -2, 11, -14, 18);
   ctx.translate(-6, -22);
   ctx.rotate(0.5);
-  drawGun(ctx, 0);
+  drawGun(ctx, p.loadout?.[0] ?? 'carbine');
   ctx.restore();
   ctx.fillStyle = 'rgba(255,255,255,0.5)';
   ctx.font = '12px system-ui, sans-serif';
