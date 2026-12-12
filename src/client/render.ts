@@ -133,10 +133,7 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
   ctx.shadowBlur = 0;
   ctx.textBaseline = 'alphabetic';
 
-  // Weapon panel. The aim point is passed in for the concept that draws ammo by the crosshair.
-  const base = p.aim + p.recoil, dist = Math.max(p.aimDistance, 40);
-  const aim = worldToScreen(v, p.x + Math.cos(base) * dist, p.y + Math.sin(base) * dist);
-  drawWeaponHud(ctx, game, p, v.w, v.h, aim.x, aim.y);
+  drawWeaponHud(ctx, game, p, v.w, v.h);
 }
 
 /** Top-right list of everyone in the match, grouped by team. */
