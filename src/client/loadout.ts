@@ -1,5 +1,5 @@
 import { PLAYER } from '../sim/tuning';
-import { cleanLoadout, PRIMARIES, SECONDARIES, WEAPONS, type Loadout, type Weapon } from '../sim/weapons';
+import { cleanLoadout, fullReloadTime, PRIMARIES, SECONDARIES, WEAPONS, type Loadout, type Weapon } from '../sim/weapons';
 import { cleanGear, GADGETS, GEAR, GRENADES, type Gear, type GearInfo } from '../sim/gear';
 
 /** The loadout screen: main gun, pistol, grenade and gadget. It opens from the main menu,
@@ -40,7 +40,7 @@ function gunStats(w: Weapon): string {
   const rate = burst > 1
     ? `${burst}-round bursts`
     : `${Math.round(60 / w.fireInterval)} per min${w.automatic ? ', auto' : ''}`;
-  const parts = [kill, `${w.magazineSize} rounds`, rate, `${w.reloadTime}s reload`];
+  const parts = [kill, `${w.magazineSize} rounds`, rate, w.reloadStyle === 'shells' ? `${w.reloadTime}s per shell` : `${fullReloadTime(w)}s reload`];
   if (w.moveSpeedMultiplier && w.moveSpeedMultiplier < 1) parts.push(`${Math.round((1 - w.moveSpeedMultiplier) * 100)}% slower walk`);
   return parts.join(' · ');
 }

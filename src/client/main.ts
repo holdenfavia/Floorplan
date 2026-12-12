@@ -13,7 +13,7 @@ const TICK = 1 / 60;
 const INTERP_DELAY = 100; // ms
 const WORLD_HEIGHT_ON_SCREEN = 900;
 const CAMERA_LOOKAHEAD = 110;
-const HINT = 'Esc menu & loadout · WASD move · Mouse aim · Left click fire · Right click steady aim · R reload · Q swap gun · E door · G grenade · F gadget   (gamepad works too)';
+const HINT = 'Esc menu & loadout · WASD move · Mouse aim · Left click fire · Right click steady aim (double barrel: fire both) · R reload · Q swap gun · E door · G grenade · F gadget   (gamepad works too)';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;

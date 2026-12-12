@@ -28,7 +28,8 @@ export interface Player {
   weaponIndex: number; // 0 = main gun, 1 = pistol
   ammo: number[];
   burstLeft: number; // rounds still to come in the current burst
-  reloadLeft: number;
+  reloadLeft: number; // seconds until the reload (or, for shell-by-shell guns, the next shell) finishes
+  reloadTotal: number; // how long that step takes, for progress bars
   equipLeft: number;
   cooldown: number;
   instability: number; // 0 = settled, 1 = wildly inaccurate
@@ -293,6 +294,15 @@ export class Game {
     return deg(d);
   }
 
+  /** Begin reloading. Magazine guns swap the whole mag; shell guns get ready, then load one shell at a time. */
+  private startReload(p: Player, w: Weapon): void {
+    const extra = p.ammo[p.weaponIndex] === 0 ? (w.emptyReloadExtra ?? 0) : 0;
+    p.reloadLeft = p.reloadTotal = w.reloadStyle === 'shells'
+      ? (w.reloadStart ?? 0) + extra + w.reloadTime // the first shell also covers getting ready
+      : w.reloadTime + extra;
+    p.burstLeft = 0;
+  }
+
   // --- Simulation --------------------------------------------------------------
 
   private simulatePlayer(p: Player, inp: InputState, dt: number): void {
@@ -302,7 +312,8 @@ export class Game {
       p.vx = p.vy = 0;
       return;
     }
-    p.steady = inp.steady;
+    // Right click is steady aim, except on the double barrel where it fires both barrels.
+    p.steady = inp.steady && !this.weapon(p).bothBarrels;
     p.aimDistance = inp.aimDistance;
 
     // Turn toward the aim, no faster than the max turn speed.
@@ -370,36 +381,52 @@ export class Game {
       return;
     }
     if (p.equipLeft > 0) { p.equipLeft -= dt; return; }
+    const mag = () => p.ammo[p.weaponIndex];
+    const volley = !!w.bothBarrels && inp.steadyPressed; // double barrel: both barrels at once
     if (p.reloadLeft > 0) {
-      p.reloadLeft -= dt;
-      if (p.reloadLeft <= 0) p.ammo[p.weaponIndex] = w.magazineSize;
-      return;
+      // Shell-by-shell guns can stop reloading early to shoot what's already loaded.
+      const interrupt = w.reloadStyle === 'shells' && mag() > 0 && (inp.firePressed || volley);
+      if (!interrupt) {
+        p.reloadLeft -= dt;
+        if (p.reloadLeft <= 0) {
+          if (w.reloadStyle === 'shells') {
+            p.ammo[p.weaponIndex]++;
+            if (mag() < w.magazineSize) p.reloadLeft = p.reloadTotal = w.reloadTime; // next shell
+            else p.reloadLeft = 0;
+          } else {
+            p.ammo[p.weaponIndex] = w.magazineSize;
+          }
+        }
+        return;
+      }
+      p.reloadLeft = 0;
     }
-    if (inp.reloadPressed && p.ammo[p.weaponIndex] < w.magazineSize) { p.reloadLeft = w.reloadTime; p.burstLeft = 0; return; }
+    if (inp.reloadPressed && mag() < w.magazineSize) { this.startReload(p, w); return; }
 
     const inBurst = p.burstLeft > 0;
-    const wantsFire = inBurst || (w.automatic ? inp.fireHeld : inp.firePressed);
+    const wantsFire = inBurst || volley || (w.automatic ? inp.fireHeld : inp.firePressed);
     if (!wantsFire || p.cooldown > 0) return;
-    if (p.ammo[p.weaponIndex] <= 0) { // dry trigger pull reloads
+    if (mag() <= 0) { // dry trigger pull reloads
       p.burstLeft = 0;
-      if (!inBurst) p.reloadLeft = w.reloadTime;
+      if (!inBurst) this.startReload(p, w);
       return;
     }
 
     // Burst guns: one trigger pull queues several rounds, fired burstInterval apart.
     if (!inBurst && (w.burstCount ?? 1) > 1) p.burstLeft = w.burstCount!;
-    p.ammo[p.weaponIndex]--;
+    const shells = volley ? mag() : 1;
+    p.ammo[p.weaponIndex] -= shells;
     if (p.burstLeft > 0) p.burstLeft--;
     p.cooldown = p.burstLeft > 0 ? (w.burstInterval ?? 0.07) : w.fireInterval;
     // Random angle inside the cone, more likely near the middle.
     const angle = p.aim + p.recoil + (Math.random() - Math.random()) * this.spread(p) * 0.5;
-    const pellets = w.pellets ?? 1;
+    const pellets = (w.pellets ?? 1) * shells;
     for (let i = 0; i < pellets; i++) {
       const fan = pellets > 1 ? (Math.random() - 0.5) * deg(w.pelletSpreadDeg ?? 0) : 0;
       this.fireHitscan(p, angle + fan, w);
     }
-    p.instability = Math.min(p.instability + w.shotInstability, 1);
-    const kick = deg(w.recoilKickDeg);
+    p.instability = Math.min(p.instability + w.shotInstability * shells, 1);
+    const kick = deg(w.recoilKickDeg) * shells;
     p.recoil = clamp(p.recoil + kick * (Math.random() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
   }
 
@@ -620,7 +647,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     id, name, team, x: 0, y: 0, vx: 0, vy: 0, aim: 0, aimDistance: 200,
     health: PLAYER.maxHealth, alive: true, steady: false,
     loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
-    ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, equipLeft: 0, cooldown: 0,
+    ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0,
     instability: 0, recoil: 0, hitFlash: 0,
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
   };

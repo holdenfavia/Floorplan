@@ -220,6 +220,7 @@ function queueInput(client: Client, input: InputState): void {
     const next = client.inputs[0];
     next.firePressed ||= dropped.firePressed;
     next.reloadPressed ||= dropped.reloadPressed;
+    next.steadyPressed ||= dropped.steadyPressed;
     next.swapPressed ||= dropped.swapPressed;
     next.interactPressed ||= dropped.interactPressed;
     next.grenadePressed ||= dropped.grenadePressed;
@@ -248,7 +249,7 @@ setInterval(() => {
         if (c.playerId === null) continue;
         const next = c.inputs.shift();
         if (next) c.last = next;
-        else c.last = { ...c.last, firePressed: false, reloadPressed: false, swapPressed: false, interactPressed: false, grenadePressed: false, gadgetPressed: false };
+        else c.last = { ...c.last, firePressed: false, steadyPressed: false, reloadPressed: false, swapPressed: false, interactPressed: false, grenadePressed: false, gadgetPressed: false };
         inputs.set(c.playerId, next ?? c.last);
       }
       game.step(inputs, TICK);
