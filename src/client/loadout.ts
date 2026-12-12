@@ -1,5 +1,5 @@
 import { PLAYER } from '../sim/tuning';
-import { cleanLoadout, PRIMARIES, SECONDARIES, WEAPONS, type Loadout, type Weapon } from '../sim/weapons';
+import { cleanLoadout, fullReloadTime, PRIMARIES, SECONDARIES, WEAPONS, type Loadout, type Weapon } from '../sim/weapons';
 
 /** The gun picker shown in the lobby and in the Esc menu: one main gun and one pistol.
  *  Your pick is remembered in this browser. */
@@ -31,7 +31,7 @@ function stats(w: Weapon): string {
   const rate = burst > 1
     ? `${burst}-round bursts`
     : `${Math.round(60 / w.fireInterval)} per min${w.automatic ? ', auto' : ''}`;
-  const parts = [kill, `${w.magazineSize} rounds`, rate, `${w.reloadTime}s reload`];
+  const parts = [kill, `${w.magazineSize} rounds`, rate, w.reloadStyle === 'shells' ? `${w.reloadTime}s per shell` : `${fullReloadTime(w)}s reload`];
   if (w.moveSpeedMultiplier && w.moveSpeedMultiplier < 1) parts.push(`${Math.round((1 - w.moveSpeedMultiplier) * 100)}% slower walk`);
   return parts.join(' · ');
 }

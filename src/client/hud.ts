@@ -57,7 +57,7 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
 
   // Ammo in the middle, replaced by a progress bar while reloading or switching.
   const mid = left + 230;
-  const busy = p.reloadLeft > 0 ? { t: 'RELOAD', left: p.reloadLeft, total: w.reloadTime }
+  const busy = p.reloadLeft > 0 ? { t: w.reloadStyle === 'shells' ? `LOADING ${mag} / ${w.magazineSize}` : 'RELOAD', left: p.reloadLeft, total: Math.max(p.reloadTotal, 0.01) }
     : p.equipLeft > 0 ? { t: 'SWITCH', left: p.equipLeft, total: w.equipTime } : null;
   if (busy) {
     ctx.textAlign = 'center';
