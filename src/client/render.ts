@@ -7,7 +7,8 @@ import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects
 export interface View { x: number; y: number; w: number; h: number; scale: number; camX: number; camY: number }
 
 const TEAM_COLORS = ['#4d8cff', '#ff8c33'];
-const FOG = 'rgba(6, 8, 12, 0.78)';
+// Fog over what you can't see: light enough to read the map, dark enough that someone could be hiding there.
+const FOG = 'rgba(8, 12, 20, 0.5)';
 
 /** World position to screen position inside a view. */
 export function worldToScreen(v: View, x: number, y: number) {
