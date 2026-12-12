@@ -2,6 +2,7 @@
 import { Game, type Player } from '../src/sim/game';
 import { generateHouse } from '../src/sim/housegen';
 import { GUN_GAME_ORDER, MONEY, type ModeId } from '../src/sim/modes';
+import { LastStand } from '../src/sim/laststand';
 import { emptyInput } from '../src/sim/types';
 const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 function run(g: Game, secs: number, inputs = new Map()) { for (let i = 0; i < secs * 60; i++) g.step(inputs, 1 / 60); }
@@ -143,4 +144,38 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
   g.addPlayer('B', 2, 1)!;
   g.resetMatch();
   ok(a.money === MONEY.start - 600, `new match charges once (${a.money})`);
+}
+// Last Stand
+{
+  const g = new Game(generateHouse(4242), 'laststand');
+  const a = g.addPlayer('A', 4, 0)!;
+  const c = g.addPlayer('C', 4, 0)!;
+  g.resetMatch();
+  const ls = new LastStand(g);
+  ok(g.map.indoor.some((r) => a.x > r.x && a.x < r.x + r.w && a.y > r.y && a.y < r.y + r.h), 'players start inside the house');
+  run(g, 9);
+  ok(ls.wave === 1 && g.players.some((p) => p.bot), `wave 1 starts with bots (${g.players.filter((p) => p.bot).length})`);
+  run(g, 6);
+  const bots = g.players.filter((p) => p.bot);
+  ok(bots.length === 3 && bots.every((b) => Math.hypot(b.x - a.x, b.y - a.y) > 200), 'all 3 wave-1 bots came in, away from the players');
+  // Bots head for the players.
+  const total = () => g.players.filter((p) => p.bot).reduce((sum, b) => sum + Math.hypot(b.x - a.x, b.y - a.y), 0);
+  const before = total();
+  a.health = c.health = 1e9; // keep the players up for this check
+  run(g, 8);
+  const after = total();
+  ok(after < before, `bots close in (${before.toFixed(0)} -> ${after.toFixed(0)})`);
+  c.alive = false; c.health = 0;
+  for (const b of g.players.filter((p) => p.bot)) { b.alive = false; b.health = 0; }
+  run(g, 0.1);
+  ok(g.objective.roundEndsAt > 0 && g.banner.includes('cleared'), 'wave cleared, break starts');
+  ok(c.alive, 'downed teammate is back up after the wave');
+  run(g, 13);
+  ok(ls.wave === 2, 'wave 2 starts after the break');
+  a.health = c.health = 100;
+  a.alive = false; c.alive = false;
+  run(g, 0.1);
+  ok(g.objective.matchOver && g.banner.includes('Overrun'), 'everyone down: overrun');
+  run(g, 8.2);
+  ok(ls.wave === 1 && a.alive && c.alive && !g.objective.matchOver, 'starts again from wave 1');
 }

@@ -17,6 +17,7 @@ import { generateHouse, randomSeed } from '../src/sim/housegen';
 import type { MapDef } from '../src/sim/map';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
 import { Training } from '../src/sim/training';
+import { LastStand } from '../src/sim/laststand';
 import type { TrainingAction } from '../src/sim/trainingmap';
 import { emptyInput, type InputState } from '../src/sim/types';
 import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
@@ -216,7 +217,8 @@ function startMatch(lobby: Lobby): void {
   lobby.sentMap = game.map;
   for (const m of lobby.members) joinGame(m, game);
   game.resetMatch(); // everyone to their spawn, round 1
-  game.nextMap = newHouse; // from round 2 on, every round gets a new house
+  if (lobby.mode === 'laststand') new LastStand(game); // co-op against bots: one house for the whole game
+  else game.nextMap = newHouse; // from round 2 on, every round gets a new house
   sendLobby(lobby);
   console.log(`Lobby ${lobby.code} started a match with ${lobby.members.length} players`);
 }

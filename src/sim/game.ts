@@ -287,7 +287,7 @@ export class Game {
     p.nextLoadout = [...loadout];
     if (gear) p.nextGear = [...gear];
     if (roles) p.nextRoles = [...roles];
-    if (this.director && p.alive) {
+    if (this.director && p.alive && this.mode !== 'laststand') {
       // Training: new guns right away, fully loaded.
       p.loadout = [...loadout];
       p.ammo = loadout.map((w) => WEAPONS[w].magazineSize);
@@ -900,7 +900,7 @@ export class Game {
       }
     }
     // The round clock. With the bomb down, the bomb's own timer takes over.
-    if (o.roundEndsAt >= 0 && !o.bomb && this.time >= o.roundEndsAt) {
+    if (!this.director && o.roundEndsAt >= 0 && !o.bomb && this.time >= o.roundEndsAt) {
       if (this.teamsPresent() < 2) { o.roundEndsAt = this.time + this.rules.roundTime; return; } // nobody to play against yet
       if (o.attackers >= 0) this.endRound(1 - o.attackers, `Time's up. ${TEAM_NAMES[1 - o.attackers]} wins the round`);
       else this.endRound(-1, "Time's up. Draw");

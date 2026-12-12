@@ -161,6 +161,7 @@ function wire(c: Connection): void {
     picker.setMode(lobby.mode);
     endMatchButton.hidden = !iAmHost;
     $('team-1').parentElement!.hidden = !!mode.coop;
+    $('team-1').parentElement!.parentElement!.style.gridTemplateColumns = mode.coop ? '1fr' : '';
     $('team-0').parentElement!.querySelector('h3')!.textContent = mode.coop ? 'Your squad' : 'Blue';
     for (const team of [0, 1]) {
       const list = teamLists[team];

@@ -127,6 +127,9 @@ function goalLine(game: Game, me: Player): string {
     }
     case 'chamber':
       return `Lives ${'● '.repeat(Math.max(0, me.lives)).trim() || '0'}  ·  one bullet, one kill`;
+    case 'laststand':
+      if (o.matchOver) return 'Overrun! Starting again...';
+      return o.wave === 0 || o.roundEndsAt >= 0 ? `Get ready: wave ${o.wave + 1} is coming` : `Wave ${o.wave}  ·  ${o.enemiesLeft} enemies left`;
     case 'snd':
       return `$${me.money}  ·  ${MODES.snd.goal}`;
     default:
@@ -166,6 +169,11 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
     const left = ends - game.time;
     ctx.fillStyle = o.bomb ? (Math.floor(game.time * 4) % 2 ? '#ff5a4f' : '#ffb0a8') : left < 20 ? '#ffb340' : 'rgba(255,255,255,0.9)';
     ctx.fillText((o.bomb ? 'BOMB ' : '') + clock(left), x + W - 12, y + 16);
+  } else if (m.coop) {
+    ctx.textAlign = 'right';
+    ctx.font = `700 15px ${FONT}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillText(`WAVE ${o.wave}`, x + W - 12, y + 16);
   } else if (m.rounds) {
     ctx.textAlign = 'right';
     ctx.font = `600 12px ${FONT}`;
@@ -200,7 +208,8 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
     ctx.shadowColor = 'black';
     ctx.shadowBlur = 6;
     const text = me.respawnAt >= 0 ? `Back in ${Math.max(1, Math.ceil(me.respawnAt - game.time))}...`
-      : m.rounds ? 'You\'re down. Watching until the next round' : '';
+      : m.rounds ? 'You\'re down. Watching until the next round'
+      : m.coop ? 'You\'re down. You get back up when your squad clears the wave' : '';
     if (text) ctx.fillText(text, vw / 2, vh * 0.72);
   }
   ctx.restore();

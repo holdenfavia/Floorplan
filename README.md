@@ -117,6 +117,7 @@ The host picks a mode in the lobby (and can end a match from the Esc menu to go 
 - **Hostage Rescue**: attackers press E next to the hostage to lead them, then walk them to the WAY OUT circle. Sides swap every round. First to 4.
 - **Gun Game**: every kill moves you to the next of the 14 guns. A kill with the last gun wins. Respawns on.
 - **One in the Chamber**: a pistol with one bullet that always kills; a kill gives you another. Out of bullets, left click knifes. 3 lives each.
+- **Last Stand** (co-op): everyone starts in the house and holds it against waves of bots (the training range bots, in `src/sim/bots.ts`) coming in from the yard. Each wave has more bots, better guns and sharper aim. Clear a wave and everyone gets back up. If you're all down at once, you're overrun and it starts again from wave 1.
 
 In Bomb Defuse and Hostage Rescue attackers and defenders get different gadgets: attackers pick from the breaching charge, decoy and **door camera** (slide it under a door to mark enemies on the other side for 8s); defenders pick from the motion sensor, **barricade** (boards up a door so only a breaching charge gets through) and **trip alarm** (marks enemies who walk past it).
 

@@ -46,9 +46,12 @@ export const MODE_LIST: ModeInfo[] = [
     id: 'chamber', name: 'One in the Chamber', blurb: 'A pistol with one bullet that always kills. A kill earns another. 3 lives each. Out of bullets? Click to knife.',
     goal: 'Make every bullet count', rounds: true, respawn: true, roles: false, economy: false, gear: false, ownGuns: false, winScore: 3, roundTime: 0,
   },
+  {
+    id: 'laststand', name: 'Last Stand', blurb: 'Co-op: everyone holds the house together against waves of bots. How long can you last?',
+    goal: 'Survive the waves', rounds: false, respawn: false, roles: false, economy: false, gear: true, ownGuns: true, winScore: 0, roundTime: 0, coop: true,
+  },
 ];
 
-/** Coming next: Last Stand (co-op waves of bots), once the training range bots are in. */
 export const MODES = Object.fromEntries(MODE_LIST.map((m) => [m.id, m])) as Record<ModeId, ModeInfo>;
 export const DEFAULT_MODE: ModeId = 'elimination';
 
@@ -89,3 +92,17 @@ export const PRICES: Record<WeaponId | GearId, number> = {
 
 export const BOMB = { plantTime: 3, defuseTime: 5, fuse: 40, radius: 300, siteMargin: 0, reach: 48 };
 export const HOSTAGE = { reach: 50, followGap: 30, speed: 125, extractRadius: 130, radius: 12 };
+
+// ---------------------------------------------------------------- Last Stand
+
+export const LAST_STAND = {
+  firstBreak: 8, // seconds to get set up before wave 1
+  breakTime: 12, // seconds between waves
+  overrunTime: 8, // seconds the "overrun" banner stays before starting again
+  baseBots: 3, // bots in wave 1
+  botsPerWave: 2, // extra bots each wave
+  maxAtOnce: 10, // never more bots than this alive at the same time
+  spawnEvery: 1.5, // seconds between bots coming in
+  minSpawnDistance: 550, // bots never appear closer than this to a player
+  bodyTime: 4, // seconds a downed bot lies there before it's cleared away
+};
