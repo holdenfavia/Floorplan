@@ -1,6 +1,7 @@
 import { Game, type Player } from '../sim/game';
 import { angleDiff } from '../sim/geometry';
 import { LocalController, RawInput } from './input';
+import { LoadoutPicker, loadoutLabel, savedLoadout } from './loadout';
 import { Connection, type ReceivedSnapshot } from './net';
 import { drawRoster, drawView, screenToWorld, type View } from './render';
 
@@ -12,7 +13,7 @@ const TICK = 1 / 60;
 const INTERP_DELAY = 100; // ms
 const WORLD_HEIGHT_ON_SCREEN = 900;
 const CAMERA_LOOKAHEAD = 110;
-const HINT = 'Esc menu · WASD move · Mouse aim · Left click fire · Right click steady aim · R reload · Q swap gun · E door   (gamepad works too)';
+const HINT = 'Esc menu & change guns · WASD move · Mouse aim · Left click fire · Right click steady aim · R reload · Q swap gun · E door   (gamepad works too)';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -33,6 +34,16 @@ const startButton = $<HTMLButtonElement>('start');
 const lobbyStatus = $<HTMLParagraphElement>('lobby-status');
 
 const pauseScreen = $<HTMLDivElement>('pause');
+
+// The gun picker appears twice: in the lobby, and in the Esc menu during a match.
+function sendLoadout(l: Parameters<LoadoutPicker['set']>[0]): void {
+  pickers.forEach((p) => p.set(l));
+  conn?.send({ t: 'loadout', loadout: l });
+}
+const pickers = [
+  new LoadoutPicker($('lobby-loadout'), sendLoadout, savedLoadout()),
+  new LoadoutPicker($('pause-loadout'), sendLoadout, savedLoadout()),
+];
 
 const raw = new RawInput(canvas);
 const controller = new LocalController(raw, 0);
@@ -76,6 +87,7 @@ async function connectAndSend(msg: Parameters<Connection['send']>[0]): Promise<v
       conn = null;
       return;
     }
+    conn.send({ t: 'loadout', loadout: pickers[0].value }); // the server needs your guns before the match starts
   }
   conn.send(msg);
 }
@@ -98,6 +110,10 @@ function wire(c: Connection): void {
       for (const m of members) {
         const li = document.createElement('li');
         li.textContent = m.name + (m.id === lobby.host ? '  (host)' : '') + (m.id === lobby.you ? '  (you)' : '');
+        const guns = document.createElement('span');
+        guns.className = 'member-guns';
+        guns.textContent = loadoutLabel(m.loadout);
+        li.append(guns);
         list.append(li);
       }
       for (let i = members.length; i < 2; i++) {

@@ -1,6 +1,7 @@
 import type { Player, Tracer } from './game';
 import type { MapDef } from './map';
 import type { InputState } from './types';
+import type { Loadout } from './weapons';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
 
@@ -9,10 +10,11 @@ export type ClientMessage =
   | { t: 'join'; name: string; code: string } // join a friend's lobby by its 2-digit code
   | { t: 'team'; team: number } // switch to the other team while in the lobby
   | { t: 'start' } // host only: start the match
+  | { t: 'loadout'; loadout: Loadout } // your main gun and pistol; in a match they apply from your next spawn
   | { t: 'leave' } // go back to the menu
   | { t: 'input'; input: InputState };
 
-export interface LobbyMember { id: number; name: string; team: number }
+export interface LobbyMember { id: number; name: string; team: number; loadout: Loadout }
 
 /** Everything the lobby screen shows. Sent whenever anything about the lobby changes. */
 export interface LobbyInfo {
