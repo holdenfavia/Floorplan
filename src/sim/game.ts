@@ -40,6 +40,24 @@ export interface Player {
   gearLeft: number[]; // how many of each you still have this round
   throwLeft: number; // seconds until you can shoot again after throwing or planting
   blind: number; // seconds of flashbang blindness left
+  bot?: BotKind; // training range enemies and targets; real players leave this out
+}
+
+/** Training range: paper targets, guards (stand still), patrollers (walk a route), hunters (come after you). */
+export type BotKind = 'target' | 'guard' | 'patrol' | 'hunter';
+
+/** Training mode plugs into the match through this. Matches between players don't have one. */
+export interface Director {
+  /** Inputs for the bots this tick (player id -> input). */
+  inputs(game: Game, dt: number): Map<number, InputState>;
+  /** Runs after every tick: respawns, timers. */
+  update(game: Game, dt: number): void;
+  /** A player pressed E. Return true if the director used it (so no door opens). */
+  interact(game: Game, p: Player): boolean;
+  /** Someone fired a shot. */
+  shot(game: Game, shooter: Player): void;
+  /** Someone got hit. */
+  hurt(game: Game, victim: Player, from: Player | null): void;
 }
 
 export interface Door extends Rect { open: boolean; startsOpen: boolean; broken: boolean }
@@ -82,6 +100,8 @@ export class Game {
   doors: Door[];
   /** If set, called at the start of every round to get a fresh map (the server uses this for random houses). */
   nextMap: ((round: number) => MapDef) | null = null;
+  /** Training mode: bots, terminals, no rounds. */
+  director: Director | null = null;
   readonly tracers: Tracer[] = [];
   readonly thrown: Thrown[] = [];
   readonly blasts: Blast[] = [];
@@ -115,6 +135,7 @@ export class Game {
     if (counts[team] >= maxPerTeam) return null;
     const p = newPlayer(this.nextId++, name, team, loadout, gear);
     this.players.push(p);
+    if (this.director) { this.placeAtSpawn(p, counts[team]); return p; } // training: no rounds
     if (counts[team] === 0 && counts[1 - team] > 0) {
       this.startRound(); // the first opponent just arrived: start a fresh round
     } else {
@@ -151,6 +172,26 @@ export class Game {
     if (!p) return;
     p.nextLoadout = [...loadout];
     if (gear) p.nextGear = [...gear];
+    if (this.director && p.alive) {
+      // Training: new guns right away, fully loaded.
+      p.loadout = [...loadout];
+      p.ammo = loadout.map((w) => WEAPONS[w].magazineSize);
+      p.weaponIndex = 0;
+      p.reloadLeft = p.cooldown = p.burstLeft = 0;
+      p.equipLeft = WEAPONS[loadout[0]].equipTime;
+      p.gear = [...p.nextGear];
+      p.gearLeft = p.gear.map((g) => GEAR[g].count);
+    }
+  }
+
+  /** Adds a computer-controlled player (training range). */
+  addBot(name: string, team: number, loadout: Loadout, x: number, y: number, angle: number, kind: BotKind): Player {
+    const p = newPlayer(this.nextId++, name, team, loadout, DEFAULT_GEAR);
+    p.gearLeft = [0, 0]; // bots don't throw anything
+    respawn(p, x, y, angle);
+    p.bot = kind;
+    this.players.push(p);
+    return p;
   }
 
   resetMatch(): void {
@@ -180,9 +221,11 @@ export class Game {
   /** Advances the match by dt seconds. inputs maps player id -> that player's input this tick. */
   step(inputs: Map<number, InputState>, dt: number): void {
     this.time += dt;
-    for (const p of this.players) this.simulatePlayer(p, inputs.get(p.id) ?? emptyInput(p.aim), dt);
+    const botInputs = this.director?.inputs(this, dt);
+    for (const p of this.players) this.simulatePlayer(p, inputs.get(p.id) ?? botInputs?.get(p.id) ?? emptyInput(p.aim), dt);
     this.separatePlayers();
     this.stepThrown(dt);
+    this.director?.update(this, dt);
     while (this.tracers.length && this.time - this.tracers[0].time > 1) this.tracers.shift();
     while (this.blasts.length && this.time - this.blasts[0].time > 2) this.blasts.shift();
     while (this.pings.length && this.time - this.pings[0].time > SENSOR.pingTime) this.pings.shift();
@@ -426,6 +469,7 @@ export class Game {
       this.fireHitscan(p, angle + fan, w);
     }
     p.instability = Math.min(p.instability + w.shotInstability * shells, 1);
+    this.director?.shot(this, p);
     const kick = deg(w.recoilKickDeg) * shells;
     p.recoil = clamp(p.recoil + kick * (Math.random() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
   }
@@ -452,15 +496,16 @@ export class Game {
     this.tracers.push({
       x1: shooter.x + dx * muzzle, y1: shooter.y + dy * muzzle,
       x2: shooter.x + dx * dist, y2: shooter.y + dy * dist,
-      hitPlayer: victim !== null, time: this.time,
+      hitPlayer: victim !== null && victim.bot !== 'target', time: this.time, // paper targets don't bleed
     });
-    if (victim) this.damage(victim, damageAt(w, dist));
+    if (victim) this.damage(victim, damageAt(w, dist), shooter);
   }
 
-  private damage(p: Player, amount: number): void {
+  private damage(p: Player, amount: number, from: Player | null = null): void {
     if (!p.alive) return; // e.g. several shotgun pellets hitting someone already down
     p.health -= amount;
     p.hitFlash = 0.12;
+    this.director?.hurt(this, p, from);
     if (p.health > 0) return;
     p.health = 0;
     p.alive = false;
@@ -468,6 +513,7 @@ export class Game {
   }
 
   private checkRoundOver(): void {
+    if (this.director) return; // training has no rounds
     if (!this.roundActive || this.teamsPresent() < 2) return;
     const teamsAlive = new Set(this.players.filter((p) => p.alive).map((p) => p.team));
     if (teamsAlive.size > 1) return;
@@ -483,6 +529,7 @@ export class Game {
   }
 
   private interact(p: Player): void {
+    if (this.director?.interact(this, p)) return;
     let best: Door | null = null;
     let bestDist = PLAYER.doorReach;
     for (const d of this.doors) {
@@ -636,7 +683,7 @@ export class Game {
     }
   }
 
-  private showBanner(text: string, seconds: number): void {
+  showBanner(text: string, seconds: number): void {
     this.banner = text;
     this.bannerUntil = this.time + seconds;
   }
@@ -654,7 +701,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
 }
 
 /** Back to full health and ammo at a spawn point, carrying the guns you last picked. */
-function respawn(p: Player, x: number, y: number, angle: number): void {
+export function respawn(p: Player, x: number, y: number, angle: number): void {
   Object.assign(p, newPlayer(p.id, p.name, p.team, p.nextLoadout, p.nextGear));
   p.x = x;
   p.y = y;
@@ -687,6 +734,6 @@ export function snapshotFor(game: Game, viewerId: number): Snapshot {
     thrown,
     blasts: game.blasts,
     pings: game.pings.filter((p) => p.team === team),
-    roster: game.players.map((p) => ({ id: p.id, name: p.name, team: p.team, alive: p.alive })),
+    roster: game.players.filter((p) => !p.bot).map((p) => ({ id: p.id, name: p.name, team: p.team, alive: p.alive })),
   };
 }

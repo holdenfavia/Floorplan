@@ -1,5 +1,6 @@
 import type { Door, Player, Tracer } from '../sim/game';
-import type { Block, MapDef } from '../sim/map';
+import type { Block, Ground, Label, MapDef } from '../sim/map';
+import type { StationView } from '../sim/training';
 import { PLAYER } from '../sim/tuning';
 import { WEAPONS, type WeaponId } from '../sim/weapons';
 
@@ -19,6 +20,10 @@ const GUN = '#18191b';
 const GUN_LIGHT = '#34363a';
 const LIGHT = { x: 5, y: 7 }; // shadow offset: light comes from the top left
 const BAKE_SCALE = 2; // map texture pixels per world unit (sharp on high-DPI screens)
+// Big maps (the training range) get a slightly softer texture so they fit in memory on phones,
+// and are split into tiles because iPhones refuse canvases over about 16 million pixels.
+const BAKE_BUDGET = 26e6; // pixels for the whole map
+const BAKE_TILE = 4000; // pixels per tile side
 
 // ---------------------------------------------------------------- small helpers
 
@@ -104,35 +109,55 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
 
 // ---------------------------------------------------------------- the baked map
 
-let baked: { map: MapDef; canvas: HTMLCanvasElement } | null = null;
+interface Tile { x: number; y: number; w: number; h: number; canvas: HTMLCanvasElement } // x..h in world units
+let baked: { map: MapDef; tiles: Tile[] } | null = null;
 
 /** Draws the floors, walls, crates and counters (everything except doors). */
 export function drawMapArt(ctx: Ctx, map: MapDef): void {
-  if (!baked || baked.map !== map) baked = { map, canvas: bakeMap(map) };
-  ctx.drawImage(baked.canvas, 0, 0, map.width, map.height);
+  if (!baked || baked.map !== map) baked = { map, tiles: bakeMap(map) };
+  for (const t of baked.tiles) ctx.drawImage(t.canvas, t.x, t.y, t.w, t.h);
 }
 
-function bakeMap(map: MapDef): HTMLCanvasElement {
-  const [canvas, ctx] = makeCanvas(map.width * BAKE_SCALE, map.height * BAKE_SCALE);
-  ctx.scale(BAKE_SCALE, BAKE_SCALE);
+function bakeMap(map: MapDef): Tile[] {
+  const scale = Math.min(BAKE_SCALE, Math.sqrt(BAKE_BUDGET / (map.width * map.height)));
+  const step = BAKE_TILE / scale; // tile size in world units
+  const tiles: Tile[] = [];
+  for (let y = 0; y < map.height; y += step) {
+    for (let x = 0; x < map.width; x += step) {
+      const w = Math.min(step, map.width - x), h = Math.min(step, map.height - y);
+      const [canvas, ctx] = makeCanvas(w * scale, h * scale);
+      ctx.scale(scale, scale);
+      ctx.translate(-x, -y);
+      paintMap(ctx, map);
+      tiles.push({ x, y, w, h, canvas });
+    }
+  }
+  return tiles;
+}
 
-  drawYard(ctx, map);
+function paintMap(ctx: Ctx, map: MapDef): void {
+  if (map.outdoor === 'grass') drawGrassland(ctx, map);
+  else drawYard(ctx, map);
   for (const r of map.indoor) drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 11);
   // Generated houses: kitchens and bathrooms get tiles, other rooms their own boards.
   map.rooms?.forEach((r, i) => {
-    if (r.type === 'kitchen' || r.type === 'bathroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, r.type === 'bathroom' ? 22 : 34, 40 + i);
+    if (r.type === 'concrete') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 60 + i);
+    else if (r.type === 'kitchen' || r.type === 'bathroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, r.type === 'bathroom' ? 22 : 34, 40 + i);
     else drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 20 + i);
   });
 
   // Shadows first, so every block sits on top of every shadow.
   for (const b of map.blocks) if (b.kind !== 'window') drawBlockShadow(ctx, b);
   map.blocks.forEach((b, i) => {
+    if (drawNamedBlock(ctx, b, i)) return;
     if (b.kind === 'window') drawWindow(ctx, b);
     else if (b.kind === 'crate') drawCrate(ctx, b, i);
     else if (b.kind === 'low') drawCounter(ctx, b, i);
     else drawWall(ctx, b, i);
   });
-  return canvas;
+  // Trees last: their leaves hang over everything around them.
+  map.blocks.forEach((b, i) => { if (b.name === 'tree') drawTree(ctx, b, i); });
+  for (const l of map.labels ?? []) drawGroundLabel(ctx, l);
 }
 
 /** Outdoors: a worn concrete yard with slab joints, cracks, oil stains and a pavement apron
@@ -198,6 +223,432 @@ function drawYard(ctx: Ctx, map: MapDef) {
   ctx.setLineDash([]);
 
   grain(ctx, 0, 0, W, H, 0.12, 3);
+}
+
+/** Training range outdoors: grass with mown stripes, gravel paths, a concrete plaza. */
+function drawGrassland(ctx: Ctx, map: MapDef) {
+  const { width: W, height: H } = map;
+  ctx.fillStyle = '#4a6a31';
+  ctx.fillRect(0, 0, W, H);
+  blotches(ctx, 0, 0, W, H, 90, 'rgba(20,40,10,0.18)', 220, 11);
+  blotches(ctx, 0, 0, W, H, 60, 'rgba(190,200,110,0.07)', 180, 12);
+  grassTufts(ctx, 0, 0, W, H, 13);
+  for (const g of map.ground ?? []) drawGround(ctx, g);
+  // Concrete apron around every building.
+  for (const r of map.indoor) {
+    const m = 34;
+    ctx.fillStyle = '#626360';
+    ctx.fillRect(r.x - m, r.y - m, r.w + m * 2, r.h + m * 2);
+    grain(ctx, r.x - m, r.y - m, r.w + m * 2, r.h + m * 2, 0.1, 5);
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(r.x - m, r.y - m, r.w + m * 2, r.h + m * 2);
+  }
+  grain(ctx, 0, 0, W, H, 0.1, 14);
+}
+
+/** Little blades of grass so it doesn't look like green paint. */
+function grassTufts(ctx: Ctx, x: number, y: number, w: number, h: number, seed: number) {
+  const r = rng(seed);
+  const n = Math.floor((w * h) / 900);
+  ctx.lineWidth = 1;
+  for (const color of ['rgba(25,45,12,0.45)', 'rgba(150,185,90,0.35)']) {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i < n / 2; i++) {
+      const gx = x + r() * w, gy = y + r() * h;
+      ctx.moveTo(gx, gy); ctx.lineTo(gx + (r() - 0.5) * 3, gy - 2 - r() * 3);
+    }
+    ctx.stroke();
+  }
+}
+
+function drawGround(ctx: Ctx, g: Ground) {
+  const seed = Math.round(g.x * 3 + g.y * 7);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(g.x, g.y, g.w, g.h);
+  ctx.clip();
+  switch (g.kind) {
+    case 'mown':
+    case 'grass': {
+      // Firing lanes: mown stripes running down range.
+      ctx.fillStyle = g.kind === 'mown' ? '#557a37' : '#4c6f31';
+      ctx.fillRect(g.x, g.y, g.w, g.h);
+      for (let sy = g.y, i = 0; sy < g.y + g.h; sy += 35, i++) {
+        ctx.fillStyle = i % 2 ? 'rgba(255,255,220,0.05)' : 'rgba(0,0,0,0.04)';
+        ctx.fillRect(g.x, sy, g.w, 35);
+      }
+      grassTufts(ctx, g.x, g.y, g.w, g.h, seed);
+      ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(g.x, g.y, g.w, g.h);
+      break;
+    }
+    case 'path':
+    case 'gravel':
+    case 'dirt': {
+      ctx.fillStyle = g.kind === 'path' ? '#8a7c62' : g.kind === 'gravel' ? '#6e6b64' : '#6a5437';
+      ctx.fillRect(g.x, g.y, g.w, g.h);
+      blotches(ctx, g.x, g.y, g.w, g.h, Math.max(3, Math.floor((g.w * g.h) / 20000)), 'rgba(0,0,0,0.12)', 60, seed);
+      // Pebbles.
+      const r = rng(seed + 1);
+      const n = Math.floor((g.w * g.h) / (g.kind === 'gravel' ? 60 : 160));
+      for (let i = 0; i < n; i++) {
+        ctx.fillStyle = r() < 0.5 ? 'rgba(255,250,235,0.22)' : 'rgba(20,15,10,0.3)';
+        ctx.fillRect(g.x + r() * g.w, g.y + r() * g.h, 1.5 + r() * 1.5, 1.5 + r() * 1.5);
+      }
+      grain(ctx, g.x, g.y, g.w, g.h, 0.15, seed + 2);
+      // Soft grassy edge.
+      ctx.strokeStyle = 'rgba(60,85,35,0.6)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(g.x, g.y, g.w, g.h);
+      break;
+    }
+    case 'concrete': {
+      ctx.fillStyle = '#6b6c69';
+      ctx.fillRect(g.x, g.y, g.w, g.h);
+      blotches(ctx, g.x, g.y, g.w, g.h, Math.max(3, Math.floor((g.w * g.h) / 15000)), 'rgba(0,0,0,0.08)', 70, seed);
+      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let x = g.x + 100; x < g.x + g.w; x += 100) { ctx.moveTo(x, g.y); ctx.lineTo(x, g.y + g.h); }
+      for (let y = g.y + 100; y < g.y + g.h; y += 100) { ctx.moveTo(g.x, y); ctx.lineTo(g.x + g.w, y); }
+      ctx.stroke();
+      grain(ctx, g.x, g.y, g.w, g.h, 0.12, seed + 2);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(g.x, g.y, g.w, g.h);
+      break;
+    }
+  }
+  ctx.restore();
+}
+
+/** Garage, gun cage and vault: smooth sealed concrete with yellow safety lines along the walls. */
+function drawConcreteFloor(ctx: Ctx, x: number, y: number, w: number, h: number, seed: number) {
+  ctx.fillStyle = '#6c6e6e';
+  ctx.fillRect(x, y, w, h);
+  blotches(ctx, x, y, w, h, 12, 'rgba(0,0,0,0.1)', 80, seed);
+  blotches(ctx, x, y, w, h, 6, 'rgba(10,8,6,0.18)', 30, seed + 1); // oil stains
+  ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let gx = x + 120; gx < x + w; gx += 120) { ctx.moveTo(gx, y); ctx.lineTo(gx, y + h); }
+  for (let gy = y + 120; gy < y + h; gy += 120) { ctx.moveTo(x, gy); ctx.lineTo(x + w, gy); }
+  ctx.stroke();
+  grain(ctx, x, y, w, h, 0.1, seed + 2);
+  ctx.strokeStyle = 'rgba(214,176,48,0.55)';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([18, 10]);
+  ctx.strokeRect(x + 14, y + 14, w - 28, h - 28);
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
+}
+
+/** Words painted on the ground ("10 m", "ARMORY"). */
+function drawGroundLabel(ctx: Ctx, l: Label) {
+  ctx.save();
+  ctx.font = `800 ${l.size ?? 16}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(240,235,220,0.55)';
+  ctx.fillText(l.text, l.x, l.y);
+  ctx.restore();
+}
+
+/** Blocks with a name get their own look (training range props). Returns false to use the default look. */
+function drawNamedBlock(ctx: Ctx, b: Block, seed: number): boolean {
+  const r = rng(seed * 7 + 3);
+  const horizontal = b.w >= b.h;
+  switch (b.name) {
+    case 'tree': return true; // drawn later, on top
+    case 'bush': {
+      const n = Math.max(2, Math.round(Math.max(b.w, b.h) / 22));
+      for (const [color, grow, off] of [['rgba(0,0,0,0.25)', 2, 4], ['#2f4f22', 2, 0], ['#3f6a2b', -2, -1]] as [string, number, number][]) {
+        ctx.fillStyle = color;
+        for (let i = 0; i < n; i++) {
+          const t = (i + 0.5) / n;
+          const cx = horizontal ? b.x + b.w * t : b.x + b.w / 2, cy = horizontal ? b.y + b.h / 2 : b.y + b.h * t;
+          const rad = Math.min(b.w, b.h) / 2 + 5 + grow;
+          ctx.beginPath(); ctx.arc(cx + off, cy + off, rad, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.fillStyle = 'rgba(160,200,110,0.25)';
+      for (let i = 0; i < n * 3; i++) {
+        ctx.beginPath(); ctx.arc(b.x + r() * b.w, b.y + r() * b.h, 2 + r() * 3, 0, Math.PI * 2); ctx.fill();
+      }
+      return true;
+    }
+    case 'berm': {
+      // An earth bank that stops the bullets.
+      const g = ctx.createLinearGradient(b.x, 0, b.x + b.w, 0);
+      g.addColorStop(0, '#4a3b26'); g.addColorStop(0.5, '#7a6343'); g.addColorStop(1, '#5c4a30');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 14); ctx.fill();
+      grain(ctx, b.x, b.y, b.w, b.h, 0.25, seed);
+      ctx.fillStyle = 'rgba(80,110,45,0.5)';
+      ctx.fillRect(b.x + 4, b.y + 6, b.w * 0.3, b.h - 12);
+      return true;
+    }
+    case 'fence': {
+      if (b.kind === 'wall') {
+        // Chain-link fence with posts.
+        ctx.fillStyle = 'rgba(40,45,40,0.35)';
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.strokeStyle = 'rgba(200,205,200,0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        const len = Math.max(b.w, b.h);
+        for (let t = 0; t < len; t += 8) {
+          if (horizontal) { ctx.moveTo(b.x + t, b.y); ctx.lineTo(b.x + t + b.h, b.y + b.h); ctx.moveTo(b.x + t + b.h, b.y); ctx.lineTo(b.x + t, b.y + b.h); }
+          else { ctx.moveTo(b.x, b.y + t); ctx.lineTo(b.x + b.w, b.y + t + b.w); ctx.moveTo(b.x + b.w, b.y + t); ctx.lineTo(b.x, b.y + t + b.w); }
+        }
+        ctx.stroke();
+        ctx.fillStyle = '#9a9d9a';
+        for (let t = 0; t < len; t += 120) {
+          ctx.beginPath(); ctx.arc(horizontal ? b.x + t : b.x + b.w / 2, horizontal ? b.y + b.h / 2 : b.y + t, 5, 0, Math.PI * 2); ctx.fill();
+        }
+      } else {
+        // Wooden post-and-rail fence.
+        ctx.fillStyle = '#7a5a36';
+        if (horizontal) { ctx.fillRect(b.x, b.y + b.h * 0.2, b.w, 3); ctx.fillRect(b.x, b.y + b.h * 0.7, b.w, 3); }
+        else { ctx.fillRect(b.x + b.w * 0.2, b.y, 3, b.h); ctx.fillRect(b.x + b.w * 0.7, b.y, 3, b.h); }
+        ctx.fillStyle = '#5a4026';
+        for (let t = 0; t <= Math.max(b.w, b.h); t += 90) {
+          ctx.fillRect(horizontal ? b.x + t - 4 : b.x + b.w / 2 - 5, horizontal ? b.y + b.h / 2 - 5 : b.y + t - 4, 9, 9);
+        }
+      }
+      return true;
+    }
+    case 'cage': {
+      // Wire mesh: you can see and shoot through it.
+      ctx.fillStyle = '#2c2e30';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(190,195,200,0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let t = 0; t < Math.max(b.w, b.h); t += 5) {
+        if (horizontal) { ctx.moveTo(b.x + t, b.y); ctx.lineTo(b.x + t + 5, b.y + b.h); } else { ctx.moveTo(b.x, b.y + t); ctx.lineTo(b.x + b.w, b.y + t + 5); }
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#55595d';
+      if (horizontal) { ctx.fillRect(b.x, b.y, b.w, 2); ctx.fillRect(b.x, b.y + b.h - 2, b.w, 2); }
+      else { ctx.fillRect(b.x, b.y, 2, b.h); ctx.fillRect(b.x + b.w - 2, b.y, 2, b.h); }
+      return true;
+    }
+    case 'terminal': {
+      ctx.fillStyle = '#25292d';
+      ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 4); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      const glow = ctx.createRadialGradient(b.x + b.w / 2, b.y + b.h / 2, 2, b.x + b.w / 2, b.y + b.h / 2, 40);
+      glow.addColorStop(0, 'rgba(60,255,140,0.25)'); glow.addColorStop(1, 'rgba(60,255,140,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(b.x - 30, b.y - 30, b.w + 60, b.h + 60);
+      ctx.fillStyle = '#3cff8a';
+      ctx.fillRect(b.x + 5, b.y + 5, b.w - 10, b.h - 12);
+      ctx.fillStyle = 'rgba(0,60,20,0.6)';
+      for (let i = 0; i < 3; i++) ctx.fillRect(b.x + 8, b.y + 7 + i * 3.5, (b.w - 16) * (0.5 + r() * 0.5), 1.5);
+      return true;
+    }
+    case 'truck': {
+      const c = ['#4b5034', '#3d4640', '#5a4b33'][seed % 3];
+      ctx.save();
+      ctx.translate(b.x + b.w / 2, b.y + b.h / 2);
+      if (!horizontal) ctx.rotate(Math.PI / 2);
+      const L = Math.max(b.w, b.h), S = Math.min(b.w, b.h);
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.roundRect(-L / 2, -S / 2, L, S, 8); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.fillRect(-L / 2 + L * 0.3, -S / 2, 3, S); // cab / bed join
+      ctx.fillStyle = '#2b3a44';
+      ctx.fillRect(-L / 2 + 6, -S / 2 + 8, L * 0.12, S - 16); // windscreen
+      ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = -L / 2 + L * 0.36; x < L / 2 - 6; x += 12) { ctx.moveTo(x, -S / 2 + 6); ctx.lineTo(x, S / 2 - 6); } // canvas cover ribs
+      ctx.stroke();
+      ctx.restore();
+      return true;
+    }
+    case 'container': {
+      const c = ['#8a3a2c', '#2f5a7a', '#5b6b3a', '#8a6a2c'][seed % 4];
+      ctx.fillStyle = c;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let t = 6; t < Math.max(b.w, b.h); t += 7) {
+        if (horizontal) { ctx.moveTo(b.x + t, b.y + 3); ctx.lineTo(b.x + t, b.y + b.h - 3); } else { ctx.moveTo(b.x + 3, b.y + t); ctx.lineTo(b.x + b.w - 3, b.y + t); }
+      }
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      return true;
+    }
+    case 'sandbags': {
+      const along = Math.max(b.w, b.h), across = Math.min(b.w, b.h);
+      const bag = 22;
+      for (let row = 0; row < 2; row++) {
+        for (let t = row ? bag / 2 : 0; t < along - 4; t += bag) {
+          const len = Math.min(bag - 2, along - t);
+          const cx = horizontal ? b.x + t + len / 2 : b.x + across * (row ? 0.72 : 0.28);
+          const cy = horizontal ? b.y + across * (row ? 0.72 : 0.28) : b.y + t + len / 2;
+          ctx.fillStyle = `rgb(${Math.round(150 + r() * 20)},${Math.round(132 + r() * 15)},${Math.round(95 + r() * 10)})`;
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, horizontal ? len / 2 : across * 0.3, horizontal ? across * 0.3 : len / 2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(60,50,30,0.5)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
+      return true;
+    }
+    case 'gun rack': {
+      ctx.fillStyle = '#2e3134';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = '#121314';
+      // Rifles standing in the rack, seen from above.
+      for (let t = 8; t < Math.max(b.w, b.h) - 4; t += 13) {
+        if (horizontal) { ctx.fillRect(b.x + t, b.y + 3, 3, b.h - 6); ctx.fillStyle = '#4a3a28'; ctx.fillRect(b.x + t - 1, b.y + b.h - 9, 5, 6); ctx.fillStyle = '#121314'; }
+        else { ctx.fillRect(b.x + 3, b.y + t, b.w - 6, 3); ctx.fillStyle = '#4a3a28'; ctx.fillRect(b.x + b.w - 9, b.y + t - 1, 6, 5); ctx.fillStyle = '#121314'; }
+      }
+      ctx.strokeStyle = '#55595d';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      return true;
+    }
+    case 'ammo crate': {
+      // Olive drab boxes with yellow stencil stripes.
+      const n = Math.max(1, Math.round(Math.max(b.w, b.h) / Math.max(Math.min(b.w, b.h), 36)));
+      for (let i = 0; i < n; i++) {
+        const cw = horizontal ? b.w / n : b.w, ch = horizontal ? b.h : b.h / n;
+        const cx = horizontal ? b.x + i * cw : b.x, cy = horizontal ? b.y : b.y + i * ch;
+        ctx.fillStyle = '#4d5532';
+        ctx.fillRect(cx + 1, cy + 1, cw - 2, ch - 2);
+        ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx + 2, cy + 2, cw - 4, ch - 4);
+        ctx.fillStyle = 'rgba(220,190,60,0.75)';
+        ctx.fillRect(cx + cw * 0.2, cy + ch / 2 - 2, cw * 0.6, 4);
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(cx + 1, cy + 1, cw - 2, 2);
+      }
+      return true;
+    }
+    case 'lockers':
+    case 'filing cabinet':
+    case 'safe':
+    case 'tool chest': {
+      const color = b.name === 'tool chest' ? '#8c2b23' : b.name === 'safe' ? '#3b3e42' : '#6f777d';
+      ctx.fillStyle = color;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+      ctx.lineWidth = 1;
+      const unit = b.name === 'lockers' ? 30 : Math.max(b.w, b.h);
+      ctx.beginPath();
+      for (let t = unit; t < Math.max(b.w, b.h); t += unit) {
+        if (horizontal) { ctx.moveTo(b.x + t, b.y); ctx.lineTo(b.x + t, b.y + b.h); } else { ctx.moveTo(b.x, b.y + t); ctx.lineTo(b.x + b.w, b.y + t); }
+      }
+      ctx.stroke();
+      ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.fillRect(b.x, b.y, b.w, 2);
+      if (b.name === 'safe') { ctx.fillStyle = '#9a9d9f'; ctx.beginPath(); ctx.arc(b.x + b.w / 2, b.y + b.h / 2, 6, 0, Math.PI * 2); ctx.fill(); }
+      return true;
+    }
+    case 'barrels': {
+      const rad = Math.min(b.w, b.h) / 4;
+      for (const [fx, fy] of [[0.27, 0.27], [0.73, 0.27], [0.27, 0.73], [0.73, 0.73]]) {
+        const cx = b.x + b.w * fx, cy = b.y + b.h * fy;
+        ctx.fillStyle = seed % 2 ? '#2f4f7a' : '#7a2f2a';
+        ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, cy, rad * 0.6, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.beginPath(); ctx.arc(cx + rad * 0.35, cy - rad * 0.3, 1.5, 0, Math.PI * 2); ctx.fill();
+      }
+      return true;
+    }
+    case 'bench':
+    case 'park bench':
+    case 'pallet':
+    case 'workbench': {
+      ctx.fillStyle = b.name === 'pallet' ? '#a88a5c' : '#7d5a34';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(40,25,10,0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const gap = b.name === 'pallet' ? 12 : 7;
+      for (let t = gap; t < Math.min(b.w, b.h); t += gap) {
+        if (horizontal) { ctx.moveTo(b.x, b.y + t); ctx.lineTo(b.x + b.w, b.y + t); } else { ctx.moveTo(b.x + t, b.y); ctx.lineTo(b.x + t, b.y + b.h); }
+      }
+      ctx.stroke();
+      ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      grain(ctx, b.x, b.y, b.w, b.h, 0.15, seed);
+      if (b.name === 'workbench') {
+        ctx.fillStyle = '#2a2a2a';
+        ctx.fillRect(b.x + 6, b.y + 20, b.w - 14, 6); // a wrench
+        ctx.fillRect(b.x + 10, b.y + 60, 8, 22); // a tool box
+      }
+      return true;
+    }
+    case 'rail': {
+      ctx.fillStyle = '#8d9194';
+      ctx.fillRect(b.x, b.y + b.h / 2 - 1.5, b.w, 3);
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A tree seen from above: a big leafy canopy with a soft shadow. */
+function drawTree(ctx: Ctx, b: Block, seed: number) {
+  const r = rng(seed * 11);
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2, rad = Math.max(b.w, b.h) * 0.85;
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath(); ctx.arc(cx + 10, cy + 13, rad, 0, Math.PI * 2); ctx.fill();
+  const clumps = 7;
+  for (const [color, scale] of [['#24401c', 1], ['#2f5424', 0.8], ['#3d6a2c', 0.55]] as [string, number][]) {
+    ctx.fillStyle = color;
+    for (let i = 0; i < clumps; i++) {
+      const a = (i / clumps) * Math.PI * 2 + r();
+      const d = rad * 0.45 * scale;
+      ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d - 3 * (1 - scale), cy + Math.sin(a) * d - 4 * (1 - scale), rad * 0.55 * scale, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.fillStyle = 'rgba(190,220,120,0.18)';
+  for (let i = 0; i < 12; i++) {
+    const a = r() * Math.PI * 2, d = r() * rad * 0.7;
+    ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d - 4, cy + Math.sin(a) * d - 5, 2 + r() * 4, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+/** Training terminal sign, floating above the terminal. near: you're close enough to press E. */
+export function drawStationLabel(ctx: Ctx, s: StationView, near: boolean): void {
+  ctx.save();
+  ctx.font = '700 13px system-ui, sans-serif';
+  const sub = near ? 'Press E' : s.sub;
+  const w = Math.max(ctx.measureText(s.title).width, 70) + 20;
+  const x = s.x - w / 2, y = s.y - 62;
+  ctx.fillStyle = near ? 'rgba(20,60,35,0.92)' : 'rgba(10,12,14,0.78)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, 38, 6); ctx.fill();
+  ctx.strokeStyle = near ? '#3cff8a' : 'rgba(60,255,140,0.35)';
+  ctx.lineWidth = near ? 2 : 1;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.fillText(s.title, s.x, y + 13);
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.fillStyle = '#3cff8a';
+  ctx.fillText(sub, s.x, y + 28);
+  ctx.restore();
 }
 
 /** Kitchens and bathrooms: square tiles with grout lines. */
@@ -286,6 +737,7 @@ function drawWoodFloor(ctx: Ctx, x: number, y: number, w: number, h: number, see
 }
 
 function drawBlockShadow(ctx: Ctx, b: Block) {
+  if (b.name === 'tree' || b.name === 'bush') return; // drawn with their own soft shadows
   // A soft shadow from a few stacked, growing rectangles (canvas blur filters are slow and patchy).
   const off = b.kind === 'low' ? 0.5 : 1;
   const strength = b.kind === 'low' ? 0.1 : 0.14;
@@ -484,6 +936,7 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
 export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId): void {
   const r = PLAYER.radius;
   const team = p.team % TEAM_ACCENT.length;
+  if (p.bot === 'target') { drawPaperTarget(ctx, p); return; }
   if (!p.alive) { drawBody(ctx, p, team); return; }
   const a = p.aim + p.recoil;
 
@@ -536,6 +989,40 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId): void {
     ctx.fillStyle = '#ffe9e6';
     ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+/** A paper target on a wooden stand, seen from above, facing the firing line (east).
+ *  When it's knocked down it lies flat behind its stand until it pops back up. */
+function drawPaperTarget(ctx: Ctx, p: Player) {
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(-4, -15, 12, 34);
+  ctx.fillStyle = '#5b4a35'; // stand legs
+  ctx.fillRect(-7, -17, 14, 4);
+  ctx.fillRect(-7, 13, 14, 4);
+  if (p.alive) {
+    ctx.fillStyle = '#e9e1ca'; // the paper board, seen from above
+    ctx.fillRect(-4.5, -PLAYER.radius - 2, 9, PLAYER.radius * 2 + 4);
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-4.5, -PLAYER.radius - 2, 9, PLAYER.radius * 2 + 4);
+    ctx.fillStyle = '#2d2d2d'; // silhouette
+    ctx.beginPath(); ctx.roundRect(-4.5, -9, 9, 18, 3); ctx.fill();
+    ctx.fillStyle = '#d8402f'; // bullseye
+    ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill();
+    if (p.hitFlash > 0) {
+      ctx.globalAlpha = Math.min(1, p.hitFlash * 6);
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(0, 0, PLAYER.radius + 4, 0, Math.PI * 2); ctx.fill();
+    }
+  } else {
+    ctx.fillStyle = 'rgba(233,225,202,0.8)'; // fallen flat
+    ctx.fillRect(-22, -PLAYER.radius, 18, PLAYER.radius * 2);
+    ctx.fillStyle = 'rgba(45,45,45,0.8)';
+    ctx.beginPath(); ctx.arc(-13, 0, 5, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
 }

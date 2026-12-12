@@ -29,11 +29,15 @@ const PASS = PLAYER.radius * 2 + 10; // the narrowest gap we leave between furni
 const BORDER = 24; // thickness of the walls around the whole map
 const HALL = 130; // hallway width (wall centre to wall centre)
 
+/** big: the training range's house. Longer and deeper (more rooms down the hallway),
+ *  with a narrow yard and no border walls, because it gets dropped into a bigger map. */
+export interface HouseOptions { big?: boolean }
+
 /** Makes a house from a seed (any whole number). */
-export function generateHouse(seed: number): MapDef {
+export function generateHouse(seed: number, opts: HouseOptions = {}): MapDef {
   // A few seeds make a house that fails the checks; the next seed along is just as random.
   for (let attempt = 0; attempt < 20; attempt++) {
-    const map = tryHouse((seed + attempt * 7919) >>> 0);
+    const map = tryHouse((seed + attempt * 7919) >>> 0, opts);
     if (map) return { ...map, seed };
   }
   throw new Error(`Could not generate a house for seed ${seed}`);
@@ -126,13 +130,14 @@ const interior = (r: Rect): Rect => grow(r, -WALL / 2);
 
 // --- One attempt at a house ----------------------------------------------------------------
 
-function tryHouse(seed: number): MapDef | null {
+function tryHouse(seed: number, opts: HouseOptions): MapDef | null {
   const rng = new Rng(seed);
+  const big = !!opts.big;
 
   // Footprint and yard.
-  const L = snap(rng.float(1150, 1450)); // house length (west to east)
-  const D = snap(rng.float(740, 900)); // house depth (north to south)
-  const yardX = 440, yardY = 280;
+  const L = big ? snap(rng.float(1650, 1850)) : snap(rng.float(1150, 1450)); // house length (west to east)
+  const D = big ? snap(rng.float(960, 1080)) : snap(rng.float(740, 900)); // house depth (north to south)
+  const yardX = big ? 150 : 440, yardY = big ? 150 : 280;
   const width = L + yardX * 2, height = D + yardY * 2;
   const x0 = yardX, y0 = yardY, x1 = x0 + L, y1 = y0 + D;
   const house: Rect = { x: x0, y: y0, w: L, h: D };
@@ -156,8 +161,9 @@ function tryHouse(seed: number): MapDef | null {
   const hall: PlanRoom = { type: 'hallway', x: xa, y: yN, w: xc - xa, h: HALL };
 
   const wing: PlanRoom[] = [];
-  const north = splitStrip(rng, xa, xc).map((s) => ({ type: 'bedroom' as RoomType, x: s.a, y: y0, w: s.b - s.a, h: yN - y0 }));
-  const south = splitStrip(rng, xa, xc).map((s) => ({ type: 'bedroom' as RoomType, x: s.a, y: yS, w: s.b - s.a, h: y1 - yS }));
+  const maxRooms = big ? 4 : 3;
+  const north = splitStrip(rng, xa, xc, maxRooms).map((s) => ({ type: 'bedroom' as RoomType, x: s.a, y: y0, w: s.b - s.a, h: yN - y0 }));
+  const south = splitStrip(rng, xa, xc, maxRooms).map((s) => ({ type: 'bedroom' as RoomType, x: s.a, y: yS, w: s.b - s.a, h: y1 - yS }));
   wing.push(...north, ...south);
   const endRoom: PlanRoom | null = hasEndRoom ? { type: 'bedroom', x: xc, y: y0, w: x1 - xc, h: D } : null;
   // Smallest wing room is the bathroom; sometimes another is a study.
@@ -237,7 +243,7 @@ function tryHouse(seed: number): MapDef | null {
   const structural = blocks.length;
 
   // Map border.
-  blocks.push(
+  if (!big) blocks.push(
     { x: 0, y: 0, w: width, h: BORDER, kind: 'wall' }, { x: 0, y: height - BORDER, w: width, h: BORDER, kind: 'wall' },
     { x: 0, y: BORDER, w: BORDER, h: height - BORDER * 2, kind: 'wall' }, { x: width - BORDER, y: BORDER, w: BORDER, h: height - BORDER * 2, kind: 'wall' },
   );
@@ -306,16 +312,17 @@ function tryHouse(seed: number): MapDef | null {
   while (!allReachable(map, checkPoints)) {
     // Remove the most recently placed furniture first (yard items, then room items).
     const last = map.blocks.length - 1;
-    if (last < structural + 4) return null; // only walls left and still blocked: try another seed
+    if (last < structural + (big ? 0 : 4)) return null; // only walls left and still blocked: try another seed
     map.blocks.splice(last, 1);
   }
   return mirror(map, rng.chance(0.5), rng.chance(0.5));
 }
 
-/** Cuts the strip from a to b into 1-3 rooms, each at least 230 wide. */
-function splitStrip(rng: Rng, a: number, b: number): { a: number; b: number }[] {
+/** Cuts the strip from a to b into 1 to maxRooms rooms, each at least 230 wide. */
+function splitStrip(rng: Rng, a: number, b: number, maxRooms = 3): { a: number; b: number }[] {
   const min = 230, len = b - a;
-  const n = len >= min * 3 + 60 && rng.chance(0.55) ? 3 : len >= min * 2 ? 2 : 1;
+  let n = len >= min * 3 + 60 && rng.chance(0.55) ? 3 : len >= min * 2 ? 2 : 1;
+  if (maxRooms >= 4) n = len >= min * 4 + 60 && rng.chance(0.6) ? 4 : len >= min * 3 ? 3 : n; // big houses: more, smaller rooms
   const weights = Array.from({ length: n }, () => rng.float(0.5, 1.5));
   const total = weights.reduce((s, w) => s + w, 0);
   const spare = len - min * n;
@@ -409,6 +416,7 @@ const ROOM_ITEMS: Record<RoomType, Item[]> = {
   hallway: [
     { name: 'side table', kind: 'low', along: 60, depth: 24, at: 'wall', chance: 0.4 },
   ],
+  concrete: [],
 };
 
 function furnish(rng: Rng, room: PlanRoom, floor: Rect, out: Block[], fits: (b: Rect, area: Rect) => boolean): void {
@@ -453,7 +461,7 @@ function reachPoints(map: MapDef, openings: Opening[]): { x: number; y: number }
 }
 
 /** Flood fills from the first point over the places a player can stand (doors count as open). */
-function allReachable(map: MapDef, points: { x: number; y: number }[]): boolean {
+export function allReachable(map: MapDef, points: { x: number; y: number }[]): boolean {
   const cols = Math.ceil(map.width / GRID), rows = Math.ceil(map.height / GRID);
   const blocked = new Uint8Array(cols * rows);
   const r = PLAYER.radius;
