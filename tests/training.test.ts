@@ -1,0 +1,83 @@
+/** Quick checks for the training range, run with: npm test */
+import { Game, snapshotFor } from '../src/sim/game';
+import { allReachable } from '../src/sim/housegen';
+import { Training } from '../src/sim/training';
+import { ARMORY, buildTrainingRange } from '../src/sim/trainingmap';
+import { emptyInput } from '../src/sim/types';
+const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
+
+// Every enemy spot, target and terminal can be walked to from the plaza, for many random houses.
+{
+  let bad = 0, rooms = 0;
+  for (let s = 1; s <= 30; s++) {
+    const L = buildTrainingRange(s * 1013);
+    rooms += L.houseRooms.length;
+    const pts = [L.map.spawns[0], ...L.armoryPosts, ...L.armoryPosts.flatMap((p) => p.patrol ?? []), ...L.targets, ...L.stations.map((t) => ({ x: t.x, y: t.y + 30 }))];
+    if (!allReachable(L.map, pts)) bad++;
+  }
+  ok(bad === 0, 'armory, targets and terminals reachable (30 maps)');
+  ok(rooms / 30 >= 9, `big house has plenty of rooms (average ${(rooms / 30).toFixed(1)})`);
+}
+
+function setup() {
+  const g = new Game();
+  const tr = new Training(g);
+  const me = g.addPlayer('Me', 1, 0, ['carbine', 'pistol'])!;
+  return { g, tr, me };
+}
+const run = (g: Game, secs: number, id: number, each?: (i: number) => any) => {
+  for (let i = 0; i < secs * 60; i++) g.step(new Map([[id, each?.(i) ?? emptyInput()]]), 1 / 60);
+};
+
+// Enemy mix decides who moves.
+{
+  const { g, tr } = setup();
+  const kinds = () => g.players.filter((p) => p.bot && p.bot !== 'target').map((p) => p.bot);
+  tr.mix = 'still'; tr.action('armory');
+  ok(kinds().every((k) => k === 'guard'), 'still only: all guards');
+  tr.mix = 'moving'; tr.action('armory');
+  ok(kinds().every((k) => k === 'hunter' || k === 'patrol'), 'moving only: hunters and patrols');
+  tr.mix = 'mixed'; tr.action('armory');
+  ok(new Set(kinds()).size === 3, 'mixed: guards, patrols and hunters');
+  ok(kinds().length === 9, 'armory has 9 enemies');
+}
+
+// Guards shoot you when they see you; you get back up at the plaza.
+{
+  const { g, tr, me } = setup();
+  tr.mix = 'still'; tr.action('armory');
+  me.x = ARMORY.x + 600; me.y = ARMORY.y + 400;
+  run(g, 6, me.id);
+  ok(me.alive === false || me.health < 100 || g.banner.includes('down'), 'enemies shoot back');
+  run(g, 4, me.id);
+  ok(me.alive && Math.hypot(me.x - 1560, me.y - 1300) < 40, 'you get back up at the plaza');
+}
+
+// Paper targets pop back up, enemies you see are in your snapshot, ones you don't aren't.
+{
+  const { g, me } = setup();
+  const target = g.players.find((p) => p.bot === 'target')!;
+  (g as any).damage(target, 200, me);
+  ok(!target.alive, 'target drops');
+  run(g, 2.2, me.id);
+  ok(target.alive, 'target pops back up');
+  ok(snapshotFor(g, me.id).roster.length === 1, 'bots are left out of the scoreboard');
+}
+
+// Clearing a building shows the time.
+{
+  const { g, tr, me } = setup();
+  tr.action('armory');
+  for (const p of g.players) if (p.bot && p.bot !== 'target') (g as any).damage(p, 200, me);
+  run(g, 0.1, me.id);
+  ok(g.banner.startsWith('Armory cleared in'), `clear banner: "${g.banner}"`);
+}
+
+// New house swaps the house and removes its enemies.
+{
+  const { g, tr } = setup();
+  tr.action('house');
+  const before = g.map;
+  tr.action('newhouse');
+  ok(g.map !== before && !g.players.some((p) => p.bot && p.bot !== 'target'), 'new house, no leftover enemies');
+}

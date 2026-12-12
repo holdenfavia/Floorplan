@@ -85,6 +85,28 @@ Click the game once so it gets your keyboard. For a gamepad, press any button on
 - When a whole team is down, the other team scores and a new round starts 3 seconds later. Dead players spectate and can see everyone.
 - If you join between rounds, you spawn at the start of the next round.
 
+## Training range (play alone)
+
+Click **Training range** on the menu. You start on a concrete plaza between three areas:
+
+- **Firing range** (west): five lanes of paper targets at 10, 20 and 30 m, plus one that walks side to side. They pop back up 2 seconds after you drop them.
+- **Armory** (north east): a hand-made building with a garage, a gun cage you can see into through the mesh, a vault, a long corridor, a lobby, a briefing room and an office.
+- **House** (south east): a big random house, about 10 rooms. **New random house** builds a different one.
+
+Walk up to a **green terminal** and press **E** (or use the buttons in the **Esc** menu) to fill a building with enemies, clear them,
+or change the settings. A clock runs until the building is clear, and your best time is kept.
+
+| Enemy | Moves? | What it does |
+|---|---|---|
+| Paper target | no | Range only. Never shoots. |
+| Guard | no | Holds an angle on a door, scanning a little. Shoots when it sees you. |
+| Patrol | yes | Walks a route (e.g. the armory corridor). Stops and shoots when it sees you. |
+| Hunter | yes | Wanders near its spot; hears your shots and comes looking, opening doors. |
+
+**Enemy mix**: *Still only* (all guards), *Mixed* (guards, patrols and a few hunters) or *Moving only*.
+**Difficulty** changes how fast they react, turn and aim (tuning in `BOT_LEVELS` in `src/sim/training.ts`).
+Loadout changes in training apply right away, and grenades refill each time you fill a building.
+
 ## How the combat works
 
 - **Slow movement.** You walk at a deliberate pace, slower still while steadying your aim. Your gun has a maximum turn speed, so you can't snap 180° instantly.
@@ -119,6 +141,8 @@ src/sim/                The game rules, shared by the server and the browser. No
   game.ts               Movement, shooting, health, doors, rounds, line of sight, what each player may see
   protocol.ts           The messages the browser and server send each other
   housegen.ts           Random house generator (rooms, hallway, doors, windows, furniture, yard, spawns)
+  trainingmap.ts        The training range map: firing range, hand-made armory, big random house, terminals
+  training.ts           Training mode: enemy bots (guard, patrol, hunter, target), their path finding, terminals
   weapons.ts tuning.ts map.ts geometry.ts types.ts
 src/client/             The browser side
   main.ts               Connects, sends your input, smooths movement, camera
