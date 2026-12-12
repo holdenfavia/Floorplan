@@ -9,9 +9,6 @@ import {
 } from './gear';
 import type { Snapshot } from './protocol';
 
-/** How far round the small circle the smooth join between it and the vision cone reaches. */
-const FILLET_ANGLE = deg(40);
-
 /** One soldier's full state. Plain data, so it can be sent over the network as JSON later. */
 export interface Player {
   id: number;
@@ -290,11 +287,8 @@ export class Game {
   canSeePoint(p: Player, x: number, y: number, blockers = this.sightBlockers(), smokes = this.smokes()): boolean {
     const dx = x - p.x, dy = y - p.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > PLAYER.peripheralRadius) {
-      if (p.blind > BLIND_THRESHOLD) return false; // flashed: you can't see past arm's reach
-      if (dist > this.visionRange(p)) return false;
-      if (Math.abs(angleDiff(p.aim, Math.atan2(dy, dx))) > this.fov(p) / 2) return false;
-    }
+    // Flashed: sightLimit is just arm's reach. Otherwise the cone, whose edges touch the small circle.
+    if (dist > PLAYER.peripheralRadius && dist > this.sightLimit(p, Math.atan2(dy, dx))) return false;
     return this.sightDistance(p.x, p.y, Math.atan2(dy, dx), dist, blockers, smokes) >= dist - 0.01;
   }
 
@@ -310,44 +304,35 @@ export class Game {
       || this.canSeePoint(p, other.x - sx, other.y - sy, blockers, smokes);
   }
 
-  /** The outline of everything p can see: a full circle of rays, long inside the cone,
-   *  short (peripheral) outside it, each stopped by walls. */
+  /** How far p can see (ignoring walls) in direction a. The cone's two edges are straight lines
+   *  touching the small circle around p, so the circle and cone join cleanly with no crease. */
+  sightLimit(p: Player, a: number): number {
+    const r = PLAYER.peripheralRadius;
+    if (p.blind > BLIND_THRESHOLD) return r;
+    const reach = this.visionRange(p), half = this.fov(p) / 2;
+    const off = Math.abs(angleDiff(p.aim, a));
+    if (off <= half) return reach;
+    if (off >= Math.PI / 2 + half) return r;
+    // Distance from p to the edge line, which runs parallel to the cone's edge, r out to the side.
+    return Math.max(r, Math.min(reach, r / Math.cos(off - Math.PI / 2 - half)));
+  }
+
+  /** The outline of everything p can see: a full circle of rays, each as long as sightLimit and stopped by walls. */
   visionPolygon(p: Player): { x: number; y: number }[] {
     const blockers = this.sightBlockers();
     const smokes = this.smokes();
-    const fov = this.fov(p), half = fov / 2;
-    const reach = p.blind > BLIND_THRESHOLD ? PLAYER.peripheralRadius : this.visionRange(p);
     const pts: { x: number; y: number }[] = [];
-    const add = (a: number, max: number) => {
-      const d = this.sightDistance(p.x, p.y, a, max, blockers, smokes);
+    const add = (a: number) => {
+      const d = this.sightDistance(p.x, p.y, a, this.sightLimit(p, a), blockers, smokes);
       pts.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d });
     };
-    const coneSteps = Math.ceil(fov / deg(0.75));
-    for (let i = 0; i <= coneSteps; i++) add(p.aim - half + (fov * i) / coneSteps, reach);
-    // The small circle around you joins each side of the cone with a smooth curve (a fillet)
-    // instead of a sharp crease. Each curve is a bezier from a point on the cone's edge to a
-    // point on the circle, tangent to both, and walls still cut it off.
-    const r = PLAYER.peripheralRadius;
-    const fillet = reach > r * 2.2 && TAU - fov > 2 * FILLET_ANGLE + 0.01;
-    const bend = fillet ? FILLET_ANGLE : 0;
-    const filletPts = (edge: number, side: 1 | -1, out: boolean) => {
-      // In coordinates relative to the edge direction: Q on the edge, C where the circle's tangent at T meets the edge.
-      const q = r * 2, c = r / Math.cos(bend);
-      const tx = Math.cos(bend) * r, ty = Math.sin(bend) * r;
-      const steps = 8;
-      for (let i = 0; i <= steps; i++) {
-        const t = out ? i / steps : 1 - i / steps; // out: from the cone edge to the circle
-        const u = 1 - t;
-        const x = u * u * q + 2 * u * t * c + t * t * tx;
-        const y = t * t * ty;
-        add(edge + side * Math.atan2(y, x), Math.hypot(x, y));
-      }
-    };
-    if (fillet) filletPts(p.aim + half, 1, true);
-    const back = TAU - fov - 2 * bend - 0.001;
+    // Fine steps across the cone and its edges, coarse steps behind where it is only the circle.
+    const front = Math.min(TAU, this.fov(p) + Math.PI), start = p.aim - front / 2;
+    const frontSteps = Math.ceil(front / deg(0.75));
+    for (let i = 0; i <= frontSteps; i++) add(start + (front * i) / frontSteps);
+    const back = TAU - front;
     const backSteps = Math.ceil(back / deg(6));
-    for (let i = 0; i <= backSteps; i++) add(p.aim + half + bend + 0.0005 + (back * i) / backSteps, r);
-    if (fillet) filletPts(p.aim - half, -1, false);
+    for (let i = 1; i < backSteps; i++) add(start + front + (back * i) / backSteps);
     return pts;
   }
 
