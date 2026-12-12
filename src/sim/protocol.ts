@@ -1,5 +1,6 @@
-import type { Blast, Ping, Player, Thrown, Tracer } from './game';
-import type { Gear } from './gear';
+import type { Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
+import type { Gear, RoleGadgets } from './gear';
+import type { ModeId } from './modes';
 import type { MapDef } from './map';
 import type { InputState } from './types';
 import type { Loadout } from './weapons';
@@ -11,11 +12,13 @@ export type ClientMessage =
   | { t: 'join'; name: string; code: string } // join a friend's lobby by its 2-digit code
   | { t: 'team'; team: number } // switch to the other team while in the lobby
   | { t: 'start' } // host only: start the match
-  | { t: 'loadout'; loadout: Loadout; gear?: Gear } // your guns and grenade/gadget; in a match they apply from your next spawn
+  | { t: 'mode'; mode: ModeId } // host only, in the lobby: pick the game mode
+  | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
+  | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets } // your guns and grenade/gadget(s); in a match they apply from your next spawn
   | { t: 'leave' } // go back to the menu
   | { t: 'input'; input: InputState };
 
-export interface LobbyMember { id: number; name: string; team: number; loadout: Loadout; gear: Gear }
+export interface LobbyMember { id: number; name: string; team: number; loadout: Loadout; gear: Gear; roles: RoleGadgets }
 
 /** Everything the lobby screen shows. Sent whenever anything about the lobby changes. */
 export interface LobbyInfo {
@@ -25,9 +28,19 @@ export interface LobbyInfo {
   host: number;
   members: LobbyMember[];
   playing: boolean; // a match is running in this lobby
+  mode: ModeId; // the game mode the host picked
 }
 
-export interface RosterEntry { id: number; name: string; team: number; alive: boolean }
+export interface RosterEntry {
+  id: number; name: string; team: number; alive: boolean;
+  kills: number; deaths: number;
+  level: number; // Gun Game
+  lives: number; // One in the Chamber
+  money: number; // Search and Destroy, yours and your teammates' (-1 = hidden)
+}
+
+/** Someone went down. killer is '' for a fall with nobody to blame (e.g. your own grenade). */
+export interface KillEvent { killer: string; killerTeam: number; victim: string; victimTeam: number; weapon: string; time: number }
 
 /** What one player is allowed to know right now. Enemies they can't see are left out entirely,
  *  so nobody can cheat by reading the network traffic. */
@@ -41,6 +54,10 @@ export interface Snapshot {
   bannerUntil: number;
   doors: boolean[]; // open?
   broken: boolean[]; // blown off by a breaching charge?
+  locked: boolean[]; // barricaded?
+  mode: ModeId;
+  objective: Objective; // bomb sites, the bomb, the hostage, the round clock...
+  kills: KillEvent[]; // the last few seconds of kills, for the kill feed
   players: Player[]; // only the ones you can see (yourself, teammates, visible enemies)
   tracers: Tracer[]; // gunfire is always visible
   thrown: Thrown[]; // grenades and gadgets you can see or hear, and every smoke cloud
@@ -54,5 +71,6 @@ export type ServerMessage =
   | { t: 'error'; message: string } // e.g. "No lobby with code 47"
   | { t: 'started'; id: number; team: number } // you're in the match now
   | { t: 'left' } // you're back at the menu
+  | { t: 'ended' } // the host ended the match: you're back in the lobby
   | { t: 'map'; map: MapDef } // the house you're playing in; sent on joining a match and when a new round brings a new house
   | Snapshot;

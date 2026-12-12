@@ -1,5 +1,5 @@
 import type { Blast, Game, Ping, Player } from '../sim/game';
-import { BREACH, FLASH, FRAG, SENSOR, SMOKE, type GearId } from '../sim/gear';
+import { ALARM, BREACH, DOORCAM, FLASH, FRAG, SENSOR, SMOKE, type GearId } from '../sim/gear';
 
 /** Drawing for grenades and gadgets: the things on the ground, smoke clouds, explosions,
  *  motion-sensor pings, and the white-out when you're flashed. */
@@ -31,6 +31,19 @@ export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
       const sweep = 1 - (t.next / SENSOR.scanEvery);
       ctx.strokeStyle = `rgba(120,255,170,${0.35 * (1 - sweep)})`;
       ctx.beginPath(); ctx.arc(t.x, t.y, SENSOR.radius * sweep, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (t.kind === 'alarm' && t.team === viewer.team) {
+      // Your own trip alarm: its trigger range, red while it's going off.
+      ctx.strokeStyle = t.radius > 0 ? 'rgba(255,80,60,0.6)' : 'rgba(255,200,120,0.15)';
+      ctx.setLineDash([4, 6]);
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(t.x, t.y, ALARM.radius, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (t.kind === 'doorcam' && t.active && t.team === viewer.team) {
+      // Your own door camera: a faint cone showing where it looks.
+      ctx.fillStyle = 'rgba(127,178,255,0.06)';
+      ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.arc(t.x, t.y, DOORCAM.range, t.dir - 1.4, t.dir + 1.4); ctx.closePath(); ctx.fill();
     }
     if (t.kind === 'breach' && t.team === viewer.team) {
       // Fuse ring counting down on your own charges.
@@ -65,6 +78,17 @@ function drawItemShape(ctx: Ctx, kind: GearId, spin: number): void {
     ctx.strokeStyle = '#6f7a72';
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.stroke();
+  } else if (kind === 'doorcam') {
+    ctx.fillStyle = '#26292b';
+    ctx.fillRect(-4, -4, 8, 8);
+    ctx.fillStyle = '#7fb2ff';
+    ctx.beginPath(); ctx.arc(0, 0, 2.2, 0, Math.PI * 2); ctx.fill(); // lens
+  } else if (kind === 'alarm') {
+    ctx.fillStyle = '#3a3330';
+    ctx.fillRect(-5, -3, 10, 6);
+    ctx.strokeStyle = 'rgba(255,80,60,0.5)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(14, 0); ctx.stroke(); // trip wire
   } else {
     ctx.fillStyle = '#4a4235';
     ctx.fillRect(-5, -4, 10, 8);

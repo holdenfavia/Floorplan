@@ -13,6 +13,7 @@ export class Connection {
   onLobby: (lobby: LobbyInfo) => void = () => {};
   onStarted: () => void = () => {};
   onLeft: () => void = () => {};
+  onEnded: () => void = () => {};
   onError: (message: string) => void = () => {};
   onClosed: () => void = () => {};
   onMap: (map: MapDef) => void = () => {};
@@ -43,6 +44,10 @@ export class Connection {
         this.myId = -1;
         this.snapshots.length = 0;
         this.onLeft();
+      } else if (msg.t === 'ended') {
+        this.myId = -1;
+        this.snapshots.length = 0;
+        this.onEnded();
       } else if (msg.t === 'map') {
         this.onMap(msg.map);
       } else if (msg.t === 'error') {

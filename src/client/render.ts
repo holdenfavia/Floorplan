@@ -4,6 +4,8 @@ import { PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects } from './art';
 import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
+import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
+import { GUN_GAME_ORDER, MODES } from '../sim/modes';
 
 export interface View { x: number; y: number; w: number; h: number; scale: number; camX: number; camY: number }
 
@@ -42,6 +44,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   if (viewer.alive) drawFog(ctx, game, viewer, v);
   // Smoke, explosions and sensor pings show through the fog.
   drawSmoke(ctx, game);
+  drawObjectiveOverFog(ctx, game);
   drawBlasts(ctx, game.blasts, game.time);
   drawPings(ctx, game.pings, game.time);
   if (viewer.alive) drawAim(ctx, game, viewer);
@@ -56,6 +59,7 @@ function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
   drawMapArt(ctx, game.map);
   drawShotDecals(ctx, game.tracers, game.round);
   for (const d of game.doors) drawDoorArt(ctx, d);
+  drawObjectiveFloor(ctx, game);
 }
 
 function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {
@@ -66,6 +70,21 @@ function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void 
   const r = PLAYER.radius;
   drawPlayerArt(ctx, p, game.weapon(p).id);
   if (!p.alive) return;
+  // One in the Chamber knife swing: a quick white arc in front.
+  const swing = game.time - p.knifeAt;
+  if (swing >= 0 && swing < 0.2) {
+    ctx.strokeStyle = `rgba(255,255,255,${0.8 * (1 - swing / 0.2)})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r + 22, p.aim - 1, p.aim + 1); ctx.stroke();
+  }
+  // Just respawned: can't be hurt yet.
+  if (game.time < p.protectedUntil) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath(); ctx.arc(p.x, p.y, r + 10, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   // Reload / weapon switch progress ring.
   const w = game.weapon(p);
@@ -127,10 +146,10 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
   ctx.font = '13px system-ui, sans-serif';
   hint.split('\n').forEach((line, i) => ctx.fillText(line, v.x + 14, v.y + 10 + i * 18));
 
+  const mode = MODES[game.mode];
   const lines = [
-    `${p.name}  ·  ${TEAM_NAMES[p.team]} team`,
-    ...(p.alive ? [] : ['DOWN - wait for the next round']),
-    `Score   Blue ${game.scores[0]} : ${game.scores[1]} Orange   ·   Round ${game.round}`,
+    `${p.name}  ·  ${mode.coop ? 'Co-op' : `${TEAM_NAMES[p.team]} team`}`,
+    mode.rounds ? `Round ${game.round}` : `Kills ${p.kills}  ·  Deaths ${p.deaths}`,
   ];
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
   ctx.font = '14px system-ui, sans-serif';
@@ -140,10 +159,18 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
   ctx.textBaseline = 'alphabetic';
 
   drawWeaponHud(ctx, game, p, v.w, v.h);
+  drawModeHud(ctx, game, p, v.w, v.h);
 }
 
-/** Top-right list of everyone in the match, grouped by team. */
-export function drawRoster(ctx: CanvasRenderingContext2D, roster: RosterEntry[], you: number, x: number, y: number): void {
+/** Top-right list of everyone in the match, grouped by team, with what matters in this mode
+ *  (Gun Game level, lives, money). Returns how many rows it used. */
+export function drawRoster(ctx: CanvasRenderingContext2D, game: Game, roster: RosterEntry[], you: number, x: number, y: number): number {
+  const extra = (r: RosterEntry): string => {
+    if (game.mode === 'gungame') return `  ${r.level + 1}/${GUN_GAME_ORDER.length}`;
+    if (game.mode === 'chamber') return `  ${'●'.repeat(Math.max(0, r.lives))}`;
+    if (r.money >= 0) return `  $${r.money}`;
+    return '';
+  };
   ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
   ctx.font = '14px system-ui, sans-serif';
@@ -153,15 +180,16 @@ export function drawRoster(ctx: CanvasRenderingContext2D, roster: RosterEntry[],
   for (const team of [0, 1]) {
     for (const r of roster.filter((e) => e.team === team)) {
       ctx.fillStyle = r.alive ? TEAM_COLORS[team] : 'rgba(255,255,255,0.35)';
-      ctx.fillText(`${r.id === you ? '> ' : ''}${r.name}${r.alive ? '' : '  (down)'}`, x, y + row++ * 20);
+      ctx.fillText(`${r.id === you ? '> ' : ''}${r.name}${r.alive ? '' : '  (down)'}${extra(r)}`, x, y + row++ * 20);
     }
   }
-  if (roster.length < 2) {
+  if (roster.length < 2 && !MODES[game.mode].coop) {
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
-    ctx.fillText('Waiting for an opponent...', x, y + row * 20 + 6);
+    ctx.fillText('Waiting for an opponent...', x, y + row++ * 20 + 6);
   }
   ctx.shadowBlur = 0;
   ctx.textBaseline = 'alphabetic';
+  return row;
 }
 
 function circle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string): void {
