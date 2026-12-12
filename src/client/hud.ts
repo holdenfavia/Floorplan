@@ -1,6 +1,6 @@
 import type { Game, Player } from '../sim/game';
 import { PLAYER } from '../sim/tuning';
-import { LOADOUT } from '../sim/weapons';
+import type { WeaponId } from '../sim/weapons';
 
 /** The bottom-centre HUD strip: health, rounds left in the magazine (or a reload/switch bar),
  *  and both guns with the one in your hands highlighted.
@@ -88,11 +88,11 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
   }
 
   // Both guns, active one bright with a dot underneath.
-  LOADOUT.forEach((_, i) => {
+  p.loadout.forEach((id, i) => {
     const x = left + 310 + i * 72;
     const active = i === p.weaponIndex;
     ctx.globalAlpha = active ? 1 : 0.35;
-    drawGunIcon(ctx, i, x, 8, 62, 18);
+    drawGunIcon(ctx, id, x, 8, 62, 18);
     if (active) { ctx.fillStyle = TEXT; ctx.beginPath(); ctx.arc(x + 31, H - 6, 2, 0, Math.PI * 2); ctx.fill(); }
     ctx.globalAlpha = 1;
   });
@@ -103,14 +103,72 @@ function lowAmmo(magazine: number): number {
   return Math.max(1, Math.floor(magazine / 4));
 }
 
-/** Side-on gun silhouettes for the slots, drawn from simple shapes. `weapon` 0 = carbine, 1 = marksman. */
-function drawGunIcon(ctx: Ctx, weapon: number, x: number, y: number, w: number, h: number): void {
+/** How to sketch each of the other guns side-on in a 100 x 26 box. */
+interface IconSpec {
+  from: number; to: number; // receiver/body, left to right
+  barrel: number; // barrel end
+  stock?: boolean;
+  mag?: 'straight' | 'curved' | 'box' | 'tube';
+  magX?: number;
+  scope?: boolean;
+  dot?: boolean; // small red-dot sight
+  pump?: boolean;
+  double?: boolean; // two barrels stacked
+  pistol?: boolean; // handgun shape, centred
+  cylinder?: boolean;
+}
+
+const ICONS: Partial<Record<WeaponId, IconSpec>> = {
+  smg: { from: 18, to: 62, barrel: 78, stock: true, mag: 'straight', magX: 46, dot: true },
+  pdw: { from: 10, to: 70, barrel: 80, mag: 'straight', magX: 18, dot: true },
+  rifle: { from: 22, to: 70, barrel: 94, stock: true, mag: 'curved', magX: 44, dot: true },
+  lmg: { from: 20, to: 72, barrel: 100, stock: true, mag: 'box', magX: 40 },
+  dmr: { from: 22, to: 72, barrel: 98, stock: true, mag: 'straight', magX: 46, scope: true },
+  shotgun: { from: 20, to: 50, barrel: 98, stock: true, mag: 'tube', pump: true },
+  slug: { from: 20, to: 50, barrel: 98, stock: true, mag: 'tube', pump: true, scope: true },
+  doublebarrel: { from: 22, to: 46, barrel: 96, stock: true, double: true },
+  spas12: { from: 20, to: 54, barrel: 96, stock: true, mag: 'tube', pump: true, dot: true },
+  pistol: { from: 30, to: 70, barrel: 70, pistol: true },
+  revolver: { from: 30, to: 78, barrel: 78, pistol: true, cylinder: true },
+  machinepistol: { from: 30, to: 70, barrel: 72, pistol: true, mag: 'straight', magX: 36 },
+};
+
+function drawSpecIcon(ctx: Ctx, g: IconSpec): void {
+  ctx.beginPath();
+  if (g.pistol) {
+    ctx.rect(g.from, 8, g.to - g.from, 6); // slide
+    ctx.moveTo(g.from + 2, 14); ctx.lineTo(g.from + 12, 14); ctx.lineTo(g.from + 9, 24); ctx.lineTo(g.from, 24); ctx.closePath(); // grip
+    if (g.cylinder) ctx.rect(g.from + 10, 6, 14, 10);
+    if (g.mag) ctx.rect(g.from + 2, 24, 7, 2);
+    ctx.fill();
+    return;
+  }
+  ctx.rect(g.from, 9, g.to - g.from, 7); // body
+  ctx.rect(g.to, g.double ? 8.5 : 10.5, g.barrel - g.to, g.double ? 3 : 2.5); // barrel
+  if (g.double) ctx.rect(g.to, 12.5, g.barrel - g.to, 3);
+  if (g.stock) { ctx.moveTo(g.from, 10); ctx.lineTo(0, 12); ctx.lineTo(0, 20); ctx.lineTo(g.from, 16); ctx.closePath(); }
+  ctx.moveTo(g.from + 8, 16); ctx.lineTo(g.from + 15, 16); ctx.lineTo(g.from + 12, 23); ctx.lineTo(g.from + 6, 23); ctx.closePath(); // grip
+  const mx = g.magX ?? g.to - 12;
+  if (g.mag === 'straight') ctx.rect(mx, 16, 6, 9);
+  if (g.mag === 'box') ctx.rect(mx, 16, 14, 8);
+  if (g.mag === 'curved') { ctx.moveTo(mx, 16); ctx.lineTo(mx + 7, 16); ctx.quadraticCurveTo(mx + 10, 21, mx + 13, 25); ctx.lineTo(mx + 7, 26); ctx.quadraticCurveTo(mx + 4, 21, mx, 16); ctx.closePath(); }
+  if (g.mag === 'tube') ctx.rect(g.to, 14, (g.barrel - g.to) * 0.75, 2.5);
+  if (g.pump) ctx.rect(g.to + 6, 13, 18, 5);
+  if (g.scope) { ctx.rect(g.from + 8, 3, 24, 4); ctx.rect(g.from + 14, 7, 3, 2); ctx.rect(g.from + 24, 7, 3, 2); }
+  if (g.dot) ctx.rect(g.from + 14, 5, 8, 4);
+  ctx.fill();
+}
+
+/** Side-on gun silhouettes for the slots, drawn from simple shapes. */
+function drawGunIcon(ctx: Ctx, weapon: WeaponId, x: number, y: number, w: number, h: number): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(w / 100, h / 26);
   ctx.fillStyle = TEXT;
+  const spec = ICONS[weapon];
+  if (spec) { drawSpecIcon(ctx, spec); ctx.restore(); return; }
   ctx.beginPath();
-  if (weapon === 1) {
+  if (weapon === 'marksman') {
     // Marksman rifle: long barrel, thumbhole stock, scope, short box mag.
     ctx.moveTo(0, 13); ctx.lineTo(4, 10); ctx.lineTo(22, 10); ctx.lineTo(30, 11);
     ctx.lineTo(70, 11); ctx.lineTo(70, 12.5); ctx.lineTo(100, 12.5); ctx.lineTo(100, 14.5);
