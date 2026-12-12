@@ -1,6 +1,7 @@
 import type { Game, Player } from '../sim/game';
 import type { RosterEntry } from '../sim/protocol';
 import { PLAYER, TEAM_NAMES } from '../sim/tuning';
+import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects } from './art';
 
 export interface View { x: number; y: number; w: number; h: number; scale: number; camX: number; camY: number }
@@ -120,22 +121,19 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
   ctx.font = '13px system-ui, sans-serif';
   hint.split('\n').forEach((line, i) => ctx.fillText(line, v.x + 14, v.y + 10 + i * 18));
 
-  const w = game.weapon(p);
-  let status = '';
-  if (p.reloadLeft > 0) status = `   reloading ${Math.floor(100 * (1 - p.reloadLeft / w.reloadTime))}%`;
-  else if (p.equipLeft > 0) status = '   switching';
   const lines = [
     `${p.name}  ·  ${TEAM_NAMES[p.team]} team`,
-    p.alive ? `Health ${Math.ceil(p.health)}` : 'DOWN - wait for the next round',
-    `${w.name}   ${p.ammo[p.weaponIndex]} / ${w.magazineSize}${status}`,
+    ...(p.alive ? [] : ['DOWN - wait for the next round']),
     `Score   Blue ${game.scores[0]} : ${game.scores[1]} Orange   ·   Round ${game.round}`,
   ];
-  ctx.fillStyle = '#fff';
-  ctx.font = '17px system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.font = '14px system-ui, sans-serif';
   ctx.textBaseline = 'bottom';
-  lines.forEach((line, i) => ctx.fillText(line, v.x + 14, v.y + v.h - 14 - (lines.length - 1 - i) * 24));
+  lines.forEach((line, i) => ctx.fillText(line, v.x + 14, v.y + v.h - 14 - (lines.length - 1 - i) * 20));
   ctx.shadowBlur = 0;
   ctx.textBaseline = 'alphabetic';
+
+  drawWeaponHud(ctx, game, p, v.w, v.h);
 }
 
 /** Top-right list of everyone in the match, grouped by team. */
