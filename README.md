@@ -75,6 +75,8 @@ The server goes to sleep when nobody is playing, so a small game like this costs
 | Switch gun | Q | Y / Triangle |
 | Open / close door | E | A / Cross |
 
+**Phone and iPad (claw grip):** hold the device sideways with both hands. Thumbs: the left stick moves, the right stick aims (push it further to look further; let go and your aim stays put). Index fingers on the top edge: FIRE top right, STEADY top left, with SWAP and RELOAD next to them. DOOR sits by your right thumb. The II button at the top opens the menu. The touch controls appear as soon as you touch the screen during a match.
+
 Click the game once so it gets your keyboard. For a gamepad, press any button on it after the page loads so the browser notices it.
 
 ## How a match works
@@ -116,7 +118,8 @@ src/sim/                The game rules, shared by the server and the browser. No
 src/client/             The browser side
   main.ts               Connects, sends your input, smooths movement, camera
   net.ts                The WebSocket connection
-  input.ts              Keyboard / mouse / gamepad -> InputState
+  input.ts              Keyboard / mouse / gamepad / touch -> InputState
+  touch.ts              On-screen claw-grip controls for phones and tablets
   render.ts             Drawing: map, players, fog of war, HUD, scoreboard
 server/index.ts         The game server: runs the match 60 times a second, sends each player 30 updates a second
 Dockerfile, fly.toml    How Fly.io builds and runs it

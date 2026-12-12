@@ -18,7 +18,8 @@ export function screenToWorld(v: View, sx: number, sy: number) {
 }
 
 /** Draws what one player sees into their part of the screen. */
-export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string): void {
+/** hudTop: on touch screens the HUD goes at the top centre (the corners hold buttons, the bottom holds sticks). */
+export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, hudTop = false): void {
   ctx.save();
   ctx.beginPath();
   ctx.rect(v.x, v.y, v.w, v.h);
@@ -41,7 +42,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   }
   ctx.restore();
 
-  drawHud(ctx, game, viewer, v, hint);
+  drawHud(ctx, game, viewer, v, hint, hudTop);
   ctx.restore();
 }
 
@@ -111,7 +112,7 @@ function drawAim(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   circle(ctx, cx, cy, 1.5, 'rgba(255,255,255,0.9)');
 }
 
-function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, hint: string): void {
+function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, hint: string, top: boolean): void {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.shadowColor = 'black';
@@ -131,6 +132,14 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
     `Score   Blue ${game.scores[0]} : ${game.scores[1]} Orange   ·   Round ${game.round}`,
   ];
   ctx.fillStyle = '#fff';
+  if (top) {
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    lines.slice(1).forEach((line, i) => ctx.fillText(line, v.x + v.w / 2, v.y + 56 + i * 17));
+    ctx.shadowBlur = 0;
+    ctx.textBaseline = 'alphabetic';
+    return;
+  }
   ctx.font = '17px system-ui, sans-serif';
   ctx.textBaseline = 'bottom';
   lines.forEach((line, i) => ctx.fillText(line, v.x + 14, v.y + v.h - 14 - (lines.length - 1 - i) * 24));
@@ -139,8 +148,8 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
 }
 
 /** Top-right list of everyone in the match, grouped by team. */
-export function drawRoster(ctx: CanvasRenderingContext2D, roster: RosterEntry[], you: number, x: number, y: number): void {
-  ctx.textAlign = 'right';
+export function drawRoster(ctx: CanvasRenderingContext2D, roster: RosterEntry[], you: number, x: number, y: number, align: CanvasTextAlign = 'right'): void {
+  ctx.textAlign = align;
   ctx.textBaseline = 'top';
   ctx.font = '14px system-ui, sans-serif';
   ctx.shadowColor = 'black';

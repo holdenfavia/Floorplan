@@ -3,6 +3,7 @@ import { angleDiff } from '../sim/geometry';
 import { LocalController, RawInput } from './input';
 import { Connection, type ReceivedSnapshot } from './net';
 import { drawRoster, drawView, screenToWorld, type View } from './render';
+import { TouchControls } from './touch';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
  *  server says you can see. Other players are shown slightly in the past (INTERP_DELAY) so they
@@ -35,7 +36,8 @@ const lobbyStatus = $<HTMLParagraphElement>('lobby-status');
 const pauseScreen = $<HTMLDivElement>('pause');
 
 const raw = new RawInput(canvas);
-const controller = new LocalController(raw, 0);
+const touch = new TouchControls(canvas);
+const controller = new LocalController(raw, 0, touch);
 const game = new Game(); // a local copy, filled from the server's snapshots, used for drawing
 let conn: Connection | null = null;
 let view: View = { x: 0, y: 0, w: 1, h: 1, scale: 1, camX: 0, camY: 0 };
@@ -51,7 +53,25 @@ function show(screen: Screen): void {
   menu.hidden = screen !== 'menu';
   lobbyScreen.hidden = screen !== 'lobby';
   pauseScreen.hidden = true;
+  touch.enabled = screen === 'game';
+  touch.release();
   if (screen === 'game') canvas.focus();
+}
+
+function togglePause(): void {
+  pauseScreen.hidden = !pauseScreen.hidden;
+  touch.enabled = pauseScreen.hidden;
+  touch.release();
+  if (pauseScreen.hidden) canvas.focus();
+}
+touch.onMenu = () => { if (conn?.inMatch) togglePause(); };
+
+/** On phones, go full screen and sideways when a match starts (Android; iPhone Safari can't). */
+function goFullscreenOnTouch(): void {
+  if (!touch.active || document.fullscreenElement) return;
+  document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
+    .then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape'))
+    .catch(() => { /* not supported here, that's fine */ });
 }
 
 nameInput.value = localStorage.getItem('floorplan-name') ?? '';
@@ -126,12 +146,14 @@ function wire(c: Connection): void {
 }
 
 createButton.addEventListener('click', () => {
+  goFullscreenOnTouch();
   void connectAndSend({ t: 'create', name: playerName() });
 });
 menu.addEventListener('submit', (e) => {
   e.preventDefault();
   const code = codeInput.value.trim();
   if (code.length !== 2) { menuStatus.textContent = 'Enter the 2-digit lobby code your friend sees.'; codeInput.focus(); return; }
+  goFullscreenOnTouch();
   void connectAndSend({ t: 'join', name: playerName(), code });
 });
 
@@ -142,13 +164,10 @@ switchButton.addEventListener('click', () => {
 });
 startButton.addEventListener('click', () => conn?.send({ t: 'start' }));
 $('leave').addEventListener('click', () => conn?.send({ t: 'leave' }));
-$('resume').addEventListener('click', () => { pauseScreen.hidden = true; canvas.focus(); });
+$('resume').addEventListener('click', () => { if (!pauseScreen.hidden) togglePause(); });
 $('quit').addEventListener('click', () => conn?.send({ t: 'leave' }));
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && conn?.inMatch) {
-    pauseScreen.hidden = !pauseScreen.hidden;
-    if (pauseScreen.hidden) canvas.focus();
-  }
+  if (e.code === 'Escape' && conn?.inMatch) togglePause();
 });
 
 function layout(): void {
@@ -157,6 +176,7 @@ function layout(): void {
   canvas.height = Math.floor(window.innerHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   view = { ...view, w: window.innerWidth, h: window.innerHeight, scale: window.innerHeight / WORLD_HEIGHT_ON_SCREEN };
+  touch.layout(window.innerWidth, window.innerHeight);
 }
 
 /** Copies the server's view of the world into our local Game, smoothing movement. */
@@ -234,8 +254,15 @@ function frame(now: number): void {
     view.camX = camera.x;
     view.camY = camera.y;
 
-    drawView(ctx, game, me, view, HINT);
-    drawRoster(ctx, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 12);
+    const roster = snaps[snaps.length - 1].s.roster;
+    if (touch.active) {
+      drawView(ctx, game, me, view, '', true);
+      drawRoster(ctx, roster, conn.myId, 14, touch.topBarBottom + 10, 'left');
+      if (pauseScreen.hidden) touch.draw(ctx);
+    } else {
+      drawView(ctx, game, me, view, HINT);
+      drawRoster(ctx, roster, conn.myId, view.w - 14, 12);
+    }
     if (game.time < game.bannerUntil) {
       ctx.font = '600 36px system-ui, sans-serif';
       ctx.textAlign = 'center';
@@ -245,8 +272,25 @@ function frame(now: number): void {
       ctx.fillText(game.banner, view.w / 2, view.h * 0.28);
       ctx.shadowBlur = 0;
     }
+    if (touch.active && view.h > view.w) drawRotateHint();
   }
   requestAnimationFrame(frame);
+}
+
+/** Claw grip only works sideways, so ask portrait players to turn the device. */
+function drawRotateHint(): void {
+  ctx.fillStyle = 'rgba(10,10,12,0.96)';
+  ctx.fillRect(0, 0, view.w, view.h);
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 20px system-ui, sans-serif';
+  ctx.fillText('Turn your device sideways', view.w / 2, view.h / 2 - 14);
+  ctx.font = '15px system-ui, sans-serif';
+  ctx.fillStyle = '#a9adb3';
+  ctx.fillText('Hold it with both hands: thumbs on the sticks,', view.w / 2, view.h / 2 + 16);
+  ctx.fillText('index fingers on the top buttons.', view.w / 2, view.h / 2 + 36);
+  ctx.textBaseline = 'alphabetic';
 }
 
 window.addEventListener('resize', layout);
