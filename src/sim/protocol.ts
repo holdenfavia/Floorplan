@@ -2,6 +2,8 @@ import type { Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
 import type { Gear, RoleGadgets } from './gear';
 import type { ModeId } from './modes';
 import type { MapDef } from './map';
+import type { TrainingView } from './training';
+import type { TrainingAction } from './trainingmap';
 import type { InputState } from './types';
 import type { Loadout } from './weapons';
 
@@ -15,6 +17,8 @@ export type ClientMessage =
   | { t: 'mode'; mode: ModeId } // host only, in the lobby: pick the game mode
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
   | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets } // your guns and grenade/gadget(s); in a match they apply from your next spawn
+  | { t: 'training'; name: string } // play the training range alone
+  | { t: 'training-action'; action: TrainingAction } // training: same as pressing E at a terminal
   | { t: 'leave' } // go back to the menu
   | { t: 'input'; input: InputState };
 
@@ -64,12 +68,13 @@ export interface Snapshot {
   blasts: Blast[]; // explosions and flashes are always visible
   pings: Ping[]; // enemies your team's motion sensors picked up
   roster: RosterEntry[]; // everyone in the match, for the scoreboard
+  training?: TrainingView; // training range only: enemies left, clock, terminal labels
 }
 
 export type ServerMessage =
   | LobbyInfo
   | { t: 'error'; message: string } // e.g. "No lobby with code 47"
-  | { t: 'started'; id: number; team: number } // you're in the match now
+  | { t: 'started'; id: number; team: number; training?: boolean } // you're in the match (or the training range) now
   | { t: 'left' } // you're back at the menu
   | { t: 'ended' } // the host ended the match: you're back in the lobby
   | { t: 'map'; map: MapDef } // the house you're playing in; sent on joining a match and when a new round brings a new house

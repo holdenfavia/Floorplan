@@ -16,6 +16,7 @@ const INTERP_DELAY = 100; // ms
 const WORLD_HEIGHT_ON_SCREEN = 900;
 const CAMERA_LOOKAHEAD = 110;
 const HINT = 'Esc menu & loadout · WASD move · Mouse aim · Left click fire · Right click steady aim (double barrel: fire both) · R reload · Q swap gun · E door / objective · G grenade · F gadget   (gamepad works too)';
+const TRAINING_HINT = 'Training range · E at a green terminal: spawn enemies, change enemy mix or difficulty · Esc: menu & loadout\nWASD move · Mouse aim · Left click fire · Right click steady aim · R reload · Q swap gun · E door / objective · G grenade · F gadget';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -51,6 +52,7 @@ for (const m of MODE_LIST) {
   modeButtons.append(b);
 }
 const loadoutScreen = $<HTMLDivElement>('loadout-screen');
+const trainingPanel = $<HTMLDivElement>('training-panel');
 
 // --- Loadout ---------------------------------------------------------------------------
 // One loadout screen, opened from the menu, the lobby or the Esc menu. Done goes back.
@@ -188,7 +190,15 @@ function wire(c: Connection): void {
       ? (lobby.members.length < 2 ? 'You can start alone to look around, or wait for friends.' : '')
       : 'Waiting for the host to start the match...';
   };
-  c.onStarted = () => { lastRound = -1; show('game'); };
+  c.onStarted = () => {
+    lastRound = -1;
+    show('game');
+    // The Esc menu is a little different on the training range.
+    trainingPanel.hidden = !c.training;
+    $('pause-title').replaceChildren(...(c.training ? ['Training range'] : ['Lobby ', $('pause-code')]));
+    $('pause-note').textContent = c.training ? 'Loadout changes are yours right away. Grenades and gadgets refill each time you fill a building.' : 'Loadout changes take effect when you next spawn.';
+    $('quit').textContent = c.training ? 'Leave training' : 'Leave match';
+  };
   c.onLeft = () => show('menu');
   c.onEnded = () => { if (c.lobby) c.onLobby(c.lobby); show('lobby'); };
   c.onError = (message) => { menuStatus.textContent = message; };
@@ -198,6 +208,17 @@ function wire(c: Connection): void {
     show('menu');
     menuStatus.textContent = 'Disconnected from the server.';
   };
+}
+
+$('training').addEventListener('click', () => {
+  void connectAndSend({ t: 'training', name: playerName() });
+});
+for (const b of trainingPanel.querySelectorAll<HTMLButtonElement>('button[data-action]')) {
+  b.addEventListener('click', () => {
+    conn?.send({ t: 'training-action', action: b.dataset.action as never });
+    // Spawning: close the menu and go. Settings: stay so you can click again.
+    if (b.dataset.action !== 'mix' && b.dataset.action !== 'difficulty') { pauseScreen.hidden = true; canvas.focus(); }
+  });
 }
 
 createButton.addEventListener('click', () => {
@@ -321,9 +342,17 @@ function frame(now: number): void {
     view.camX = camera.x;
     view.camY = camera.y;
 
-    drawView(ctx, game, me, view, HINT);
-    const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 36);
-    drawKillFeed(ctx, game.kills, game.time, view.w - 14, 46 + rows * 20);
+    const training = snaps[snaps.length - 1].s.training;
+    if (training) {
+      const [mix, difficulty] = [training.stations.find((s) => s.title.startsWith('Enemy mix')), training.stations.find((s) => s.title.startsWith('Difficulty'))];
+      if (mix) $('training-mix').textContent = mix.title;
+      if (difficulty) $('training-difficulty').textContent = difficulty.title;
+    }
+    drawView(ctx, game, me, view, training ? TRAINING_HINT : HINT, training);
+    if (!training) {
+      const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 36);
+      drawKillFeed(ctx, game.kills, game.time, view.w - 14, 46 + rows * 20);
+    }
     if (game.time < game.bannerUntil) {
       ctx.font = '600 36px system-ui, sans-serif';
       ctx.textAlign = 'center';

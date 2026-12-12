@@ -16,6 +16,8 @@ import { Game, snapshotFor } from '../src/sim/game';
 import { generateHouse, randomSeed } from '../src/sim/housegen';
 import type { MapDef } from '../src/sim/map';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
+import { Training } from '../src/sim/training';
+import type { TrainingAction } from '../src/sim/trainingmap';
 import { emptyInput, type InputState } from '../src/sim/types';
 import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
 import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
@@ -53,7 +55,10 @@ interface Lobby {
   game: Game | null; // null until the host starts the match
   mode: ModeId; // the game mode the host picked
   sentMap: MapDef | null; // the house every player in the match has been sent
+  training: Training | null; // set for a solo training range "lobby" (nobody else can join it)
 }
+
+const TRAINING_ACTIONS: TrainingAction[] = ['armory', 'house', 'newhouse', 'clear', 'mix', 'difficulty'];
 
 /** Every round is played in a new, randomly generated house. */
 function newHouse(): MapDef {
@@ -113,14 +118,14 @@ wss.on('connection', (ws) => {
       const code = freeCode();
       if (!code) { send(ws, { t: 'error', message: 'Every lobby code is in use right now. Try again in a minute.' }); return; }
       client.name = cleanName(msg.name);
-      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE };
+      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, training: null };
       lobbies.set(code, lobby);
       addToLobby(client, lobby);
       console.log(`${client.name} created lobby ${code} (${lobbies.size} lobbies)`);
     } else if (msg.t === 'join' && !client.lobby) {
       const code = String(msg.code ?? '').trim();
       const lobby = lobbies.get(code);
-      if (!lobby) { send(ws, { t: 'error', message: `No lobby with code ${code || '??'}. Check the code with your friend.` }); return; }
+      if (!lobby || lobby.training) { send(ws, { t: 'error', message: `No lobby with code ${code || '??'}. Check the code with your friend.` }); return; }
       if (lobby.members.length >= MAX_LOBBY) { send(ws, { t: 'error', message: `Lobby ${code} is full (2 vs 2).` }); return; }
       client.name = cleanName(msg.name);
       addToLobby(client, lobby);
@@ -143,6 +148,11 @@ wss.on('connection', (ws) => {
       sendLobby(client.lobby);
     } else if (msg.t === 'end' && client.lobby && client.lobby.host === client && client.lobby.game) {
       endMatch(client.lobby);
+    } else if (msg.t === 'training' && !client.lobby) {
+      client.name = cleanName(msg.name);
+      startTraining(client);
+    } else if (msg.t === 'training-action' && client.lobby?.training && TRAINING_ACTIONS.includes(msg.action)) {
+      client.lobby.training.action(msg.action);
     } else if (msg.t === 'leave' && client.lobby) {
       leaveLobby(client);
       send(ws, { t: 'left' });
@@ -185,7 +195,7 @@ function leaveLobby(client: Client): void {
   client.inputs = [];
   if (lobby.members.length === 0) {
     lobbies.delete(lobby.code); // empty: the code is free again
-    console.log(`Lobby ${lobby.code} closed (${lobbies.size} lobbies)`);
+    console.log(`${lobby.training ? 'Training range' : 'Lobby'} ${lobby.code} closed (${lobbies.size} lobbies)`);
     return;
   }
   if (lobby.host === client) lobby.host = lobby.members[0];
@@ -193,6 +203,7 @@ function leaveLobby(client: Client): void {
 }
 
 function sendLobby(lobby: Lobby): void {
+  if (lobby.training) return; // no lobby screen in training
   const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout, gear: m.gear, roles: m.roles }));
   for (const m of lobby.members) {
     send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode });
@@ -221,6 +232,23 @@ function endMatch(lobby: Lobby): void {
   }
   sendLobby(lobby);
   console.log(`Lobby ${lobby.code} ended its match`);
+}
+
+/** Training range: a private lobby with just you and the bots. Its code isn't a number, so nobody can join it. */
+function startTraining(client: Client): void {
+  const game = new Game();
+  const training = new Training(game);
+  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.map, training, mode: DEFAULT_MODE };
+  lobbies.set(lobby.code, lobby);
+  client.lobby = lobby;
+  client.team = 0;
+  const p = game.addPlayer(client.name, 1, 0, client.loadout, client.gear)!;
+  client.playerId = p.id;
+  client.inputs = [];
+  client.last = emptyInput(p.aim);
+  send(client.ws, { t: 'started', id: p.id, team: 0, training: true });
+  send(client.ws, { t: 'map', map: game.map });
+  console.log(`${client.name} opened the training range (${lobbies.size} lobbies)`);
 }
 
 function joinGame(client: Client, game: Game): void {
@@ -283,7 +311,8 @@ setInterval(() => {
         for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { t: 'map', map: game.map });
       }
       if (sendNow) {
-        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, snapshotFor(game, c.playerId));
+        const training = lobby.training?.view();
+        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { ...snapshotFor(game, c.playerId), training });
       }
     }
   }

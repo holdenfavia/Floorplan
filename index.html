@@ -61,6 +61,9 @@
       .screen .modes button:disabled:not(.picked) { opacity: 0.55; }
       .screen .modes button.picked:disabled { background: #eef0f2; color: #141416; }
       #mode-blurb { font-size: 14px; min-height: 2.6em; }
+      .training-panel { display: grid; gap: 8px; }
+      .training-panel[hidden] { display: none; }
+      .training-panel .row { flex-wrap: wrap; }
     </style>
   </head>
   <body>
@@ -78,6 +81,8 @@
         <input id="code-input" maxlength="2" inputmode="numeric" pattern="[0-9]*" placeholder="00" autocomplete="off" aria-label="Lobby code" />
         <button type="submit" id="join">Join lobby</button>
       </div>
+      <p class="or">or practise alone</p>
+      <button type="button" class="quiet" id="training">Training range</button>
       <p class="status" id="menu-status"></p>
     </form>
 
@@ -105,9 +110,22 @@
 
     <!-- In a match: Esc opens this -->
     <div id="pause" class="screen dim" hidden>
-      <h2>Lobby <span id="pause-code"></span></h2>
+      <h2 id="pause-title">Lobby <span id="pause-code"></span></h2>
       <p class="kit" id="pause-kit"></p>
-      <p class="note">Loadout changes take effect when you next spawn.</p>
+      <p class="note" id="pause-note">Loadout changes take effect when you next spawn.</p>
+      <!-- Training range only: the same things the terminals do -->
+      <div id="training-panel" class="training-panel" hidden>
+        <div class="row">
+          <button type="button" data-action="armory">Fill armory</button>
+          <button type="button" data-action="house">Fill house</button>
+          <button type="button" class="quiet" data-action="newhouse">New random house</button>
+          <button type="button" class="quiet" data-action="clear">Clear enemies</button>
+        </div>
+        <div class="row">
+          <button type="button" class="quiet" data-action="mix" id="training-mix">Enemy mix</button>
+          <button type="button" class="quiet" data-action="difficulty" id="training-difficulty">Difficulty</button>
+        </div>
+      </div>
       <div class="row">
         <button type="button" id="resume">Keep playing</button>
         <button type="button" class="quiet" id="pause-loadout">Loadout</button>

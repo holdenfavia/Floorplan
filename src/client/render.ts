@@ -1,8 +1,9 @@
 import type { Game, Player } from '../sim/game';
 import type { RosterEntry } from '../sim/protocol';
+import type { TrainingView } from '../sim/training';
 import { PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
-import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects } from './art';
+import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects, drawStationLabel } from './art';
 import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
 import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
 import { GUN_GAME_ORDER, MODES } from '../sim/modes';
@@ -23,7 +24,7 @@ export function screenToWorld(v: View, sx: number, sy: number) {
 }
 
 /** Draws what one player sees into their part of the screen. */
-export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string): void {
+export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, training?: TrainingView): void {
   ctx.save();
   ctx.beginPath();
   ctx.rect(v.x, v.y, v.w, v.h);
@@ -47,11 +48,13 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   drawObjectiveOverFog(ctx, game);
   drawBlasts(ctx, game.blasts, game.time);
   drawPings(ctx, game.pings, game.time);
+  // Terminal labels stay readable through the fog.
+  for (const s of training?.stations ?? []) drawStationLabel(ctx, s, Math.hypot(s.x - viewer.x, s.y - viewer.y) < 70);
   if (viewer.alive) drawAim(ctx, game, viewer);
   ctx.restore();
 
   drawBlindness(ctx, viewer, v.w, v.h);
-  drawHud(ctx, game, viewer, v, hint);
+  drawHud(ctx, game, viewer, v, hint, training);
   ctx.restore();
 }
 
@@ -69,7 +72,7 @@ function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {
 function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   const r = PLAYER.radius;
   drawPlayerArt(ctx, p, game.weapon(p).id);
-  if (!p.alive) return;
+  if (!p.alive || p.bot === 'target') return;
   // One in the Chamber knife swing: a quick white arc in front.
   const swing = game.time - p.knifeAt;
   if (swing >= 0 && swing < 0.2) {
@@ -137,7 +140,7 @@ function drawAim(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   circle(ctx, cx, cy, 1.5, 'rgba(255,255,255,0.9)');
 }
 
-function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, hint: string): void {
+function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, hint: string, training?: TrainingView): void {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.shadowColor = 'black';
@@ -147,7 +150,7 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
   hint.split('\n').forEach((line, i) => ctx.fillText(line, v.x + 14, v.y + 10 + i * 18));
 
   const mode = MODES[game.mode];
-  const lines = [
+  const lines = training ? [p.name] : [
     `${p.name}  ·  ${mode.coop ? 'Co-op' : `${TEAM_NAMES[p.team]} team`}`,
     mode.rounds ? `Round ${game.round}` : `Kills ${p.kills}  ·  Deaths ${p.deaths}`,
   ];
@@ -159,7 +162,20 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
   ctx.textBaseline = 'alphabetic';
 
   drawWeaponHud(ctx, game, p, v.w, v.h);
-  drawModeHud(ctx, game, p, v.w, v.h);
+  if (!training) drawModeHud(ctx, game, p, v.w, v.h);
+
+  // Training: enemies left and the clock, top centre.
+  if (training?.info) {
+    ctx.font = '600 16px system-ui, sans-serif';
+    const w = ctx.measureText(training.info).width + 28;
+    ctx.fillStyle = 'rgba(12,14,18,0.55)';
+    ctx.beginPath(); ctx.roundRect(v.x + v.w / 2 - w / 2, v.y + 52, w, 30, 6); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(training.info, v.x + v.w / 2, v.y + 67);
+    ctx.textBaseline = 'alphabetic';
+  }
 }
 
 /** Top-right list of everyone in the match, grouped by team, with what matters in this mode
