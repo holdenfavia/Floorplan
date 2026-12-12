@@ -8,6 +8,7 @@ export interface InputState {
   fireHeld: boolean;
   firePressed: boolean; // true only on the tick the trigger was pulled
   steady: boolean; // hold to aim carefully: slower, more accurate, narrower view
+  steadyPressed: boolean; // true only on the tick right click was pressed (double barrel: fire both)
   reloadPressed: boolean;
   swapPressed: boolean;
   interactPressed: boolean;
@@ -16,7 +17,7 @@ export interface InputState {
 export function emptyInput(aimAngle = 0): InputState {
   return {
     moveX: 0, moveY: 0, aimAngle, aimDistance: 200,
-    fireHeld: false, firePressed: false, steady: false,
+    fireHeld: false, firePressed: false, steady: false, steadyPressed: false,
     reloadPressed: false, swapPressed: false, interactPressed: false,
   };
 }

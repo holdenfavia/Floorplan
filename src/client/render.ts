@@ -64,7 +64,7 @@ function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void 
 
   // Reload / weapon switch progress ring.
   const w = game.weapon(p);
-  const progress = p.reloadLeft > 0 ? 1 - p.reloadLeft / w.reloadTime : p.equipLeft > 0 ? 1 - p.equipLeft / w.equipTime : -1;
+  const progress = p.reloadLeft > 0 ? 1 - p.reloadLeft / Math.max(p.reloadTotal, 0.01) : p.equipLeft > 0 ? 1 - p.equipLeft / w.equipTime : -1;
   if (progress >= 0) {
     ctx.strokeStyle = 'rgba(255,255,255,0.8)';
     ctx.lineWidth = 2;

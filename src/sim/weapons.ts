@@ -13,7 +13,10 @@ export interface Weapon {
   automatic: boolean; // hold the trigger to keep firing?
   fireInterval: number; // seconds between shots (between bursts for burst guns)
   magazineSize: number;
-  reloadTime: number; // seconds
+  reloadTime: number; // magazine guns: seconds to swap the magazine. Shell-by-shell guns: seconds per shell
+  reloadStyle?: 'magazine' | 'shells'; // 'shells' loads one round at a time, and pulling the trigger stops early
+  reloadStart?: number; // shells: seconds to get ready before the first shell goes in
+  emptyReloadExtra?: number; // extra seconds when the gun was completely empty (racking the slide, chambering a round)
   equipTime: number; // seconds before you can shoot after switching to it
   baseSpreadDeg: number; // cone of fire when fully settled
   maxExtraSpreadDeg: number; // extra cone at full instability
@@ -27,6 +30,7 @@ export interface Weapon {
   /** Optional extras. Leave them out for a normal one-bullet gun. */
   pellets?: number; // shotguns: bullets per shot (each uses one round from the magazine together)
   pelletSpreadDeg?: number; // shotguns: how wide the pellets fan out around the aim
+  bothBarrels?: boolean; // double barrel: right click fires every loaded shell at once (instead of steady aim)
   burstCount?: number; // burst guns: one trigger pull fires this many rounds
   burstInterval?: number; // seconds between rounds inside a burst
   moveSpeedMultiplier?: number; // heavy guns slow you down (0.8 = 20% slower)
@@ -48,47 +52,53 @@ export const CARBINE: Weapon = {
   damage: 55, maxRange: 1600, automatic: false, fireInterval: 0.18, magazineSize: 8, reloadTime: 2.0, equipTime: 0.5,
   baseSpreadDeg: 1.0, maxExtraSpreadDeg: 10, settleTime: 0.5, moveInstability: 0.7, turnInstability: 0.35,
   shotInstability: 0.3, steadySpreadMultiplier: 0.5, recoilKickDeg: 2.0, recoilRecoveryDegPerSec: 10,
+  emptyReloadExtra: 0.5,
 };
 
 export const MARKSMAN: Weapon = {
   id: 'marksman', name: 'Marksman rifle', slot: 'primary',
-  blurb: 'Bolt action. 1 hit kills. Stand still to be accurate.',
-  damage: 100, maxRange: 2000, automatic: false, fireInterval: 1.0, magazineSize: 4, reloadTime: 3.0, equipTime: 0.8,
+  blurb: 'Bolt action. 1 hit kills. Loads round by round.',
+  damage: 100, maxRange: 2000, automatic: false, fireInterval: 1.0, magazineSize: 4, reloadTime: 0.6, equipTime: 0.8,
   baseSpreadDeg: 0.3, maxExtraSpreadDeg: 16, settleTime: 0.9, moveInstability: 1.0, turnInstability: 0.5,
   shotInstability: 0.8, steadySpreadMultiplier: 0.35, recoilKickDeg: 4.0, recoilRecoveryDegPerSec: 8,
   barrelLength: 18,
+  reloadStyle: 'shells',
+  reloadStart: 0.5,
 };
 
 export const SMG: Weapon = {
   id: 'smg', name: 'SMG', slot: 'primary',
   blurb: 'Full auto. 4 hits. Accurate on the move, weak at range.',
-  damage: 25, maxRange: 1000, automatic: true, fireInterval: 0.09, magazineSize: 25, reloadTime: 2.2, equipTime: 0.4,
+  damage: 25, maxRange: 1000, automatic: true, fireInterval: 0.09, magazineSize: 25, reloadTime: 2.0, equipTime: 0.4,
   baseSpreadDeg: 2.0, maxExtraSpreadDeg: 9, settleTime: 0.35, moveInstability: 0.35, turnInstability: 0.2,
   shotInstability: 0.12, steadySpreadMultiplier: 0.6, recoilKickDeg: 0.8, recoilRecoveryDegPerSec: 14,
   falloffStart: 600, falloffMinMultiplier: 0.6, barrelLength: 11,
+  emptyReloadExtra: 0.4,
 };
 
 export const PDW: Weapon = {
   id: 'pdw', name: 'Burst PDW', slot: 'primary',
   blurb: '3-round bursts. 3 hits, so one full burst kills.',
-  damage: 34, maxRange: 1200, automatic: false, fireInterval: 0.5, magazineSize: 21, reloadTime: 2.4, equipTime: 0.45,
+  damage: 34, maxRange: 1200, automatic: false, fireInterval: 0.5, magazineSize: 21, reloadTime: 2.2, equipTime: 0.45,
   baseSpreadDeg: 1.4, maxExtraSpreadDeg: 10, settleTime: 0.45, moveInstability: 0.5, turnInstability: 0.25,
   shotInstability: 0.12, steadySpreadMultiplier: 0.5, recoilKickDeg: 0.9, recoilRecoveryDegPerSec: 12,
   burstCount: 3, burstInterval: 0.065, barrelLength: 12,
+  emptyReloadExtra: 0.4,
 };
 
 export const RIFLE: Weapon = {
   id: 'rifle', name: 'Assault rifle', slot: 'primary',
   blurb: 'Full auto. 3 hits. Middle of the road at everything.',
-  damage: 34, maxRange: 1500, automatic: true, fireInterval: 0.12, magazineSize: 20, reloadTime: 2.4, equipTime: 0.55,
+  damage: 34, maxRange: 1500, automatic: true, fireInterval: 0.12, magazineSize: 20, reloadTime: 2.3, equipTime: 0.55,
   baseSpreadDeg: 1.2, maxExtraSpreadDeg: 11, settleTime: 0.5, moveInstability: 0.65, turnInstability: 0.3,
   shotInstability: 0.18, steadySpreadMultiplier: 0.5, recoilKickDeg: 1.3, recoilRecoveryDegPerSec: 11,
+  emptyReloadExtra: 0.5,
 };
 
 export const LMG: Weapon = {
   id: 'lmg', name: 'LMG', slot: 'primary',
   blurb: 'Full auto. 3 hits. 60 rounds, but heavy: slow walk, slow reload.',
-  damage: 34, maxRange: 1600, automatic: true, fireInterval: 0.11, magazineSize: 60, reloadTime: 5.0, equipTime: 1.2,
+  damage: 34, maxRange: 1600, automatic: true, fireInterval: 0.11, magazineSize: 60, reloadTime: 5.5, equipTime: 1.2,
   baseSpreadDeg: 1.4, maxExtraSpreadDeg: 16, settleTime: 1.0, moveInstability: 1.0, turnInstability: 0.6,
   shotInstability: 0.14, steadySpreadMultiplier: 0.3, recoilKickDeg: 1.2, recoilRecoveryDegPerSec: 10,
   moveSpeedMultiplier: 0.8, barrelLength: 20,
@@ -96,47 +106,60 @@ export const LMG: Weapon = {
 
 export const SHOTGUN: Weapon = {
   id: 'shotgun', name: 'Pump shotgun', slot: 'primary',
-  blurb: '8 pellets. Kills in one shot up close, useless far away.',
-  damage: 16, maxRange: 520, automatic: false, fireInterval: 0.85, magazineSize: 5, reloadTime: 3.0, equipTime: 0.6,
-  baseSpreadDeg: 1.0, maxExtraSpreadDeg: 8, settleTime: 0.5, moveInstability: 0.4, turnInstability: 0.25,
+  blurb: '9 pellets, medium spread. 1 shot kills to mid range. Loads shell by shell.',
+  damage: 12, maxRange: 850, automatic: false, fireInterval: 0.9, magazineSize: 5, reloadTime: 0.5, equipTime: 0.6,
+  baseSpreadDeg: 0.8, maxExtraSpreadDeg: 8, settleTime: 0.5, moveInstability: 0.4, turnInstability: 0.25,
   shotInstability: 0.7, steadySpreadMultiplier: 0.6, recoilKickDeg: 5.0, recoilRecoveryDegPerSec: 8,
-  pellets: 8, pelletSpreadDeg: 7, falloffStart: 160, falloffMinMultiplier: 0.25,
+  pellets: 9, pelletSpreadDeg: 5, falloffStart: 300, falloffMinMultiplier: 0.5,
+  reloadStyle: 'shells',
+  reloadStart: 0.4,
+  emptyReloadExtra: 0.4,
 };
 
 export const SLUG_SHOTGUN: Weapon = {
   id: 'slug', name: 'Slug shotgun', slot: 'primary',
-  blurb: 'Fires one heavy slug. 85 damage up close, weaker far away.',
-  damage: 85, maxRange: 1100, automatic: false, fireInterval: 0.95, magazineSize: 5, reloadTime: 3.0, equipTime: 0.6,
-  baseSpreadDeg: 0.8, maxExtraSpreadDeg: 12, settleTime: 0.6, moveInstability: 0.6, turnInstability: 0.3,
+  blurb: 'One heavy slug. 1 hit kills up close, 2 at range. Loads shell by shell.',
+  damage: 100, maxRange: 1300, automatic: false, fireInterval: 1.0, magazineSize: 5, reloadTime: 0.55, equipTime: 0.6,
+  baseSpreadDeg: 0.6, maxExtraSpreadDeg: 12, settleTime: 0.6, moveInstability: 0.6, turnInstability: 0.3,
   shotInstability: 0.8, steadySpreadMultiplier: 0.5, recoilKickDeg: 5.5, recoilRecoveryDegPerSec: 8,
-  falloffStart: 400, falloffMinMultiplier: 0.55,
+  falloffStart: 350, falloffMinMultiplier: 0.6,
+  reloadStyle: 'shells',
+  reloadStart: 0.4,
+  emptyReloadExtra: 0.4,
 };
 
 export const DOUBLE_BARREL: Weapon = {
   id: 'doublebarrel', name: 'Double barrel', slot: 'primary',
-  blurb: 'Two shells, fired back to back. Deadly in a doorway, then reload.',
-  damage: 14, maxRange: 420, automatic: false, fireInterval: 0.25, magazineSize: 2, reloadTime: 2.6, equipTime: 0.5,
-  baseSpreadDeg: 1.0, maxExtraSpreadDeg: 8, settleTime: 0.45, moveInstability: 0.35, turnInstability: 0.2,
+  blurb: 'Tight spread, 2 quick shells. Right click fires both at once. Fast reload.',
+  damage: 12, maxRange: 800, automatic: false, fireInterval: 0.3, magazineSize: 2, reloadTime: 0.35, equipTime: 0.5,
+  baseSpreadDeg: 0.8, maxExtraSpreadDeg: 8, settleTime: 0.45, moveInstability: 0.35, turnInstability: 0.2,
   shotInstability: 0.5, steadySpreadMultiplier: 0.7, recoilKickDeg: 5.0, recoilRecoveryDegPerSec: 10,
-  pellets: 10, pelletSpreadDeg: 9, falloffStart: 130, falloffMinMultiplier: 0.2,
+  pellets: 9, pelletSpreadDeg: 3.5, falloffStart: 300, falloffMinMultiplier: 0.4,
+  reloadStyle: 'shells',
+  reloadStart: 0.5,
+  bothBarrels: true,
 };
 
 export const SPAS12: Weapon = {
   id: 'spas12', name: 'SPAS-12', slot: 'primary',
-  blurb: 'Semi-auto shotgun. 2 quick shots kill up close. 8 shells, long reload.',
-  damage: 13, maxRange: 480, automatic: false, fireInterval: 0.35, magazineSize: 8, reloadTime: 3.6, equipTime: 0.75,
+  blurb: 'Semi-auto, wide spread. 2 quick shots kill. 7 shells, loads shell by shell.',
+  damage: 12, maxRange: 750, automatic: false, fireInterval: 0.4, magazineSize: 7, reloadTime: 0.45, equipTime: 0.75,
   baseSpreadDeg: 1.0, maxExtraSpreadDeg: 9, settleTime: 0.5, moveInstability: 0.45, turnInstability: 0.25,
   shotInstability: 0.5, steadySpreadMultiplier: 0.6, recoilKickDeg: 3.5, recoilRecoveryDegPerSec: 9,
-  pellets: 7, pelletSpreadDeg: 8, falloffStart: 140, falloffMinMultiplier: 0.25, moveSpeedMultiplier: 0.95,
+  pellets: 8, pelletSpreadDeg: 6.5, falloffStart: 250, falloffMinMultiplier: 0.45, moveSpeedMultiplier: 0.95,
+  reloadStyle: 'shells',
+  reloadStart: 0.45,
+  emptyReloadExtra: 0.4,
 };
 
 export const DMR: Weapon = {
   id: 'dmr', name: 'DMR', slot: 'primary',
   blurb: 'Semi-auto. 70 damage: 2 hits, or 1 hit plus any chip.',
-  damage: 70, maxRange: 1900, automatic: false, fireInterval: 0.32, magazineSize: 10, reloadTime: 2.6, equipTime: 0.7,
+  damage: 70, maxRange: 1900, automatic: false, fireInterval: 0.32, magazineSize: 10, reloadTime: 2.5, equipTime: 0.7,
   baseSpreadDeg: 0.5, maxExtraSpreadDeg: 13, settleTime: 0.75, moveInstability: 0.9, turnInstability: 0.45,
   shotInstability: 0.55, steadySpreadMultiplier: 0.45, recoilKickDeg: 3.0, recoilRecoveryDegPerSec: 9,
   barrelLength: 18,
+  emptyReloadExtra: 0.5,
 };
 
 // ---------------------------------------------------------------- pistols
@@ -144,16 +167,17 @@ export const DMR: Weapon = {
 export const PISTOL: Weapon = {
   id: 'pistol', name: 'Service pistol', slot: 'secondary',
   blurb: 'Semi-auto. 3 hits. Very quick to pull out.',
-  damage: 34, maxRange: 1100, automatic: false, fireInterval: 0.2, magazineSize: 12, reloadTime: 1.5, equipTime: 0.3,
+  damage: 34, maxRange: 1100, automatic: false, fireInterval: 0.2, magazineSize: 12, reloadTime: 1.4, equipTime: 0.3,
   baseSpreadDeg: 1.5, maxExtraSpreadDeg: 9, settleTime: 0.35, moveInstability: 0.45, turnInstability: 0.25,
   shotInstability: 0.3, steadySpreadMultiplier: 0.6, recoilKickDeg: 1.8, recoilRecoveryDegPerSec: 14,
   barrelLength: 6,
+  emptyReloadExtra: 0.3,
 };
 
 export const REVOLVER: Weapon = {
   id: 'revolver', name: 'Revolver', slot: 'secondary',
-  blurb: '2 hits. 6 rounds, big kick, slow reload.',
-  damage: 55, maxRange: 1300, automatic: false, fireInterval: 0.55, magazineSize: 6, reloadTime: 3.0, equipTime: 0.4,
+  blurb: '2 hits. 6 rounds, big kick. Speedloader reload.',
+  damage: 55, maxRange: 1300, automatic: false, fireInterval: 0.55, magazineSize: 6, reloadTime: 2.6, equipTime: 0.4,
   baseSpreadDeg: 1.0, maxExtraSpreadDeg: 12, settleTime: 0.55, moveInstability: 0.6, turnInstability: 0.3,
   shotInstability: 0.6, steadySpreadMultiplier: 0.5, recoilKickDeg: 4.5, recoilRecoveryDegPerSec: 9,
   barrelLength: 8,
@@ -162,10 +186,11 @@ export const REVOLVER: Weapon = {
 export const MACHINE_PISTOL: Weapon = {
   id: 'machinepistol', name: 'Machine pistol', slot: 'secondary',
   blurb: 'Full auto. 5 hits. Sprays everywhere.',
-  damage: 20, maxRange: 800, automatic: true, fireInterval: 0.065, magazineSize: 18, reloadTime: 1.8, equipTime: 0.3,
+  damage: 20, maxRange: 800, automatic: true, fireInterval: 0.065, magazineSize: 18, reloadTime: 1.7, equipTime: 0.3,
   baseSpreadDeg: 3.0, maxExtraSpreadDeg: 12, settleTime: 0.3, moveInstability: 0.4, turnInstability: 0.2,
   shotInstability: 0.15, steadySpreadMultiplier: 0.7, recoilKickDeg: 1.6, recoilRecoveryDegPerSec: 12,
   falloffStart: 450, falloffMinMultiplier: 0.6, barrelLength: 7,
+  emptyReloadExtra: 0.3,
 };
 
 /** Every gun, in the order the loadout picker shows them. */
@@ -191,6 +216,13 @@ export function cleanLoadout(primary: unknown, secondary: unknown): Loadout {
     p && p.slot === 'primary' ? p.id : DEFAULT_LOADOUT[0],
     s && s.slot === 'secondary' ? s.id : DEFAULT_LOADOUT[1],
   ];
+}
+
+/** Seconds to fill the gun from completely empty (shown in the loadout picker). */
+export function fullReloadTime(w: Weapon): number {
+  const extra = w.emptyReloadExtra ?? 0;
+  if (w.reloadStyle === 'shells') return (w.reloadStart ?? 0) + extra + w.reloadTime * w.magazineSize;
+  return w.reloadTime + extra;
 }
 
 /** Damage one bullet does after travelling `dist`. */

@@ -22,7 +22,7 @@ export class RawInput {
     });
     canvas.addEventListener('mousedown', (e) => { this.mouseButtons.add(e.button); canvas.focus(); });
     window.addEventListener('mouseup', (e) => this.mouseButtons.delete(e.button));
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right click = steady aim
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right click = steady aim (double barrel: fire both)
   }
 
   key(code: string): boolean {
@@ -72,6 +72,7 @@ export abstract class PlayerController {
     s.fireHeld = b.fire;
     s.firePressed = b.fire && !this.prev.fire;
     s.steady = b.steady;
+    s.steadyPressed = b.steady && !this.prev.steady;
     s.reloadPressed = b.reload && !this.prev.reload;
     s.swapPressed = b.swap && !this.prev.swap;
     s.interactPressed = b.interact && !this.prev.interact;
