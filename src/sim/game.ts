@@ -1,6 +1,6 @@
-import { angleDiff, castRay, clamp, deg, pushCircleOutOfRect, rayCircle, TAU } from './geometry';
-import { blocksSight, TEST_MAP, type MapDef } from './map';
-import { PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
+import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
+import { blocksSight, TEST_MAP, type DoorDef, type MapDef } from './map';
+import { DOOR, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
@@ -100,7 +100,42 @@ function emptyObjective(): Objective {
   return { attackers: -1, sites: [], bomb: null, hostage: null, extract: null, roundEndsAt: -1, matchOver: false, wave: 0, enemiesLeft: 0 };
 }
 
-export interface Door extends Rect { open: boolean; startsOpen: boolean; broken: boolean; locked: boolean }
+/** A door in a wall gap. `angle` is how far it has swung on its hinge, in radians: 0 is shut,
+ *  up to DOOR.maxSwingDeg either way (the sign says which side of the wall it swung into).
+ *  `open` is just angle !== 0. An open door is still there: its slab blocks movement, bullets and sight. */
+export interface Door extends Rect {
+  open: boolean; startsOpen: boolean; broken: boolean; locked: boolean;
+  angle: number;
+  lastDir: number; // which way it last moved: 1 opening, -1 closing (the next hold of E goes the other way)
+}
+
+/** A fresh door, the way the map starts it. Doors that start open stand fully open. */
+export function newDoor(d: DoorDef): Door {
+  const door: Door = { ...d, open: false, broken: false, locked: false, angle: 0, lastDir: -1 };
+  resetDoor(door);
+  return door;
+}
+
+export function resetDoor(d: Door): void {
+  d.angle = d.startsOpen ? -deg(DOOR.maxSwingDeg) : 0;
+  d.open = d.angle !== 0;
+  d.lastDir = d.open ? 1 : -1;
+  d.broken = false;
+  d.locked = false;
+}
+
+/** Where the door's hinge is, and which way the door points when shut. */
+function doorHinge(d: Rect): { x: number; y: number; base: number; len: number } {
+  return d.h >= d.w ? { x: d.x + d.w / 2, y: d.y, base: Math.PI / 2, len: d.h } : { x: d.x, y: d.y + d.h / 2, base: 0, len: d.w };
+}
+
+/** The solid part of a door at a given swing angle: the whole gap when shut, otherwise the swung slab. */
+export function doorShape(d: Door, angle = d.angle): Rect {
+  if (angle === 0) return d;
+  const h = doorHinge(d);
+  const a = h.base + angle, cx = Math.cos(a), cy = Math.sin(a);
+  return slabRect({ x1: h.x + cx * 2, y1: h.y + cy * 2, x2: h.x + cx * (h.len - 3), y2: h.y + cy * (h.len - 3), r: DOOR.thickness / 2 });
+}
 
 /** A grenade or gadget in the world: flying, sliding, waiting to go off, or running (smoke, sensor, decoy). */
 export interface Thrown {
@@ -158,6 +193,7 @@ export class Game {
   private roundActive = true;
   private defenderSpots: { x: number; y: number }[] = []; // attack/defend modes: where defenders start, inside the house
   private hostageTrail: { x: number; y: number }[] = []; // where the escort walked, for the hostage to follow
+  private doorHolds = new Map<number, number>(); // player id -> the door they're swinging with E held
 
   private nextId = 1;
   private nextThrownId = 1;
@@ -165,7 +201,7 @@ export class Game {
   constructor(map: MapDef = TEST_MAP, mode: ModeId = DEFAULT_MODE) {
     this.map = map;
     this.mode = mode;
-    this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen, broken: false, locked: false }));
+    this.doors = map.doors.map(newDoor);
   }
 
   get rules(): ModeInfo {
@@ -175,7 +211,7 @@ export class Game {
   /** Swaps in a different map. Doors go back to how the new map starts. */
   setMap(map: MapDef): void {
     this.map = map;
-    this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen, broken: false, locked: false }));
+    this.doors = map.doors.map(newDoor);
   }
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
@@ -328,7 +364,8 @@ export class Game {
     if (this.roundActive && this.rules.economy) for (const p of this.players) { p.money += p.spent; p.spent = 0; }
     this.round++;
     if (this.nextMap) this.setMap(this.nextMap(this.round));
-    for (const d of this.doors) { d.open = d.startsOpen; d.broken = false; d.locked = false; }
+    for (const d of this.doors) resetDoor(d);
+    this.doorHolds.clear();
     this.thrown.length = 0;
     this.blasts.length = 0;
     this.pings.length = 0;
@@ -372,17 +409,17 @@ export class Game {
 
   // --- Things that block -------------------------------------------------------
 
-  /** Walls, crates and closed doors: block vision and bullets. */
+  /** Walls, crates and doors (shut, or the swung slab of an open one): block vision and bullets. */
   sightBlockers(): Rect[] {
     const out: Rect[] = this.map.blocks.filter((b) => blocksSight(b.kind));
-    for (const d of this.doors) if (!d.open) out.push(d);
+    for (const d of this.doors) if (!d.broken) out.push(doorShape(d));
     return out;
   }
 
   /** Everything above plus low cover: blocks movement. */
   moveBlockers(): Rect[] {
     const out: Rect[] = [...this.map.blocks];
-    for (const d of this.doors) if (!d.open) out.push(d);
+    for (const d of this.doors) if (!d.broken) out.push(doorShape(d));
     return out;
   }
 
@@ -542,6 +579,7 @@ export class Game {
     if (dt > 0) { p.vx = (p.x - ox) / dt; p.vy = (p.y - oy) / dt; }
 
     if (inp.interactPressed && !this.startObjectiveAction(p)) this.interact(p);
+    this.holdDoor(p, inp, dt);
     if (inp.grenadePressed) this.useGear(p, 0);
     else if (inp.gadgetPressed) this.useGear(p, 1);
     if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing: no shooting
@@ -791,19 +829,49 @@ export class Game {
     this.restartAt = this.time + MATCH_OVER_DELAY;
   }
 
+  /** Pressing E next to a door grabs it. Each new hold swings it the other way from last time:
+   *  a shut door always opens (away from you), a fully open one always closes. */
   private interact(p: Player): void {
     if (this.director?.interact(this, p)) return;
-    let best: Door | null = null;
-    let bestDist = PLAYER.doorReach;
-    for (const d of this.doors) {
-      if (d.broken) continue; // blown off its hinges
-      const dist = Math.hypot(d.x + d.w / 2 - p.x, d.y + d.h / 2 - p.y);
-      if (dist < bestDist) { best = d; bestDist = dist; }
+    const i = this.nearestDoor(p, PLAYER.doorReach);
+    if (i < 0) return;
+    const d = this.doors[i];
+    if (d.locked) return; // barricaded: only a breaching charge gets through
+    const max = deg(DOOR.maxSwingDeg);
+    let dir = -d.lastDir;
+    if (d.angle === 0) {
+      dir = 1;
+      // Swing away from whoever opens it: pick the side the door's free end moves toward.
+      const h = doorHinge(d);
+      const side = -Math.sin(h.base) * (p.x - h.x) + Math.cos(h.base) * (p.y - h.y);
+      d.angle = side > 0 ? -1e-6 : 1e-6; // a tiny nudge just to remember which way it goes
+      d.open = true;
+    } else if (Math.abs(d.angle) >= max - 1e-6) dir = -1;
+    d.lastDir = dir;
+    this.doorHolds.set(p.id, i);
+  }
+
+  /** While E stays held, the door you grabbed keeps swinging. Let go and it stays where it is. */
+  private holdDoor(p: Player, inp: InputState, dt: number): void {
+    const i = this.doorHolds.get(p.id);
+    if (i === undefined) return;
+    const d = this.doors[i];
+    const c = doorHinge(d);
+    const reach = Math.hypot(c.x + Math.cos(c.base) * c.len / 2 - p.x, c.y + Math.sin(c.base) * c.len / 2 - p.y);
+    if (!d || !inp.interactHeld || d.broken || d.locked || reach > PLAYER.doorReach + 30) {
+      this.doorHolds.delete(p.id);
+      if (d && Math.abs(d.angle) < 1e-3) { d.angle = 0; d.open = false; } // let go before it really moved
+      return;
     }
-    if (!best || best.locked) return; // barricaded: only a breaching charge gets through
-    // Don't close a door on someone standing in it.
-    if (best.open && this.players.some((o) => o.alive && pushCircleOutOfRect({ x: o.x, y: o.y }, PLAYER.radius, best))) return;
-    best.open = !best.open;
+    const sign = d.angle < 0 ? -1 : 1;
+    const amount = clamp(Math.abs(d.angle) + d.lastDir * deg(DOOR.swingDegPerSec) * dt, 0, deg(DOOR.maxSwingDeg));
+    const next = amount < 1e-3 ? 0 : sign * amount;
+    // A door won't swing through someone: it stops against them.
+    const shape = doorShape(d, next);
+    if (this.players.some((o) => o.alive && pushCircleOutOfRect({ x: o.x, y: o.y }, PLAYER.radius - 1, shape))) return;
+    d.angle = next;
+    d.open = next !== 0;
+    if (next === 0) this.doorHolds.delete(p.id); // clicked shut
   }
 
   // --- Game modes: objectives, round clock, respawns -------------------------------------
@@ -1003,6 +1071,7 @@ export class Game {
       const d = this.doors[di];
       // Close it (unless someone is standing in the doorway) and board it up.
       if (this.players.some((o) => o.alive && pushCircleOutOfRect({ x: o.x, y: o.y }, PLAYER.radius, d))) return;
+      d.angle = 0;
       d.open = false;
       d.locked = true;
       p.throwLeft = BARRICADE.plantTime;
@@ -1044,7 +1113,7 @@ export class Game {
 
   private stepThrown(dt: number): void {
     const rects = this.sightBlockers(); // grenades bounce off walls, crates and closed doors, and fly over low cover and windows
-    const solid = (x: number, y: number) => rects.some((r) => x > r.x - 3 && x < r.x + r.w + 3 && y > r.y - 3 && y < r.y + r.h + 3);
+    const solid = (x: number, y: number) => rects.some((r) => pointInRect(x, y, r, 3));
     for (const t of [...this.thrown]) {
       if (!this.thrown.includes(t)) continue; // destroyed earlier this tick
       // Slide, slow down, bounce off walls.
@@ -1145,7 +1214,7 @@ export class Game {
     this.thrown.splice(this.thrown.indexOf(t), 1);
     if (t.kind === 'breach') {
       const d = this.doors[t.door];
-      if (d) { d.open = true; d.broken = true; d.locked = false; }
+      if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = 0; }
     }
     this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
     const owner = this.players.find((o) => o.id === t.owner) ?? null;
@@ -1216,7 +1285,7 @@ export function snapshotFor(game: Game, viewerId: number): Snapshot {
     scores: game.scores,
     banner: game.banner,
     bannerUntil: game.bannerUntil,
-    doors: game.doors.map((d) => d.open),
+    doors: game.doors.map((d) => Math.round(d.angle * 1000) / 1000),
     broken: game.doors.map((d) => d.broken),
     locked: game.doors.map((d) => d.locked),
     mode: game.mode,

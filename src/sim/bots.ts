@@ -58,6 +58,7 @@ interface Brain {
   stuck: number;
   lastPos: Point;
   doorWait: number;
+  doorHold: number; // seconds left holding E on a door it is swinging open
   diedAt: number;
 }
 
@@ -84,7 +85,7 @@ export class BotSquad {
       aim: post.angle, seenFor: 0, lastSeen: null, lastSeenAt: -99, alertAngle: null, alertUntil: 0,
       goal: null, path: [], nextWander: this.game.time + 2 + Math.random() * 3,
       trigger: 0, errorSign: Math.random() < 0.5 ? -1 : 1, scanPhase: Math.random() * TAU,
-      stuck: 0, lastPos: { x: post.x, y: post.y }, doorWait: 0, diedAt: -1, seek,
+      stuck: 0, lastPos: { x: post.x, y: post.y }, doorWait: 0, doorHold: 0, diedAt: -1, seek,
     });
     return p;
   }
@@ -143,6 +144,8 @@ export class BotSquad {
     const inp = emptyInput(b.aim);
     b.trigger = Math.max(0, b.trigger - dt);
     b.doorWait = Math.max(0, b.doorWait - dt);
+    b.doorHold = Math.max(0, b.doorHold - dt);
+    if (b.doorHold > 0) inp.interactHeld = true;
 
     // Who can it see right now? (Uses the same vision cone and walls as players.)
     let target: Player | null = null;
@@ -234,7 +237,7 @@ export class BotSquad {
     return inp;
   }
 
-  /** Bots open closed doors in their way (pressing E like a player). */
+  /** Bots open closed doors in their way (holding E like a player until it swings wide open). */
   private openDoorsAhead(game: Game, p: Player, b: Brain, inp: InputState): void {
     if (b.doorWait > 0) return;
     for (const d of game.doors) {
@@ -244,7 +247,9 @@ export class BotSquad {
       const toward = b.path.slice(0, 4).some((q) => Math.hypot(q.x - cx, q.y - cy) < 50);
       if (!toward) continue;
       inp.interactPressed = true;
-      b.doorWait = 1;
+      inp.interactHeld = true;
+      b.doorHold = 0.95;
+      b.doorWait = 1.4;
       return;
     }
   }

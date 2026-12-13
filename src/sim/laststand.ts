@@ -1,4 +1,5 @@
 import { BotSquad, type Difficulty } from './bots';
+import { pointInRect } from './geometry';
 import { respawn, type Director, type Game, type Player } from './game';
 import { GEAR } from './gear';
 import { LAST_STAND } from './modes';
@@ -200,5 +201,5 @@ function gunsFor(wave: number): WeaponId[] {
 /** True if a player could stand here without touching anything. */
 function free(p: Point, blockers: Rect[]): boolean {
   const r = PLAYER.radius + 6;
-  return !blockers.some((b) => p.x > b.x - r && p.x < b.x + b.w + r && p.y > b.y - r && p.y < b.y + b.h + r);
+  return !blockers.some((b) => pointInRect(p.x, p.y, b, r));
 }
