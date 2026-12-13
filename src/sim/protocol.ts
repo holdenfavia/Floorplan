@@ -52,6 +52,7 @@ export interface KillEvent { killer: string; killerTeam: number; victim: string;
 export interface Snapshot {
   t: 'state';
   you: number;
+  ack?: number; // the last of your inputs (by seq) the server has used: your browser replays the ones after it
   time: number;
   round: number;
   scores: number[];

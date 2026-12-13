@@ -1,0 +1,110 @@
+import type { Game, Player, Tracer } from '../sim/game';
+import type { Snapshot } from '../sim/protocol';
+import type { InputState } from '../sim/types';
+
+/** If the server's answer puts you further than this from where we guessed (respawn, new round,
+ *  shoved by a door), jump straight there instead of gliding. */
+const SNAP_DISTANCE = 60;
+/** How quickly small guessing errors are smoothed away (bigger = faster). */
+const CORRECTION_RATE = 15;
+
+/**
+ * Client-side prediction for your own player.
+ *
+ * Without it, pressing W goes: your browser -> server -> back to your browser, and only then do
+ * you move. That round trip is the lag you feel. Instead we run the same movement and gun rules
+ * the server runs, on your own player, the moment you press a key. Every input gets a number
+ * (seq). When the server's update arrives it says which input it used last (ack); we start from
+ * the server's position, replay the inputs it hasn't seen yet, and smooth out any small difference.
+ * The server still decides everything that matters: hits, damage, kills, doors, grenades.
+ */
+export class Predictor {
+  /** Your player as we predict them right now (null until the first update). */
+  me: Player | null = null;
+  /** Leftover difference between our old guess and the corrected one, faded out over a few frames. */
+  offsetX = 0;
+  offsetY = 0;
+  /** Shots you fired that we're drawing before the server confirms them. */
+  readonly shots: Tracer[] = [];
+  private pending: InputState[] = [];
+  private seq = 0;
+  private reconciled: Snapshot | null = null;
+  private maxShot = 0;
+
+  reset(): void {
+    this.me = null;
+    this.pending = [];
+    this.reconciled = null;
+    this.offsetX = this.offsetY = 0;
+    this.shots.length = 0;
+    this.maxShot = 0;
+  }
+
+  /** A new update from the server: start from what it says, then replay what it hasn't used yet. */
+  reconcile(game: Game, s: Snapshot, myId: number, tick: number): void {
+    if (s === this.reconciled) return;
+    this.reconciled = s;
+    const server = s.players.find((p) => p.id === myId);
+    if (!server) { this.me = null; return; }
+    const ack = s.ack ?? this.seq;
+    while (this.pending.length && (this.pending[0].seq ?? 0) <= ack) this.pending.shift();
+    const p = structuredClone(server);
+    for (const inp of this.pending) game.predict(p, inp, tick, false);
+
+    const before = this.me;
+    if (before && before.id === p.id && before.alive && p.alive) {
+      this.offsetX += before.x - p.x;
+      this.offsetY += before.y - p.y;
+      if (Math.hypot(this.offsetX, this.offsetY) > SNAP_DISTANCE) this.offsetX = this.offsetY = 0;
+    } else {
+      this.offsetX = this.offsetY = 0;
+    }
+    this.me = p;
+  }
+
+  /** One tick of your input: number it (so the server can ack it) and move/fire right away. */
+  step(game: Game, inp: InputState, tick: number): InputState {
+    inp.seq = ++this.seq;
+    this.pending.push(inp);
+    if (this.pending.length > 120) this.pending.shift(); // server not answering: don't pile up forever
+    if (this.me) {
+      game.predict(this.me, inp, tick, true);
+      for (const t of game.predictedShots) {
+        // Same shot number seen again (we guessed a shot the server never fired): replace it.
+        const old = this.shots.findIndex((o) => o.shot === t.shot && o.pellet === t.pellet);
+        if (old >= 0) this.shots.splice(old, 1);
+        this.shots.push(t);
+        this.maxShot = Math.max(this.maxShot, t.shot);
+      }
+      game.predictedShots.length = 0;
+    }
+    return inp;
+  }
+
+  /** Fades out the correction. Call once per frame. */
+  settle(dt: number): void {
+    const k = Math.exp(-CORRECTION_RATE * dt);
+    this.offsetX *= k;
+    this.offsetY *= k;
+  }
+
+  /** The server's tracers plus our predicted ones. When the server's copy of one of our shots arrives,
+   *  it fills in where the bullet really landed and whether it hit someone, and the guess is dropped. */
+  mergeTracers(server: Tracer[], myId: number, now: number): Tracer[] {
+    for (let i = this.shots.length - 1; i >= 0; i--) if (now - this.shots[i].time > 1.2) this.shots.splice(i, 1);
+    const out: Tracer[] = [];
+    for (const t of server) {
+      if (t.shooter === myId) {
+        const mine = this.shots.find((l) => l.shot === t.shot && l.pellet === t.pellet);
+        if (mine) {
+          mine.x2 = t.x2; mine.y2 = t.y2; mine.hitPlayer = t.hitPlayer; mine.local = false;
+          continue;
+        }
+        if (t.shot <= this.maxShot) continue; // we drew it already and it has faded
+      }
+      out.push(t);
+    }
+    out.push(...this.shots);
+    return out;
+  }
+}

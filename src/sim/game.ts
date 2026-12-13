@@ -38,6 +38,7 @@ export interface Player {
   reloadTotal: number; // how long that step takes, for progress bars
   equipLeft: number;
   cooldown: number;
+  shots: number; // trigger pulls so far; picks this shot's spread so your screen and the server agree on it
   instability: number; // 0 = settled, 1 = wildly inaccurate
   recoil: number; // extra sideways angle from recoil
   hitFlash: number;
@@ -167,7 +168,22 @@ export interface Ping { team: number; x: number; y: number; time: number; until?
 
 interface Circle { x: number; y: number; r: number }
 
-export interface Tracer { x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number }
+export interface Tracer {
+  x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number;
+  shooter: number; shot: number; pellet: number; // who fired it, their shot number and which pellet: matches your own predicted shots to the server's
+  local?: boolean; // drawn on your screen before the server confirmed it
+}
+
+/** A tiny repeatable random number maker: the same seed always gives the same numbers. */
+function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /** The whole match. step() advances it by one tick using each player's input.
  *  It has no idea about screens, keyboards or the network, so a server can run the exact same code. */
@@ -585,6 +601,20 @@ export class Game {
 
   // --- Simulation --------------------------------------------------------------
 
+  /** Client side prediction: '' on the server; 'replay' or 'live' while your browser runs your own
+   *  player ahead of the server, so moving and shooting react the moment you press a key. */
+  private predicting: '' | 'replay' | 'live' = '';
+  /** Shots your browser fired during prediction ('live' only), to draw right away. */
+  readonly predictedShots: Tracer[] = [];
+  private decoyShots = 0;
+
+  /** Moves and fires `p` for one tick using only things that are safe to guess (no damage, no doors,
+   *  no grenades). The browser calls this for its own player; the server's answer corrects it. */
+  predict(p: Player, inp: InputState, dt: number, live: boolean): void {
+    this.predicting = live ? 'live' : 'replay';
+    try { this.simulatePlayer(p, inp, dt); } finally { this.predicting = ''; }
+  }
+
   private simulatePlayer(p: Player, inp: InputState, dt: number): void {
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     p.blind = Math.max(0, p.blind - dt);
@@ -597,6 +627,7 @@ export class Game {
     p.aimDistance = inp.aimDistance;
 
     // Planting or defusing: keep holding E and stand still until it's done.
+    if (p.action && this.predicting) { p.vx = p.vy = 0; return; } // the server decides when it ends
     if (p.action) {
       if (!inp.interactHeld || !this.roundActive || !this.canKeepActing(p)) {
         p.action = '';
@@ -631,10 +662,12 @@ export class Game {
     // Sliding along a wall shouldn't keep building up speed into it.
     if (dt > 0) { p.vx = (p.x - ox) / dt; p.vy = (p.y - oy) / dt; }
 
-    if (inp.interactPressed && !this.startObjectiveAction(p)) this.interact(p);
-    this.holdDoor(p, inp, dt);
-    if (inp.grenadePressed) this.useGear(p, 0);
-    else if (inp.gadgetPressed) this.useGear(p, 1);
+    if (!this.predicting) {
+      if (inp.interactPressed && !this.startObjectiveAction(p)) this.interact(p);
+      this.holdDoor(p, inp, dt);
+      if (inp.grenadePressed) this.useGear(p, 0);
+      else if (inp.gadgetPressed) this.useGear(p, 1);
+    }
     if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing: no shooting
     this.updateWeapon(p, inp, dt, Math.abs(turn));
   }
@@ -698,7 +731,7 @@ export class Game {
     const noReload = this.mode === 'chamber'; // One in the Chamber: the only way to get a bullet is a kill
     if (inp.reloadPressed && mag() < w.magazineSize && !noReload) { this.startReload(p, w); return; }
     if (noReload && mag() <= 0) {
-      if (inp.firePressed && p.cooldown <= 0) this.knife(p);
+      if (inp.firePressed && p.cooldown <= 0 && !this.predicting) this.knife(p);
       return;
     }
 
@@ -717,26 +750,30 @@ export class Game {
     p.ammo[p.weaponIndex] -= shells;
     if (p.burstLeft > 0) p.burstLeft--;
     p.cooldown = p.burstLeft > 0 ? (w.burstInterval ?? 0.07) : w.fireInterval;
-    // Random angle inside the cone, more likely near the middle.
-    const angle = p.aim + p.recoil + (Math.random() - Math.random()) * this.spread(p) * 0.5;
+    // Random angle inside the cone, more likely near the middle. The "random" numbers come from
+    // your shot count, so your browser can draw the exact same shot before the server answers.
+    const shot = ++p.shots;
+    const rand = seededRandom(p.id * 100003 + shot * 7919);
+    const angle = p.aim + p.recoil + (rand() - rand()) * this.spread(p) * 0.5;
     const pellets = (w.pellets ?? 1) * shells;
     for (let i = 0; i < pellets; i++) {
-      const fan = pellets > 1 ? (Math.random() - 0.5) * deg(w.pelletSpreadDeg ?? 0) : 0;
-      this.fireHitscan(p, angle + fan, w);
+      const fan = pellets > 1 ? (rand() - 0.5) * deg(w.pelletSpreadDeg ?? 0) : 0;
+      this.fireHitscan(p, angle + fan, w, shot, i);
     }
     p.instability = Math.min(p.instability + w.shotInstability * shells, 1);
-    this.director?.shot(this, p);
+    if (!this.predicting) this.director?.shot(this, p);
     const kick = deg(w.recoilKickDeg) * shells;
-    p.recoil = clamp(p.recoil + kick * (Math.random() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
+    p.recoil = clamp(p.recoil + kick * (rand() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
   }
 
   /** The bullet arrives instantly along a ray: stops at the first wall or player. */
-  private fireHitscan(shooter: Player, angle: number, w: Weapon): void {
+  private fireHitscan(shooter: Player, angle: number, w: Weapon, shot: number, pellet: number): void {
+    if (this.predicting === 'replay') return; // already drawn the first time round
     const dx = Math.cos(angle), dy = Math.sin(angle);
     let dist = castRay(shooter.x, shooter.y, angle, w.maxRange, this.sightBlockers());
     let victim: Player | null = null;
     for (const o of this.players) {
-      if (o === shooter || !o.alive) continue;
+      if (o === shooter || o.id === shooter.id || !o.alive) continue;
       const t = rayCircle(shooter.x, shooter.y, dx, dy, o.x, o.y, PLAYER.radius);
       if (t < dist) { dist = t; victim = o; }
     }
@@ -747,13 +784,20 @@ export class Game {
       const t = rayCircle(shooter.x, shooter.y, dx, dy, g.x, g.y, g.kind === 'sensor' ? SENSOR.hitRadius : g.kind === 'alarm' ? ALARM.hitRadius : DECOY.hitRadius);
       if (t < dist) { dist = t; victim = null; gadget = g; }
     }
-    if (gadget) this.thrown.splice(this.thrown.indexOf(gadget), 1);
     const muzzle = Math.min(PLAYER.radius + (w.barrelLength ?? 16), dist);
-    this.tracers.push({
+    const tracer: Tracer = {
       x1: shooter.x + dx * muzzle, y1: shooter.y + dy * muzzle,
       x2: shooter.x + dx * dist, y2: shooter.y + dy * dist,
       hitPlayer: victim !== null && victim.bot !== 'target', time: this.time, // paper targets don't bleed
-    });
+      shooter: shooter.id, shot, pellet,
+    };
+    if (this.predicting) {
+      // Only a guess: no damage, and blood waits for the server to say it really hit.
+      this.predictedShots.push({ ...tracer, hitPlayer: false, local: true });
+      return;
+    }
+    if (gadget) this.thrown.splice(this.thrown.indexOf(gadget), 1);
+    this.tracers.push(tracer);
     // One in the Chamber: every bullet kills.
     if (victim) this.damage(victim, this.mode === 'chamber' ? 999 : damageAt(w, dist), shooter, w.id);
   }
@@ -1260,6 +1304,7 @@ export class Game {
       x1: t.x + Math.cos(a) * m, y1: t.y + Math.sin(a) * m,
       x2: t.x + Math.cos(a) * dist, y2: t.y + Math.sin(a) * dist,
       hitPlayer: false, time: this.time,
+      shooter: -1, shot: ++this.decoyShots, pellet: 0, // decoys aren't players
     });
   }
 
@@ -1302,7 +1347,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     id, name, team, x: 0, y: 0, vx: 0, vy: 0, aim: 0, aimDistance: 200,
     health: PLAYER.maxHealth, alive: true, steady: false, cushion: CUSHION.default,
     loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
-    ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0,
+    ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
     instability: 0, recoil: 0, hitFlash: 0,
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
     nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],

@@ -8,6 +8,7 @@ import { angleDiff } from '../sim/geometry';
 import { LocalController, RawInput } from './input';
 import { kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
 import { Connection, type ReceivedSnapshot } from './net';
+import { Predictor } from './predict';
 import { drawRoster, drawView, screenToWorld, type View } from './render';
 import { drawKillFeed } from './modehud';
 import { MODE_LIST, MODES } from '../sim/modes';
@@ -17,11 +18,12 @@ import { controlsHint, key } from './keybinds';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
- *  server says you can see. Other players are shown slightly in the past (INTERP_DELAY) so they
- *  move smoothly between the server's 30 updates per second. */
+ *  server says you can see. Your own player is predicted (see predict.ts) so moving and shooting
+ *  react instantly. Other players are shown slightly in the past (INTERP_DELAY) so they move
+ *  smoothly between the server's 30 updates per second. */
 
 const TICK = 1 / 60;
-const INTERP_DELAY = 100; // ms
+const INTERP_DELAY = 75; // ms: a bit over two server updates, enough to hide uneven arrival
 const WORLD_HEIGHT_ON_SCREEN = 900;
 /** The line of controls at the top left, built from your keybinds (empty if turned off in Settings). */
 function hint(training: boolean): string {
@@ -150,9 +152,8 @@ let conn: Connection | null = null;
 let view: View = { x: 0, y: 0, w: 1, h: 1, scale: 1, camX: 0, camY: 0 };
 const camera = { x: 800, y: 500 };
 let lastRound = -1;
-// Where we draw you. Snapshots arrive a little unevenly, so jumping straight to "newest snapshot +
-// velocity" makes you (and your whole vision outline) twitch a few pixels; this glides there instead.
-let shownMe: { id: number; x: number; y: number; at: number } | null = null;
+// Your own player, run ahead of the server so keys and the trigger respond right away.
+const predictor = new Predictor();
 let accumulator = 0;
 let lastTime = performance.now();
 
@@ -260,6 +261,7 @@ function wire(c: Connection): void {
   };
   c.onStarted = () => {
     lastRound = -1;
+    predictor.reset();
     show('game');
     // The Esc menu is a little different on the training range.
     trainingPanel.hidden = !c.training;
@@ -338,8 +340,9 @@ function layout(): void {
   view = { ...view, w: window.innerWidth, h: window.innerHeight, scale: window.innerHeight / WORLD_HEIGHT_ON_SCREEN };
 }
 
-/** Copies the server's view of the world into our local Game, smoothing movement. */
-function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): Player | undefined {
+/** Copies the server's view of the world into our local Game, smoothing other players' movement.
+ *  You are added afterwards, from the predictor. */
+function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): void {
   const latest = snaps[snaps.length - 1];
   const renderAt = now - INTERP_DELAY;
   let older = snaps[0], newer = latest;
@@ -355,33 +358,11 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): P
     if (!a) { players.push(p); continue; }
     players.push({ ...p, x: a.x + (p.x - a.x) * f, y: a.y + (p.y - a.y) * f, aim: a.aim + angleDiff(a.aim, p.aim) * f });
   }
-  // You: the newest data, nudged forward by your velocity so it feels responsive.
-  const meNow = latest.s.players.find((p) => p.id === myId);
-  if (meNow) {
-    const ahead = Math.min(now - latest.at, 100) / 1000;
-    const tx = meNow.x + meNow.vx * ahead, ty = meNow.y + meNow.vy * ahead;
-    const dt = shownMe ? Math.min((now - shownMe.at) / 1000, 0.1) : 0;
-    if (!shownMe || shownMe.id !== myId || !meNow.alive || dt <= 0 || Math.hypot(tx - shownMe.x, ty - shownMe.y) > 40) {
-      shownMe = { id: myId, x: tx, y: ty, at: now }; // first frame, dead, respawned or teleported: snap
-    } else {
-      // Keep moving at your speed, and ease out any leftover gap to where the server says you are.
-      const pull = 1 - Math.exp(-10 * dt);
-      shownMe.x += meNow.vx * dt; shownMe.y += meNow.vy * dt;
-      shownMe.x += (tx - shownMe.x) * pull; shownMe.y += (ty - shownMe.y) * pull;
-      shownMe.at = now;
-    }
-    // Your aim is drawn from your own mouse/stick right away instead of waiting for the server.
-    players.push({
-      ...meNow, x: shownMe.x, y: shownMe.y,
-      aim: controller.aim, aimDistance: controller.lastAimDistance,
-    });
-  }
-
   const s = latest.s;
   game.players.length = 0;
   game.players.push(...players);
   game.tracers.length = 0;
-  game.tracers.push(...s.tracers);
+  game.tracers.push(...s.tracers); // your own shots are swapped for your predicted ones later
   game.thrown.length = 0;
   game.thrown.push(...s.thrown);
   game.blasts.length = 0;
@@ -398,7 +379,19 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): P
   game.banner = s.banner;
   game.bannerUntil = s.bannerUntil;
   game.time = s.time + (now - latest.at) / 1000;
-  return players.find((p) => p.id === myId);
+}
+
+/** You, as drawn this frame: the prediction, eased over any correction, with your live aim. */
+function shownMe(): Player | undefined {
+  const p = predictor.me;
+  if (!p) return undefined;
+  // Prediction moves in 1/60 s steps; slide on by the part-step since, so fast screens stay smooth.
+  const ahead = p.alive ? accumulator : 0;
+  return {
+    ...p,
+    x: p.x + p.vx * ahead + predictor.offsetX, y: p.y + p.vy * ahead + predictor.offsetY,
+    aim: controller.aim, aimDistance: controller.lastAimDistance,
+  };
 }
 
 function frame(now: number): void {
@@ -408,7 +401,13 @@ function frame(now: number): void {
   ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
 
   const snaps = conn?.snapshots ?? [];
-  const me = conn?.inMatch && snaps.length ? applySnapshots(snaps, conn.myId, now) : undefined;
+  let me: Player | undefined;
+  if (conn?.inMatch && snaps.length) {
+    applySnapshots(snaps, conn.myId, now);
+    predictor.reconcile(game, snaps[snaps.length - 1].s, conn.myId, TICK);
+    predictor.settle(dt);
+    me = shownMe();
+  }
 
   if (conn && me) {
     if (!pauseScreen.hidden || !loadoutScreen.hidden || !sheet.hidden) { raw.keys.clear(); raw.mouseButtons.clear(); } // don't walk while a menu is open
@@ -416,16 +415,23 @@ function frame(now: number): void {
     controller.mouseWorld = screenToWorld(view, raw.mouseX, raw.mouseY);
     controller.playerPos = { x: me.x, y: me.y };
     // Aim assist: only enemies the server sent us (so ones you can see), and not while flashed.
+    const myTeam = me.team, myId = me.id;
     controller.assist = me.alive && me.blind <= 0 ? {
       me: { x: me.x, y: me.y },
-      targets: game.players.filter((p) => p.alive && p.id !== me.id && p.team !== me.team),
+      targets: game.players.filter((p) => p.alive && p.id !== myId && p.team !== myTeam),
       weapon: WEAPONS[me.loadout[me.weaponIndex]] ?? WEAPONS.carbine,
     } : null;
+    // Each input moves (and fires) your player here right away, and goes to the server to confirm.
     accumulator += dt;
     while (accumulator >= TICK) {
-      conn.sendInput(controller.sample(TICK));
+      conn.sendInput(predictor.step(game, controller.sample(TICK), TICK));
       accumulator -= TICK;
     }
+    me = shownMe()!;
+    game.players.push(me);
+    const merged = predictor.mergeTracers(game.tracers, conn.myId, game.time);
+    game.tracers.length = 0;
+    game.tracers.push(...merged);
 
     // Camera follows you, looking a little ahead. Snap on a new round.
     const lookAhead = LOOK_AHEAD_DISTANCE[settings.lookAhead];
