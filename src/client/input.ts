@@ -1,6 +1,8 @@
 import { emptyInput, type InputState } from '../sim/types';
 import { binds } from './keybinds';
 import { settings } from './settings';
+import { findAssist, type AssistTarget } from '../sim/aimassist';
+import type { Weapon } from '../sim/weapons';
 
 /** Tracks raw keyboard, mouse and gamepad state for the whole page. */
 export class RawInput {
@@ -56,15 +58,22 @@ export abstract class PlayerController {
     this.aimAngle = startAngle;
   }
 
-  /** Where you're aiming right now, straight from your mouse or stick. */
+  /** Where you're aiming right now: your mouse or stick, plus any aim assist pull. */
   get aim(): number {
-    return this.aimAngle;
+    return this.aimAngle + this.assistOffset;
   }
 
   lastAimDistance = 200;
 
+  /** Set by main.ts each frame: enemies you can see, your gun and position. Null = no aim assist. */
+  assist: { me: { x: number; y: number }; targets: AssistTarget[]; weapon: Weapon } | null = null;
+  /** Who aim assist is locked onto right now (-1 = nobody), for drawing the lock marker. */
+  lockedId = -1;
+  private assistOffset = 0; // eased, so locking on and letting go are smooth instead of a snap
+
   resetAim(angle: number): void {
     this.aimAngle = angle;
+    this.assistOffset = 0;
   }
 
   protected abstract readButtons(): Buttons;
@@ -88,8 +97,16 @@ export abstract class PlayerController {
     s.grenadePressed = b.grenade && !this.prev.grenade;
     s.gadgetPressed = b.gadget && !this.prev.gadget;
     s.aimDistance = this.updateAim(dt, b.steady);
+    const a = this.assist && settings.aimAssist !== 'off'
+      ? findAssist(this.aimAngle, this.assist.me, this.assist.targets, this.assist.weapon, settings.aimAssist)
+      : null;
+    const wanted = a ? a.angle - this.aimAngle : 0;
+    this.assistOffset += (wanted - this.assistOffset) * (1 - Math.exp(-14 * dt));
+    this.lockedId = a && a.pull > 0.25 ? a.targetId : -1;
+    // While locked on, the crosshair sits on the enemy (grenades still use where you point).
+    if (a && a.pull > 0.25 && !b.grenade && !b.gadget) s.aimDistance = a.distance;
     this.lastAimDistance = s.aimDistance;
-    s.aimAngle = this.aimAngle;
+    s.aimAngle = this.aim;
     this.prev = b;
     return s;
   }

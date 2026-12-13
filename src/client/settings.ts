@@ -1,3 +1,5 @@
+import { ASSIST_LEVELS, type AssistLevel } from '../sim/aimassist';
+
 /** Game settings, saved in this browser (localStorage). Read them anywhere with `settings.x`. */
 
 export interface Settings {
@@ -10,11 +12,13 @@ export interface Settings {
   /** Keyboard movement: 'screen' = W is always up the screen (north); 'facing' = W walks toward where
    *  you aim and A/D strafe left/right of it. */
   movement: 'screen' | 'facing';
+  /** Aim assist: how strongly your aim locks onto enemies you can see. Each gun has its own base amount. */
+  aimAssist: AssistLevel;
   /** Ask before leaving a match from the Esc menu. */
   confirmLeave: boolean;
 }
 
-const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, movement: 'screen' };
+const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, movement: 'screen', aimAssist: 'normal' };
 export const LOOK_AHEAD_DISTANCE: Record<Settings['lookAhead'], number> = { off: 0, small: 55, normal: 110, far: 180 };
 
 const KEY = 'floorplan-settings';
@@ -27,6 +31,7 @@ function load(): Settings {
     if (typeof saved.showScoreboard === 'boolean') s.showScoreboard = saved.showScoreboard;
     if (typeof saved.confirmLeave === 'boolean') s.confirmLeave = saved.confirmLeave;
     if (saved.movement === 'screen' || saved.movement === 'facing') s.movement = saved.movement;
+    if (saved.aimAssist && saved.aimAssist in ASSIST_LEVELS) s.aimAssist = saved.aimAssist;
     if (saved.lookAhead && saved.lookAhead in LOOK_AHEAD_DISTANCE) s.lookAhead = saved.lookAhead;
   } catch { /* bad data: use defaults */ }
   return s;

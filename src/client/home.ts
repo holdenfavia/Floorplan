@@ -120,7 +120,7 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
     return row;
   }
 
-  function choice<K extends 'lookAhead' | 'movement'>(key: K, options: [Settings[K], string][], label: string, help: string): HTMLElement {
+  function choice<K extends 'lookAhead' | 'movement' | 'aimAssist'>(key: K, options: [Settings[K], string][], label: string, help: string): HTMLElement {
     const row = el('div', 'setting');
     const text = el('span');
     text.append(el('strong', '', label), el('small', '', help));
@@ -152,6 +152,8 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
     toggle('confirmLeave', 'Ask before leaving a match', 'Leave match in the Esc menu asks you to click twice.'),
     choice('lookAhead', (Object.keys(LOOK_AHEAD_DISTANCE) as Settings['lookAhead'][]).map((v) => [v, v[0].toUpperCase() + v.slice(1)]),
       'Camera look-ahead', 'How far the camera leans toward where you aim. Off keeps you in the centre.'),
+    choice('aimAssist', [['off', 'Off'], ['low', 'Low'], ['normal', 'Normal'], ['strong', 'Strong']],
+      'Aim assist', 'Your aim locks onto enemies you can see near your crosshair. Each gun locks differently.'),
     footer,
   );
 

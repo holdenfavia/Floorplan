@@ -24,7 +24,7 @@ export function screenToWorld(v: View, sx: number, sy: number) {
 }
 
 /** Draws what one player sees into their part of the screen. */
-export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, training?: TrainingView): void {
+export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, training?: TrainingView, lockedId = -1): void {
   ctx.save();
   ctx.beginPath();
   ctx.rect(v.x, v.y, v.w, v.h);
@@ -50,6 +50,8 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   drawPings(ctx, game.pings, game.time);
   // Terminal labels stay readable through the fog.
   for (const s of training?.stations ?? []) drawStationLabel(ctx, s, Math.hypot(s.x - viewer.x, s.y - viewer.y) < 70);
+  const locked = game.players.find((p) => p.id === lockedId && p.alive);
+  if (viewer.alive && locked) drawLock(ctx, locked);
   if (viewer.alive) drawAim(ctx, game, viewer);
   ctx.restore();
 
@@ -117,6 +119,21 @@ function drawFog(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: V
   ctx.closePath();
   ctx.fillStyle = FOG;
   ctx.fill('evenodd');
+}
+
+/** Four small corner brackets around the enemy your aim assist is locked onto. */
+function drawLock(ctx: CanvasRenderingContext2D, p: Player): void {
+  const r = 22, l = 7;
+  ctx.strokeStyle = 'rgba(255,90,80,0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const cx = p.x + sx * r, cy = p.y + sy * r;
+    ctx.moveTo(cx - sx * l, cy);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx, cy - sy * l);
+  }
+  ctx.stroke();
 }
 
 /** Two faint lines show the cone of fire; the circle at the crosshair is where bullets can land. */
