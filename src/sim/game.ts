@@ -492,22 +492,67 @@ export class Game {
     return Math.max(r, Math.min(reach, r / Math.cos(off - Math.PI / 2 - half)));
   }
 
-  /** The outline of everything p can see: a full circle of rays, each as long as sightLimit and stopped by walls. */
+  /** The outline of everything p can see: a full circle of rays, each as long as sightLimit and stopped by walls.
+   *  Besides evenly spaced rays, it aims a pair of rays just past every wall corner, smoke edge and cone kink,
+   *  so shadow edges sit exactly where they should and slide smoothly as you move instead of jumping between rays. */
   visionPolygon(p: Player): { x: number; y: number }[] {
     const blockers = this.sightBlockers();
     const smokes = this.smokes();
-    const pts: { x: number; y: number }[] = [];
-    const add = (a: number) => {
-      const d = this.sightDistance(p.x, p.y, a, this.sightLimit(p, a), blockers, smokes);
-      pts.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d });
-    };
-    // Fine steps across the cone and its edges, coarse steps behind where it is only the circle.
+    const reach = this.visionRange(p);
     const front = Math.min(TAU, this.fov(p) + Math.PI), start = p.aim - front / 2;
+    // Every angle as an offset from `start`, 0..TAU, so they sort around the circle.
+    const offsets: number[] = [];
+    const at = (a: number) => { const o = ((a - start) % TAU + TAU) % TAU; offsets.push(o); };
+    const pair = (a: number) => { at(a - 1e-4); at(a); at(a + 1e-4); };
+    // Fine steps across the cone and its edges, coarse steps behind where it is only the circle.
     const frontSteps = Math.ceil(front / deg(0.75));
-    for (let i = 0; i <= frontSteps; i++) add(start + (front * i) / frontSteps);
+    for (let i = 0; i <= frontSteps; i++) offsets.push((front * i) / frontSteps);
     const back = TAU - front;
     const backSteps = Math.ceil(back / deg(6));
-    for (let i = 1; i < backSteps; i++) add(start + front + (back * i) / backSteps);
+    for (let i = 1; i < backSteps; i++) offsets.push(front + (back * i) / backSteps);
+    // The kinks in sightLimit: the cone's edges and where its edge lines meet the small circle.
+    const half = this.fov(p) / 2;
+    for (const a of [p.aim - half, p.aim + half, p.aim - half - Math.PI / 2, p.aim + half + Math.PI / 2]) pair(a);
+    const near = (x: number, y: number) => (x - p.x) ** 2 + (y - p.y) ** 2 < (reach + 5) ** 2;
+    const corner = (x: number, y: number) => { if (near(x, y)) pair(Math.atan2(y - p.y, x - p.x)); };
+    for (const b of blockers) {
+      // Skip walls entirely out of range.
+      const cx = clamp(p.x, b.x, b.x + b.w), cy = clamp(p.y, b.y, b.y + b.h);
+      if (!near(cx, cy)) continue;
+      const s = b.slab;
+      if (s) {
+        // A swung door: the corners of its straight part, plus the sides of its rounded ends.
+        const ex = s.x2 - s.x1, ey = s.y2 - s.y1, len = Math.hypot(ex, ey) || 1;
+        const nx = (-ey / len) * s.r, ny = (ex / len) * s.r;
+        for (const [x, y] of [[s.x1, s.y1], [s.x2, s.y2]]) {
+          corner(x + nx, y + ny); corner(x - nx, y - ny);
+          const d = Math.hypot(x - p.x, y - p.y);
+          if (d > s.r && near(x, y)) {
+            const a = Math.atan2(y - p.y, x - p.x), w = Math.asin(s.r / d);
+            pair(a - w); pair(a + w);
+          }
+        }
+      } else {
+        corner(b.x, b.y); corner(b.x + b.w, b.y); corner(b.x, b.y + b.h); corner(b.x + b.w, b.y + b.h);
+      }
+    }
+    // The edges of each smoke cloud's shadow.
+    for (const c of smokes) {
+      const d = Math.hypot(c.x - p.x, c.y - p.y);
+      if (d <= c.r || d > reach + c.r) continue;
+      const a = Math.atan2(c.y - p.y, c.x - p.x), w = Math.asin(c.r / d);
+      pair(a - w); pair(a + w);
+    }
+    offsets.sort((a, b) => a - b);
+    const pts: { x: number; y: number }[] = [];
+    let last = -1;
+    for (const o of offsets) {
+      if (o - last < 1e-5) continue;
+      last = o;
+      const a = start + o;
+      const d = this.sightDistance(p.x, p.y, a, this.sightLimit(p, a), blockers, smokes);
+      pts.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d });
+    }
     return pts;
   }
 
