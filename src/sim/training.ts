@@ -1,4 +1,5 @@
-import { respawn, type BotKind, type Director, type Game, type Player } from './game';
+import { resetDoor, respawn, type BotKind, type Director, type Game, type Player } from './game';
+import { pointInRect } from './geometry';
 import { randomSeed } from './housegen';
 import type { MapDef, Room } from './map';
 import { PLAYER } from './tuning';
@@ -115,7 +116,7 @@ export class Training implements Director {
     this.removeGroup(group);
     const area = group === 'armory' ? this.armoryArea() : this.layout.house;
     // Close the building's doors again (the way the map starts).
-    g.doors.forEach((d, i) => { if (inside({ x: d.x + d.w / 2, y: d.y + d.h / 2 }, area)) d.open = g.map.doors[i].startsOpen; });
+    g.doors.forEach((d) => { if (inside({ x: d.x + d.w / 2, y: d.y + d.h / 2 }, area)) resetDoor(d); });
     const posts = group === 'armory' ? this.layout.armoryPosts : this.housePosts();
     const kinds = posts.map((p) => (p.patrol ? 'patrol' : 'guard') as BotKind);
     // Enemy mix: still = everyone holds a spot; moving = everyone moves; mixed = a few guards become hunters.
@@ -301,7 +302,7 @@ function grow(r: Rect, by: number): Rect {
 /** True if a player could stand here without touching anything. */
 function free(p: Point, blockers: Rect[]): boolean {
   const r = PLAYER.radius + 6;
-  return !blockers.some((b) => p.x > b.x - r && p.x < b.x + b.w + r && p.y > b.y - r && p.y < b.y + b.h + r);
+  return !blockers.some((b) => pointInRect(p.x, p.y, b, r));
 }
 
 function shuffle<T>(items: T[]): T[] {

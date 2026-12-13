@@ -56,7 +56,7 @@ export interface Snapshot {
   scores: number[];
   banner: string;
   bannerUntil: number;
-  doors: boolean[]; // open?
+  doors: number[]; // how far each door has swung, in radians (0 = shut)
   broken: boolean[]; // blown off by a breaching charge?
   locked: boolean[]; // barricaded?
   mode: ModeId;

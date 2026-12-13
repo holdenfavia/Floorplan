@@ -867,8 +867,8 @@ function drawCounter(ctx: Ctx, b: Block, seed: number) {
 
 // ---------------------------------------------------------------- doors
 
-/** Closed: a wooden door filling the gap. Open: the door swung 90 degrees on its hinge,
- *  with a faint swing arc, like on an architect's floor plan. An open door never blocks anything. */
+/** Closed: a wooden door filling the gap. Open: the door swung on its hinge by d.angle (as far as
+ *  someone held E), with a faint arc showing how far it swung, like on an architect's floor plan. */
 export function drawDoorArt(ctx: Ctx, d: Door): void {
   const vertical = d.h >= d.w;
   const len = vertical ? d.h : d.w;
@@ -902,16 +902,15 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
     return;
   }
   const panel = 6;
-  if (d.open) {
-    // Swing arc.
+  if (d.open && Math.abs(d.angle) > 0.02) {
+    // Swing arc: from shut to where the door is now.
     ctx.strokeStyle = 'rgba(230,220,200,0.22)';
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
-    ctx.beginPath(); ctx.arc(0, 0, len - 2, 0, -Math.PI / 2, true); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, len - 2, 0, d.angle, d.angle < 0); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.rotate(-Math.PI / 2);
-    ctx.globalAlpha = 0.85;
   }
+  ctx.rotate(d.angle);
   // The door panel.
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.fillRect(3, -panel / 2 + 3, len - 4, panel);

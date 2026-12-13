@@ -26,5 +26,10 @@ export function emptyInput(aimAngle = 0): InputState {
   };
 }
 
-/** Axis-aligned rectangle; x/y is the top-left corner. */
-export interface Rect { x: number; y: number; w: number; h: number }
+/** Axis-aligned rectangle; x/y is the top-left corner.
+ *  If `slab` is set, the solid part is really a thick line from (x1,y1) to (x2,y2) with rounded ends
+ *  (an open door swung to some angle), and x/y/w/h is just the box around it. */
+export interface Rect { x: number; y: number; w: number; h: number; slab?: Slab }
+
+/** A thick line segment: `r` is half its thickness. */
+export interface Slab { x1: number; y1: number; x2: number; y2: number; r: number }
