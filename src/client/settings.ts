@@ -7,11 +7,14 @@ export interface Settings {
   lookAhead: 'off' | 'small' | 'normal' | 'far';
   /** Show the scoreboard and kill feed at the top right. */
   showScoreboard: boolean;
+  /** Keyboard movement: 'screen' = W is always up the screen (north); 'facing' = W walks toward where
+   *  you aim and A/D strafe left/right of it. */
+  movement: 'screen' | 'facing';
   /** Ask before leaving a match from the Esc menu. */
   confirmLeave: boolean;
 }
 
-const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false };
+const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, movement: 'screen' };
 export const LOOK_AHEAD_DISTANCE: Record<Settings['lookAhead'], number> = { off: 0, small: 55, normal: 110, far: 180 };
 
 const KEY = 'floorplan-settings';
@@ -23,6 +26,7 @@ function load(): Settings {
     if (typeof saved.showHint === 'boolean') s.showHint = saved.showHint;
     if (typeof saved.showScoreboard === 'boolean') s.showScoreboard = saved.showScoreboard;
     if (typeof saved.confirmLeave === 'boolean') s.confirmLeave = saved.confirmLeave;
+    if (saved.movement === 'screen' || saved.movement === 'facing') s.movement = saved.movement;
     if (saved.lookAhead && saved.lookAhead in LOOK_AHEAD_DISTANCE) s.lookAhead = saved.lookAhead;
   } catch { /* bad data: use defaults */ }
   return s;
@@ -30,12 +34,17 @@ function load(): Settings {
 
 export const settings: Settings = load();
 
+const listeners: (() => void)[] = [];
+export function onSettingsChange(fn: () => void): void { listeners.push(fn); }
+
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
   settings[key] = value;
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* private mode */ }
+  for (const fn of listeners) fn();
 }
 
 export function resetSettings(): void {
   Object.assign(settings, DEFAULTS);
   try { localStorage.removeItem(KEY); } catch { /* private mode */ }
+  for (const fn of listeners) fn();
 }
