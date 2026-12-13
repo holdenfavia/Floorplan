@@ -34,12 +34,17 @@ function load(): Settings {
 
 export const settings: Settings = load();
 
+const listeners: (() => void)[] = [];
+export function onSettingsChange(fn: () => void): void { listeners.push(fn); }
+
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
   settings[key] = value;
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* private mode */ }
+  for (const fn of listeners) fn();
 }
 
 export function resetSettings(): void {
   Object.assign(settings, DEFAULTS);
   try { localStorage.removeItem(KEY); } catch { /* private mode */ }
+  for (const fn of listeners) fn();
 }

@@ -1,5 +1,5 @@
 import { ACTIONS, binds, keyLabel, onBindsChange, rebind, RESERVED, resetBinds, type Action } from './keybinds';
-import { LOOK_AHEAD_DISTANCE, resetSettings, setSetting, settings, type Settings } from './settings';
+import { LOOK_AHEAD_DISTANCE, onSettingsChange, resetSettings, setSetting, settings, type Settings } from './settings';
 
 /** The Keybinds and Settings panels. They live on the home screen and can also be opened
  *  from the Esc menu during a match (main.ts moves the same panel into an overlay). */
@@ -39,6 +39,27 @@ export function buildKeybinds(root: HTMLElement): void {
   const help = el('p', 'note', 'Click a key, then press the new key or mouse button. Esc cancels. ' +
     'If the key is already used, the two actions swap. Esc always opens the menu.');
   const pad = el('p', 'note', 'Gamepad: left stick move · right stick aim · RT fire · LT steady · X reload · Y swap · A door / use · RB grenade · LB gadget');
+  // Movement style sits with the movement keys. It's stored with the other settings (settings.ts).
+  const moveRow = el('div', 'setting');
+  const moveText = el('span');
+  moveText.append(el('strong', '', 'Movement direction'),
+    el('small', '', 'Screen: W is always up (north), A is left (west). Character: W walks toward where you aim, A and D step sideways, S backs up. Gamepad sticks always use Screen.'));
+  const moveOpts = el('div', 'segmented');
+  const moveButtons: [HTMLButtonElement, Settings['movement']][] = [];
+  for (const [v, name] of [['screen', 'Screen'], ['facing', 'Character']] as const) {
+    const b = el('button', '', name);
+    b.type = 'button';
+    b.addEventListener('click', () => { setSetting('movement', v); renderMove(); });
+    moveButtons.push([b, v]);
+    moveOpts.append(b);
+  }
+  function renderMove(): void {
+    for (const [b, v] of moveButtons) { b.classList.toggle('picked', settings.movement === v); b.setAttribute('aria-pressed', String(settings.movement === v)); }
+  }
+  renderMove();
+  onSettingsChange(renderMove);
+  moveRow.append(moveText, moveOpts);
+  list.querySelector('.bind-group')!.after(moveRow);
   root.replaceChildren(help, list, el('div', 'row'), pad);
   root.querySelector('.row')!.append(reset);
 
@@ -129,8 +150,6 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
     toggle('showHint', 'Controls hint', 'The line of keys at the top left during a match.'),
     toggle('showScoreboard', 'Scoreboard and kill feed', 'Who is alive, and who shot who, at the top right.'),
     toggle('confirmLeave', 'Ask before leaving a match', 'Leave match in the Esc menu asks you to click twice.'),
-    choice('movement', [['screen', 'Screen'], ['facing', 'Character']], 'Movement keys',
-      'Screen: W is always up (north), A is left (west). Character: W walks toward where you aim, A and D step sideways, S backs up. Gamepad sticks always use Screen.'),
     choice('lookAhead', (Object.keys(LOOK_AHEAD_DISTANCE) as Settings['lookAhead'][]).map((v) => [v, v[0].toUpperCase() + v.slice(1)]),
       'Camera look-ahead', 'How far the camera leans toward where you aim. Off keeps you in the centre.'),
     footer,
