@@ -1,3 +1,4 @@
+import { key } from './keybinds';
 import type { Game, Player } from '../sim/game';
 import { BOMB, GUN_GAME_ORDER, MODES } from '../sim/modes';
 import type { KillEvent } from '../sim/protocol';
@@ -116,10 +117,10 @@ function goalLine(game: Game, me: Player): string {
   const attacking = me.team === o.attackers;
   switch (game.mode) {
     case 'bomb':
-      if (o.bomb) return attacking ? `Bomb planted at ${o.bomb.site}. Keep them off it` : `Bomb at ${o.bomb.site}! Hold E on it to defuse`;
-      return attacking ? 'Hold E inside site A or B to plant the bomb' : 'Guard sites A and B';
+      if (o.bomb) return attacking ? `Bomb planted at ${o.bomb.site}. Keep them off it` : `Bomb at ${o.bomb.site}! Hold ${key('interact')} on it to defuse`;
+      return attacking ? `Hold ${key('interact')} inside site A or B to plant the bomb` : 'Guard sites A and B';
     case 'hostage':
-      if (attacking) return o.hostage?.escort === me.id ? 'Walk the hostage to the way out (E lets go)' : 'Find the hostage, press E to lead them out';
+      if (attacking) return o.hostage?.escort === me.id ? `Walk the hostage to the way out (${key('interact')} lets go)` : `Find the hostage, press ${key('interact')} to lead them out`;
       return 'Stop them walking the hostage out';
     case 'gungame': {
       const next = GUN_GAME_ORDER[me.level + 1];
