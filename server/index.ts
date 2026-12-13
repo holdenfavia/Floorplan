@@ -83,7 +83,7 @@ let nextMemberId = 1;
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.mp3': 'audio/mpeg', '.md': 'text/plain; charset=utf-8',
 };
 
 const http = createServer(async (req, res) => {
@@ -95,7 +95,8 @@ const http = createServer(async (req, res) => {
     const body = await readFile(file);
     // index.html must never be cached, or browsers keep loading an old version of the game after
     // a redeploy. Files in /assets/ have a content hash in their name, so they can be cached forever.
-    const cache = url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+    // Sound files rarely change: let browsers keep them for a day.
+    const cache = url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : url.pathname.startsWith('/sfx/') ? 'public, max-age=86400' : 'no-cache';
     res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': cache }).end(body);
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain' })

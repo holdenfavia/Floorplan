@@ -12,6 +12,7 @@ import {
   type ModeId, type ModeInfo,
 } from './modes';
 import type { KillEvent, Snapshot } from './protocol';
+import { HEAR_RANGE, SILENT_SPEED, STRIDE, type SoundEvent, type SoundKind } from './sound';
 
 /** One soldier's full state. Plain data, so it can be sent over the network as JSON later. */
 export interface Player {
@@ -198,6 +199,12 @@ export class Game {
   readonly tracers: Tracer[] = [];
   readonly thrown: Thrown[] = [];
   readonly blasts: Blast[] = [];
+  /** Noises from the last second: gunshots, footsteps, doors... (see sound.ts). */
+  readonly sounds: SoundEvent[] = [];
+  /** Noises your own predicted player made in the browser ('live' prediction only), to play right away. */
+  readonly predictedSounds: SoundEvent[] = [];
+  private nextSoundId = 1;
+  private strideLeft = new Map<number, number>(); // player id -> distance to walk before the next footstep
   readonly pings: Ping[] = [];
   readonly kills: KillEvent[] = []; // recent kills, for the kill feed
   scores = [0, 0];
@@ -422,6 +429,7 @@ export class Game {
     this.director?.update(this, dt);
     while (this.tracers.length && this.time - this.tracers[0].time > 1) this.tracers.shift();
     while (this.blasts.length && this.time - this.blasts[0].time > 2) this.blasts.shift();
+    while (this.sounds.length && this.time - this.sounds[0].time > 1) this.sounds.shift();
     while (this.kills.length && this.time - this.kills[0].time > 6) this.kills.shift();
     for (let i = this.pings.length - 1; i >= 0; i--) {
       if (this.time > (this.pings[i].until ?? this.pings[i].time + SENSOR.pingTime)) this.pings.splice(i, 1);
@@ -597,6 +605,18 @@ export class Game {
       ? (w.reloadStart ?? 0) + extra + w.reloadTime // the first shell also covers getting ready
       : w.reloadTime + extra;
     p.burstLeft = 0;
+    this.sound('reload', p.x, p.y, p.id, w.id);
+  }
+
+  /** Something made a noise. During prediction only the live pass counts (a replay already played it). */
+  sound(k: SoundKind, x: number, y: number, src: number, w?: string, q?: number): void {
+    if (this.predicting === 'replay') return;
+    const e: SoundEvent = { id: 0, k, x: Math.round(x), y: Math.round(y), time: this.time, src };
+    if (w) e.w = w;
+    if (q !== undefined) e.q = Math.round(q * 100) / 100;
+    if (this.predicting === 'live') { this.predictedSounds.push(e); return; }
+    e.id = this.nextSoundId++;
+    this.sounds.push(e);
   }
 
   // --- Simulation --------------------------------------------------------------
@@ -661,6 +681,7 @@ export class Game {
     for (let k = 0; k < 2; k++) for (const r of blockers) pushCircleOutOfRect(p, PLAYER.radius, r);
     // Sliding along a wall shouldn't keep building up speed into it.
     if (dt > 0) { p.vx = (p.x - ox) / dt; p.vy = (p.y - oy) / dt; }
+    this.footsteps(p, Math.hypot(p.x - ox, p.y - oy), dt);
 
     if (!this.predicting) {
       if (inp.interactPressed && !this.startObjectiveAction(p)) this.interact(p);
@@ -670,6 +691,18 @@ export class Game {
     }
     if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing: no shooting
     this.updateWeapon(p, inp, dt, Math.abs(turn));
+  }
+
+  /** A footstep every STRIDE of walking. Slow walking (steady aim) is quieter; shuffling makes none. */
+  private footsteps(p: Player, moved: number, dt: number): void {
+    if (this.predicting === 'replay' || dt <= 0) return;
+    const speed = moved / dt;
+    if (speed < SILENT_SPEED) { this.strideLeft.set(p.id, STRIDE * 0.5); return; } // the first step comes quickly
+    const left = (this.strideLeft.get(p.id) ?? STRIDE * 0.5) - moved;
+    if (left > 0) { this.strideLeft.set(p.id, left); return; }
+    this.strideLeft.set(p.id, left + STRIDE);
+    const q = clamp((speed - SILENT_SPEED) / (PLAYER.moveSpeed - SILENT_SPEED), 0.15, 1);
+    this.sound('step', p.x, p.y, p.id, undefined, q);
   }
 
   private separatePlayers(): void {
@@ -705,6 +738,7 @@ export class Game {
       p.burstLeft = 0;
       p.equipLeft = this.weapon(p).equipTime;
       p.instability = Math.min(p.instability + 0.3, 1);
+      this.sound('swap', p.x, p.y, p.id, this.weapon(p).id);
       return;
     }
     if (p.equipLeft > 0) { p.equipLeft -= dt; return; }
@@ -718,10 +752,12 @@ export class Game {
         if (p.reloadLeft <= 0) {
           if (w.reloadStyle === 'shells') {
             p.ammo[p.weaponIndex]++;
+            this.sound('shell', p.x, p.y, p.id, w.id);
             if (mag() < w.magazineSize) p.reloadLeft = p.reloadTotal = w.reloadTime; // next shell
-            else p.reloadLeft = 0;
+            else { p.reloadLeft = 0; this.sound('pump', p.x, p.y, p.id, w.id); }
           } else {
             p.ammo[p.weaponIndex] = w.magazineSize;
+            this.sound('magin', p.x, p.y, p.id, w.id);
           }
         }
         return;
@@ -740,6 +776,7 @@ export class Game {
     if (!wantsFire || p.cooldown > 0) return;
     if (mag() <= 0) { // dry trigger pull reloads
       p.burstLeft = 0;
+      this.sound('dry', p.x, p.y, p.id, w.id);
       if (!inBurst) this.startReload(p, w);
       return;
     }
@@ -761,6 +798,7 @@ export class Game {
       this.fireHitscan(p, angle + fan, w, shot, i);
     }
     p.instability = Math.min(p.instability + w.shotInstability * shells, 1);
+    this.sound('shot', p.x + Math.cos(p.aim) * PLAYER.radius, p.y + Math.sin(p.aim) * PLAYER.radius, p.id, w.id, shells > 1 ? 1 : undefined);
     if (!this.predicting) this.director?.shot(this, p);
     const kick = deg(w.recoilKickDeg) * shells;
     p.recoil = clamp(p.recoil + kick * (rand() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
@@ -798,6 +836,10 @@ export class Game {
     }
     if (gadget) this.thrown.splice(this.thrown.indexOf(gadget), 1);
     this.tracers.push(tracer);
+    // One thud per person hit per shot, and a couple of wall impacts (not one per shotgun pellet).
+    if (victim && victim.bot !== 'target') {
+      if (!this.sounds.some((e) => e.k === 'hit' && e.src === victim!.id && e.time === this.time)) this.sound('hit', victim.x, victim.y, victim.id);
+    } else if (pellet < 2 && dist < w.maxRange - 1) this.sound('impact', tracer.x2, tracer.y2, shooter.id);
     // One in the Chamber: every bullet kills.
     if (victim) this.damage(victim, this.mode === 'chamber' ? 999 : damageAt(w, dist), shooter, w.id);
   }
@@ -806,6 +848,7 @@ export class Game {
   private knife(p: Player): void {
     p.cooldown = CHAMBER.knifeCooldown;
     p.knifeAt = this.time;
+    this.sound('knife', p.x, p.y, p.id);
     let best: Player | null = null, bestDist = CHAMBER.knifeRange + PLAYER.radius;
     for (const o of this.players) {
       if (o === p || !o.alive) continue;
@@ -827,6 +870,7 @@ export class Game {
     p.health = 0;
     p.alive = false;
     p.action = '';
+    this.sound('death', p.x, p.y, p.id);
     this.onKill(p, attacker, weapon);
     this.checkRoundOver();
   }
@@ -946,6 +990,7 @@ export class Game {
     } else if (Math.abs(d.angle) >= max - 1e-6) dir = -1;
     d.lastDir = dir;
     this.doorHolds.set(p.id, i);
+    this.sound(dir > 0 ? 'dooropen' : 'doorclose', d.x + d.w / 2, d.y + d.h / 2, p.id);
   }
 
   /** While E stays held, the door you grabbed keeps swinging. Let go and it stays where it is. */
@@ -968,7 +1013,7 @@ export class Game {
     if (this.players.some((o) => o.alive && pushCircleOutOfRect({ x: o.x, y: o.y }, PLAYER.radius - 1, shape))) return;
     d.angle = next;
     d.open = next !== 0;
-    if (next === 0) this.doorHolds.delete(p.id); // clicked shut
+    if (next === 0) { this.doorHolds.delete(p.id); this.sound('doorshut', d.x + d.w / 2, d.y + d.h / 2, p.id); } // clicked shut
   }
 
   // --- Game modes: objectives, round clock, respawns -------------------------------------
@@ -1045,6 +1090,7 @@ export class Game {
       const b = o.bomb;
       o.bomb = null;
       this.blasts.push({ kind: 'frag', x: b.x, y: b.y, time: this.time });
+      this.sound('bomb', b.x, b.y, -1);
       this.endRound(o.attackers, `The bomb went off. ${TEAM_NAMES[o.attackers]} wins the round`);
       for (const p of this.players) {
         const d = Math.hypot(p.x - b.x, p.y - b.y);
@@ -1162,6 +1208,7 @@ export class Game {
       const y = vertical ? cy : cy + Math.sign(p.y - cy || 1) * (d.h / 2 + 3);
       this.thrown.push({ ...base, x, y, timer: BREACH.fuse, door: di });
       p.throwLeft = BREACH.plantTime;
+      this.sound('plant', x, y, p.id);
     } else if (kind === 'barricade') {
       const di = this.nearestDoor(p, PLAYER.doorReach + 10);
       if (di < 0 || this.doors[di].locked) return;
@@ -1172,6 +1219,7 @@ export class Game {
       d.open = false;
       d.locked = true;
       p.throwLeft = BARRICADE.plantTime;
+      this.sound('barricade', d.x + d.w / 2, d.y + d.h / 2, p.id);
     } else if (kind === 'doorcam') {
       const di = this.nearestDoor(p, PLAYER.doorReach + 10);
       if (di < 0) return;
@@ -1184,6 +1232,7 @@ export class Game {
       const y = vertical ? cy : cy + side * (d.h / 2 + 4);
       this.thrown.push({ ...base, x, y, timer: DOORCAM.armTime, door: di, dir: vertical ? (side > 0 ? 0 : Math.PI) : (side > 0 ? Math.PI / 2 : -Math.PI / 2) });
       p.throwLeft = DOORCAM.plantTime;
+      this.sound('plant', x, y, p.id);
     } else {
       const dist = clamp(p.aimDistance, THROW.minRange, THROW.maxRange);
       const speed = Math.sqrt(2 * THROW.friction * dist); // slides to a stop right at the crosshair
@@ -1191,6 +1240,7 @@ export class Game {
         : kind === 'sensor' ? SENSOR.armTime : kind === 'alarm' ? ALARM.armTime : DECOY.armTime;
       this.thrown.push({ ...base, x: p.x, y: p.y, vx: Math.cos(p.aim) * speed, vy: Math.sin(p.aim) * speed, timer });
       p.throwLeft = THROW.busyTime;
+      this.sound('throw', p.x, p.y, p.id);
     }
     p.gearLeft[slot]--;
     p.reloadLeft = 0;
@@ -1219,9 +1269,11 @@ export class Game {
         const keep = Math.max(0, speed - THROW.friction * dt) / speed;
         t.vx *= keep; t.vy *= keep;
         const nx = t.x + t.vx * dt;
-        if (solid(nx, t.y)) { t.vx *= -THROW.bounce; t.vy *= 0.8; } else t.x = nx;
+        let bounced = false;
+        if (solid(nx, t.y)) { t.vx *= -THROW.bounce; t.vy *= 0.8; bounced = true; } else t.x = nx;
         const ny = t.y + t.vy * dt;
-        if (solid(t.x, ny)) { t.vy *= -THROW.bounce; t.vx *= 0.8; } else t.y = ny;
+        if (solid(t.x, ny)) { t.vy *= -THROW.bounce; t.vx *= 0.8; bounced = true; } else t.y = ny;
+        if (bounced && speed > 60) this.sound('bounce', t.x, t.y, t.owner, undefined, Math.min(1, speed / 500));
       }
       const stopped = Math.hypot(t.vx, t.vy) < 1;
       if (!t.active) {
@@ -1234,6 +1286,7 @@ export class Game {
         t.life = t.kind === 'smoke' ? SMOKE.duration : t.kind === 'sensor' ? SENSOR.duration : t.kind === 'doorcam' ? DOORCAM.duration
           : t.kind === 'alarm' ? ALARM.duration : DECOY.duration;
         t.next = 0;
+        this.sound(t.kind === 'smoke' ? 'smoke' : 'gadget', t.x, t.y, t.owner);
       }
       t.life -= dt;
       if (t.life <= 0) { this.thrown.splice(this.thrown.indexOf(t), 1); continue; }
@@ -1279,7 +1332,7 @@ export class Game {
         t.next = ALARM.scanEvery;
         const near = (r: number) => this.players.filter((o) => o.alive && o.team !== t.team
           && Math.hypot(o.x - t.x, o.y - t.y) < r && this.clearLine(t.x, t.y, o.x, o.y, false));
-        if (t.radius <= 0 && near(ALARM.radius).length) t.radius = ALARM.alertTime;
+        if (t.radius <= 0 && near(ALARM.radius).length) { t.radius = ALARM.alertTime; this.sound('alarm', t.x, t.y, t.owner); }
         if (t.radius > 0) {
           for (const o of near(ALARM.radius * 4)) this.pings.push({ team: t.team, x: o.x, y: o.y, time: this.time, until: this.time + ALARM.scanEvery + 0.1 });
         }
@@ -1306,6 +1359,7 @@ export class Game {
       hitPlayer: false, time: this.time,
       shooter: -1, shot: ++this.decoyShots, pellet: 0, // decoys aren't players
     });
+    this.sound('shot', t.x, t.y, -1, 'rifle');
   }
 
   private detonate(t: Thrown): void {
@@ -1315,6 +1369,7 @@ export class Game {
       if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = 0; }
     }
     this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
+    this.sound(t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
     const owner = this.players.find((o) => o.id === t.owner) ?? null;
     for (const o of this.players) {
       if (!o.alive) continue;
@@ -1375,6 +1430,9 @@ export function snapshotFor(game: Game, viewerId: number): Snapshot {
   const thrown = game.thrown.filter((t) =>
     !viewer || !viewer.alive || t.team === team || (t.kind === 'smoke' && t.active)
     || Math.hypot(t.x - viewer.x, t.y - viewer.y) < THROW.hearRadius || game.canSeePoint(viewer, t.x, t.y));
+  // Only noises close enough to hear (yours and your team's always; spectators hear everything).
+  const sounds = game.sounds.filter((e) => game.time - e.time < 0.5 && (!viewer || !viewer.alive || e.src === viewer.id
+    || Math.hypot(e.x - viewer.x, e.y - viewer.y) < HEAR_RANGE[e.k] * (e.k === 'step' ? 0.35 + 0.65 * (e.q ?? 1) : 1)));
   return {
     t: 'state',
     you: viewerId,
@@ -1393,6 +1451,7 @@ export function snapshotFor(game: Game, viewerId: number): Snapshot {
     tracers: game.tracers,
     thrown,
     blasts: game.blasts,
+    sounds,
     pings: game.pings.filter((p) => p.team === team),
     roster: game.players.filter((p) => !p.bot).map((p) => ({
       id: p.id, name: p.name, team: p.team, alive: p.alive, kills: p.kills, deaths: p.deaths, level: p.level, lives: p.lives,
