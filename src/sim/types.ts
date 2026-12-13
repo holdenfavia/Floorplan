@@ -15,6 +15,7 @@ export interface InputState {
   interactHeld: boolean; // E held down: planting or defusing a bomb
   grenadePressed: boolean; // throw your grenade (G)
   gadgetPressed: boolean; // use your gadget (F)
+  seq?: number; // online: counts up with every input you send, so the server can say which one it used last
 }
 
 export function emptyInput(aimAngle = 0): InputState {

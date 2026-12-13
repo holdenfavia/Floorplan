@@ -1238,7 +1238,8 @@ let decalRound = -1;
 export function drawShotDecals(ctx: Ctx, tracers: Tracer[], round: number): void {
   if (round !== decalRound) { decalRound = round; decals.length = 0; seenShots.clear(); }
   for (const t of tracers) {
-    const key = `${t.time}:${t.x2.toFixed(1)}:${t.y2.toFixed(1)}`;
+    if (t.local) continue; // wait for the server to say where it really landed
+    const key = `${t.shooter}:${t.shot}:${t.pellet}`;
     if (seenShots.has(key)) continue;
     seenShots.add(key);
     decals.push({ x: t.x2, y: t.y2, blood: t.hitPlayer, rot: (t.x2 * 7 + t.y2 * 13) % 6.28 });

@@ -29,6 +29,9 @@ const PORT = Number(process.env.PORT ?? 3000);
 const TICK = 1 / 60; // simulation steps per second: 60
 const SEND_EVERY = 2; // send state every 2nd tick: 30 updates per second
 const MAX_QUEUED_INPUTS = 6;
+/** Inputs wait in a little queue so uneven network timing doesn't make you stutter. If the queue
+ *  never empties for a while, it's only adding delay, so we trim it back down to one. */
+const QUEUE_CHECK_TICKS = 30;
 const DIST = join(process.cwd(), 'dist');
 
 const MAX_PER_TEAM = 2;
@@ -48,6 +51,9 @@ interface Client {
   playerId: number | null; // the player this browser controls, once the match has started
   inputs: InputState[]; // inputs waiting to be used, one per tick
   last: InputState; // reused when no new input arrived in time
+  ack: number; // seq of the last input used, sent back in snapshots
+  minQueue: number; // smallest queue length seen since the last check
+  queueTicks: number;
 }
 
 /** A group of friends who share a 2-digit code. Each lobby runs its own match. */
@@ -107,7 +113,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 
 wss.on('connection', (ws) => {
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(), ack: 0, minQueue: Infinity, queueTicks: 0,
   };
 
   ws.on('message', (data) => {
@@ -276,18 +282,28 @@ function joinGame(client: Client, game: Game): void {
 
 function queueInput(client: Client, input: InputState): void {
   client.inputs.push(input);
-  if (client.inputs.length > MAX_QUEUED_INPUTS) {
-    // Falling behind: drop the oldest input but keep any button presses it had.
-    const dropped = client.inputs.shift()!;
-    const next = client.inputs[0];
-    next.firePressed ||= dropped.firePressed;
-    next.reloadPressed ||= dropped.reloadPressed;
-    next.steadyPressed ||= dropped.steadyPressed;
-    next.swapPressed ||= dropped.swapPressed;
-    next.interactPressed ||= dropped.interactPressed;
-    next.grenadePressed ||= dropped.grenadePressed;
-    next.gadgetPressed ||= dropped.gadgetPressed;
-  }
+  if (client.inputs.length > MAX_QUEUED_INPUTS) dropOldestInput(client);
+}
+
+/** Falling behind: drop the oldest input but keep any button presses it had. */
+function dropOldestInput(client: Client): void {
+  const dropped = client.inputs.shift()!;
+  const next = client.inputs[0];
+  next.firePressed ||= dropped.firePressed;
+  next.reloadPressed ||= dropped.reloadPressed;
+  next.steadyPressed ||= dropped.steadyPressed;
+  next.swapPressed ||= dropped.swapPressed;
+  next.interactPressed ||= dropped.interactPressed;
+  next.grenadePressed ||= dropped.grenadePressed;
+  next.gadgetPressed ||= dropped.gadgetPressed;
+}
+
+function trimInputQueue(c: Client): void {
+  c.minQueue = Math.min(c.minQueue, c.inputs.length);
+  if (++c.queueTicks < QUEUE_CHECK_TICKS) return;
+  for (let extra = c.minQueue - 1; extra > 0 && c.inputs.length > 1; extra--) dropOldestInput(c);
+  c.minQueue = Infinity;
+  c.queueTicks = 0;
 }
 
 // --- The game loop ---------------------------------------------------------------
@@ -309,8 +325,9 @@ setInterval(() => {
       const inputs = new Map<number, InputState>();
       for (const c of lobby.members) {
         if (c.playerId === null) continue;
+        trimInputQueue(c);
         const next = c.inputs.shift();
-        if (next) c.last = next;
+        if (next) { c.last = next; if (typeof next.seq === 'number') c.ack = next.seq; }
         else c.last = { ...c.last, firePressed: false, steadyPressed: false, reloadPressed: false, swapPressed: false, interactPressed: false, grenadePressed: false, gadgetPressed: false };
         inputs.set(c.playerId, next ?? c.last);
       }
@@ -322,7 +339,7 @@ setInterval(() => {
       }
       if (sendNow) {
         const training = lobby.training?.view();
-        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { ...snapshotFor(game, c.playerId), training });
+        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { ...snapshotFor(game, c.playerId), training, ack: c.ack });
       }
     }
   }
