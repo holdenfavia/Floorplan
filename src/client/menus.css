@@ -1,0 +1,215 @@
+/* Menu look: "Whiteprint". Architect's drafting paper with blue ink and a red pen for what's picked.
+   Every colour is a variable below, so Dark mode (Settings > Menu style) only swaps the variables.
+   Fonts are bundled from npm (@fontsource), imported in main.ts. */
+
+:root {
+  --paper: #f1efe8;          /* page background */
+  --paper-2: rgba(230, 227, 216, 0.88); /* side bar */
+  --card: rgba(250, 248, 242, 0.92);
+  --ink: #1d3f73;            /* main text and solid buttons */
+  --ink-soft: #4f6f9c;       /* secondary text */
+  --line: #3d6db3;           /* borders and rules */
+  --grid: rgba(61, 109, 179, 0.18);
+  --grid-fine: rgba(61, 109, 179, 0.08);
+  --btn: #1d3f73;
+  --btn-text: #f1efe8;
+  --pen: #c8372d;            /* red pen: picked tab, links, warnings */
+  --panel: rgba(241, 239, 232, 0.97); /* Esc menu side panel */
+  --see-through: rgba(241, 239, 232, 0.25);
+  --blue-team: #2f6fe0;
+  --orange-team: #e07020;
+  --head: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --body: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+}
+:root.theme-dark {           /* "Graphite": charcoal paper, white ink, white highlights */
+  --paper: #1c1f24;
+  --paper-2: rgba(22, 25, 30, 0.92);
+  --card: rgba(30, 34, 40, 0.92);
+  --ink: #e9ecf1;
+  --ink-soft: #9aa9c0;
+  --line: #7f9fcf;
+  --grid: rgba(127, 159, 207, 0.16);
+  --grid-fine: rgba(127, 159, 207, 0.06);
+  --btn: #e9ecf1;
+  --btn-text: #1c1f24;
+  --pen: #ffffff;
+  --panel: rgba(26, 29, 34, 0.96);
+  --see-through: rgba(26, 29, 34, 0.4);
+  --blue-team: #6fa0ff;
+  --orange-team: #ff9b4d;
+}
+
+html, body { margin: 0; height: 100%; background: #141416; overflow: hidden; }
+canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; outline: none; }
+
+/* ---- Shared pieces: drafting paper, type, buttons, inputs ---- */
+.home, .screen {
+  color: var(--ink); font: 15px/1.5 var(--body);
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px),
+    linear-gradient(var(--grid-fine) 1px, transparent 1px), linear-gradient(90deg, var(--grid-fine) 1px, transparent 1px);
+  background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+}
+.home[hidden], .screen[hidden] { display: none; }
+.screen {
+  position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center;
+}
+.screen h1, .home h1, .screen h2, .home h2, .screen h3, .home h3 { font-family: var(--head); font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; }
+.screen h2 { margin: 0; font-size: 34px; line-height: 1.1; }
+.screen p { margin: 0; color: var(--ink-soft); max-width: 36em; }
+.row { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; }
+
+.home button, .home input, .screen button, .screen input {
+  font: inherit; font-size: 14px; border-radius: 0; padding: 10px 16px; min-height: 44px;
+}
+.home input, .screen input { border: 1px solid var(--line); background: transparent; color: var(--ink); }
+.home input::placeholder, .screen input::placeholder { color: var(--ink-soft); opacity: 0.6; }
+.home button, .screen button {
+  border: 1px solid var(--btn); background: var(--btn); color: var(--btn-text);
+  font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; cursor: pointer;
+}
+.home button.quiet, .screen button.quiet { background: transparent; color: var(--ink); border-color: var(--line); }
+.home button:hover:not(:disabled), .screen button:hover:not(:disabled) { filter: brightness(1.12); }
+.home button.quiet:hover:not(:disabled), .screen button.quiet:hover:not(:disabled) { background: var(--grid); filter: none; }
+.screen button:disabled, .home button:disabled { background: transparent; color: var(--ink-soft); border-color: var(--grid); cursor: default; }
+.home input:focus-visible, .home button:focus-visible, .screen input:focus-visible, .screen button:focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
+.home button.link, .screen button.link {
+  background: none; border: 0; color: var(--pen); padding: 0 4px; min-height: 0; font-weight: 600; text-decoration: underline; font-size: 13px;
+}
+
+.note { font-size: 13px; }
+.kit { font-size: 13px; color: var(--ink) !important; }
+.status { min-height: 1.5em; color: var(--pen) !important; }
+.or { color: var(--ink-soft) !important; font-size: 14px; }
+#code-input { width: 4.5em; text-align: center; letter-spacing: 0.2em; }
+
+/* Small pickable chips: guns, modes, presets, segmented settings */
+.screen .loadout .guns button, .home .loadout .guns button,
+.screen .modes button, .screen .presets button, .home .presets button,
+.home .segmented button, .screen .segmented button {
+  background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 500;
+  text-transform: none; letter-spacing: 0; padding: 6px 12px; min-height: 36px; font-size: 13px;
+}
+.screen .loadout .guns button.picked, .home .loadout .guns button.picked,
+.screen .modes button.picked, .screen .presets button.picked, .home .presets button.picked,
+.home .segmented button.picked, .screen .segmented button.picked,
+.screen .modes button.picked:disabled {
+  background: var(--btn); color: var(--btn-text); border-color: var(--btn); font-weight: 700; box-shadow: inset 0 -3px 0 var(--pen);
+}
+.screen .modes button:disabled:not(.picked) { opacity: 0.5; }
+.screen .presets input, .home .presets input { width: 10em; padding: 6px 10px; min-height: 36px; font-size: 13px; }
+
+/* ---- Home screen ---- */
+.home {
+  position: fixed; inset: 0; display: grid; grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
+}
+.home h2 { margin: 0 0 16px; font-size: 34px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.home h3 { margin: 0; font-size: 22px; }
+.home p { margin: 0; color: var(--ink-soft); }
+.home-nav { display: flex; flex-direction: column; gap: 8px; padding: 40px 24px; background: var(--paper-2); border-right: 2px solid var(--line); }
+.home-nav h1 { margin: 0; font-size: 42px; line-height: 1; letter-spacing: 0.08em; border: 2px solid var(--ink); padding: 6px 12px; align-self: start; }
+.home-nav .tagline { margin-bottom: 22px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; border-bottom: 1px dashed var(--line); padding-bottom: 14px; }
+.home-nav .tagline::after { content: 'Sheet A-01 · Scale 1:50'; display: block; margin-top: 4px; opacity: 0.75; }
+.home .home-nav button {
+  background: transparent; color: var(--ink-soft); border: 1px solid transparent; text-align: left;
+  font-family: var(--head); font-size: 22px; font-weight: 700; letter-spacing: 0.14em; padding: 8px 16px;
+}
+.home .home-nav button:hover { color: var(--ink); background: transparent; filter: none; }
+.home .home-nav button.picked { color: var(--pen); border-color: var(--pen); }
+.home .home-nav button.picked::before { content: '▸ '; }
+.home-panel { overflow-y: auto; padding: 40px clamp(16px, 4vw, 56px); }
+.tab { max-width: 860px; }
+.tab[hidden] { display: none; }
+.field { display: grid; gap: 6px; color: var(--ink-soft); font-size: 13px; max-width: 18em; margin-bottom: 18px; }
+.play-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); padding: 18px; display: grid; gap: 10px; align-content: start; position: relative; }
+.card::before { content: ''; position: absolute; inset: 4px; border: 1px dashed var(--line); opacity: 0.35; pointer-events: none; }
+.card .row, .home .tab .row { justify-content: flex-start; }
+.home .loadout { justify-items: start; }
+.home .loadout .guns, .home .presets { justify-content: flex-start; }
+.home .loadout .slot { justify-items: start; }
+
+/* ---- Lobby ---- */
+.code { font-family: var(--head); font-size: 88px; font-weight: 700; line-height: 1; letter-spacing: 0.1em; border: 2px solid var(--ink); padding: 4px 22px 0; }
+.teams { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 6px 0; }
+.team { background: var(--card); border: 1px solid var(--line); padding: 12px 18px; min-width: 12em; text-align: left; }
+.team h3 { margin: 0 0 6px; font-size: 20px; }
+.team ul { margin: 0; padding: 0; list-style: none; min-height: 3.2em; }
+.team li { color: var(--ink); }
+.team li.empty { color: var(--ink-soft); opacity: 0.7; }
+.team-0 { border-top: 3px solid var(--blue-team); }
+.team-1 { border-top: 3px solid var(--orange-team); }
+.team-0 h3 { color: var(--blue-team); }
+.team-1 h3 { color: var(--orange-team); }
+#invite { font-size: 13px; }
+.member-guns { display: block; color: var(--ink-soft); font-size: 12px; }
+.slot-label { color: var(--ink-soft); font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; }
+.modes { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 44em; }
+#mode-blurb { font-size: 13px; min-height: 2.6em; }
+
+/* ---- Loadout picker ---- */
+.loadout { display: grid; gap: 6px; justify-items: center; max-width: 46em; margin: 4px 0; }
+.loadout .slot-label { margin-top: 4px; }
+.loadout .guns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.loadout .gun-info { font-size: 12px; line-height: 1.4; min-height: 2.8em; }
+#loadout-screen { overflow-y: auto; place-content: start center; padding: 28px 16px; box-sizing: border-box; }
+#loadout-screen .loadout { gap: 4px; }
+.loadout .slot { display: grid; gap: 6px; justify-items: center; width: 100%; padding: 8px 0 2px; border-top: 1px dashed var(--line); }
+.loadout .slot:first-child { border-top: 0; }
+.loadout .slot[hidden], .loadout .price[hidden], .loadout .note-line[hidden] { display: none; }
+.loadout .price { opacity: 0.7; font-weight: 500; margin-left: 6px; font-size: 12px; }
+.loadout .note-line { font-size: 13px; color: var(--pen); }
+.presets { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center; margin-bottom: 6px; }
+
+/* ---- Keybinds and settings ---- */
+.bind-list { display: grid; gap: 4px; margin: 14px 0; max-width: 540px; text-align: left; }
+.bind-group { color: var(--ink-soft); font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; margin-top: 10px; }
+.bind-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; background: var(--card); border: 1px solid var(--grid); padding: 4px 4px 4px 14px; }
+.home .bind-key, .screen .bind-key { background: transparent; color: var(--ink); border: 1px solid var(--line); min-width: 9em; padding: 6px 12px; min-height: 36px; font-size: 13px; text-transform: none; letter-spacing: 0; }
+.home .bind-key.listening, .screen .bind-key.listening { background: var(--pen); border-color: var(--pen); color: var(--btn-text); }
+.setting { display: flex; justify-content: space-between; align-items: center; gap: 16px; background: var(--card); border: 1px solid var(--grid); padding: 12px 14px; margin: 8px 0; max-width: 640px; text-align: left; cursor: pointer; }
+label.setting { justify-content: flex-start; }
+.setting input[type=checkbox] { width: 20px; height: 20px; min-height: 0; accent-color: var(--pen); flex: none; }
+.setting strong { display: block; font-weight: 600; }
+.setting small { display: block; color: var(--ink-soft); font-size: 12px; }
+.segmented { display: flex; gap: 4px; flex: none; }
+.bind-list .setting { margin: 2px 0 4px; max-width: none; cursor: default; }
+
+/* ---- Over a match: Esc menu, and keybinds/settings/loadout opened from it ---- */
+/* The left side is a paper panel; the match stays visible on the right. */
+.screen.dim {
+  background-color: transparent;
+  background-image: linear-gradient(90deg, var(--panel) 0 560px, var(--see-through) 560px),
+    linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: auto, 24px 24px, 24px 24px;
+}
+#pause { place-content: center start; justify-items: start; text-align: left; padding: 24px 64px; gap: 12px; box-sizing: border-box; overflow-y: auto; }
+#pause h2 { font-size: 40px; border-bottom: 2px solid var(--ink); padding-right: 30px; }
+#pause p { max-width: 28em; }
+#pause > .row { flex-direction: column; align-items: stretch; width: 300px; gap: 8px; margin-top: 8px; }
+#pause > .row button { text-align: left; }
+#pause .training-panel { display: grid; gap: 8px; max-width: 430px; }
+#pause .training-panel .row { justify-content: flex-start; }
+#pause .training-panel button { font-size: 13px; padding: 6px 10px; min-height: 34px; }
+.training-panel[hidden] { display: none !important; }
+#sheet, #loadout-screen.dim { overflow-y: auto; place-content: start start; justify-items: start; text-align: left; padding: 28px 40px; box-sizing: border-box; }
+#sheet .bind-list { margin: 8px 0; width: min(480px, 86vw); }
+#sheet .bind-row { padding: 2px 2px 2px 14px; }
+#sheet .bind-key { min-height: 32px; padding: 4px 12px; }
+#sheet .setting { max-width: 480px; }
+#loadout-screen.dim .loadout { justify-items: start; max-width: 480px; }
+#loadout-screen.dim .loadout .guns, #loadout-screen.dim .presets { justify-content: flex-start; }
+#loadout-screen.dim .loadout .slot { justify-items: start; }
+
+@media (max-width: 720px) {
+  .home { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .home-nav { flex-direction: row; flex-wrap: wrap; padding: 14px; border-right: 0; border-bottom: 2px solid var(--line); }
+  .home-nav h1 { font-size: 28px; }
+  .home-nav .tagline { display: none; }
+  .home .home-nav button { font-size: 17px; padding: 6px 10px; }
+  .home-panel { padding: 20px 14px; }
+  .screen.dim { background-image: linear-gradient(var(--panel), var(--panel)); }
+  #pause, #sheet, #loadout-screen.dim { padding: 20px; }
+  #pause > .row { width: 100%; }
+}
