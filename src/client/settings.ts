@@ -14,11 +14,13 @@ export interface Settings {
   movement: 'screen' | 'facing';
   /** Aim assist: how strongly your aim locks onto enemies you can see. Each gun has its own base amount. */
   aimAssist: AssistLevel;
+  /** Menu look: 'light' = Whiteprint (paper, blue ink), 'dark' = Graphite. Colours live in menus.css. */
+  menuTheme: 'light' | 'dark';
   /** Ask before leaving a match from the Esc menu. */
   confirmLeave: boolean;
 }
 
-const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, movement: 'screen', aimAssist: 'normal' };
+const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, movement: 'screen', aimAssist: 'normal', menuTheme: 'light' };
 export const LOOK_AHEAD_DISTANCE: Record<Settings['lookAhead'], number> = { off: 0, small: 55, normal: 110, far: 180 };
 
 const KEY = 'floorplan-settings';
@@ -31,6 +33,7 @@ function load(): Settings {
     if (typeof saved.showScoreboard === 'boolean') s.showScoreboard = saved.showScoreboard;
     if (typeof saved.confirmLeave === 'boolean') s.confirmLeave = saved.confirmLeave;
     if (saved.movement === 'screen' || saved.movement === 'facing') s.movement = saved.movement;
+    if (saved.menuTheme === 'light' || saved.menuTheme === 'dark') s.menuTheme = saved.menuTheme;
     if (saved.aimAssist && saved.aimAssist in ASSIST_LEVELS) s.aimAssist = saved.aimAssist;
     if (saved.lookAhead && saved.lookAhead in LOOK_AHEAD_DISTANCE) s.lookAhead = saved.lookAhead;
   } catch { /* bad data: use defaults */ }
@@ -53,3 +56,7 @@ export function resetSettings(): void {
   try { localStorage.removeItem(KEY); } catch { /* private mode */ }
   for (const fn of listeners) fn();
 }
+
+/** Puts the menu theme class on <html> (index.html also does this before first paint). */
+function applyTheme(): void { document.documentElement.classList.toggle('theme-dark', settings.menuTheme === 'dark'); }
+if (typeof document !== 'undefined') { applyTheme(); onSettingsChange(applyTheme); }

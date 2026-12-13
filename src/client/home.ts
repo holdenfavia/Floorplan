@@ -120,7 +120,7 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
     return row;
   }
 
-  function choice<K extends 'lookAhead' | 'movement' | 'aimAssist'>(key: K, options: [Settings[K], string][], label: string, help: string): HTMLElement {
+  function choice<K extends 'lookAhead' | 'movement' | 'aimAssist' | 'menuTheme'>(key: K, options: [Settings[K], string][], label: string, help: string): HTMLElement {
     const row = el('div', 'setting');
     const text = el('span');
     text.append(el('strong', '', label), el('small', '', help));
@@ -147,6 +147,7 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
 
   root.replaceChildren(
     el('p', 'note', 'Saved in this browser.'),
+    choice('menuTheme', [['light', 'Light'], ['dark', 'Dark']], 'Menu style', 'Light drafting paper, or dark graphite.'),
     toggle('showHint', 'Controls hint', 'The line of keys at the top left during a match.'),
     toggle('showScoreboard', 'Scoreboard and kill feed', 'Who is alive, and who shot who, at the top right.'),
     toggle('confirmLeave', 'Ask before leaving a match', 'Leave match in the Esc menu asks you to click twice.'),
