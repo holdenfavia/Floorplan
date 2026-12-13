@@ -1,8 +1,8 @@
 import { ACTIONS, binds, keyLabel, onBindsChange, rebind, RESERVED, resetBinds, type Action } from './keybinds';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, resetSettings, setSetting, settings, type Settings } from './settings';
 
-/** The Keybinds and Settings panels. They live on the home screen and can also be opened
- *  from the Esc menu during a match (main.ts moves the same panel into an overlay). */
+/** The Settings panel, with Keybinds as one of its sections. It lives on the home screen and can also be
+ *  opened from the Esc menu during a match (main.ts moves the same panel into an overlay). */
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -33,7 +33,7 @@ export function buildKeybinds(root: HTMLElement): void {
     row.append(el('span', 'bind-name', a.name), b);
     list.append(row);
   }
-  const reset = el('button', 'quiet', 'Reset to defaults');
+  const reset = el('button', 'quiet', 'Reset keys');
   reset.type = 'button';
   reset.addEventListener('click', () => { stop(); resetBinds(); });
   const help = el('p', 'note', 'Click a key, then press the new key or mouse button. Esc cancels. ' +
@@ -139,22 +139,68 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
     return row;
   }
 
-  const reset = el('button', 'quiet', 'Reset settings');
+  function slider(label: string, help: string): HTMLElement {
+    const row = el('div', 'setting slider-setting');
+    const text = el('span');
+    text.append(el('strong', '', label), el('small', '', help));
+    const box = el('div', 'slider');
+    const range = el('input');
+    range.type = 'range'; range.min = '0'; range.max = '100'; range.step = '5';
+    range.setAttribute('aria-label', label);
+    const ends = el('div', 'slider-ends');
+    ends.append(el('span', '', 'Snappy'), el('span', 'slider-value'), el('span', '', 'Fluid'));
+    const value = ends.querySelector<HTMLElement>('.slider-value')!;
+    range.addEventListener('input', () => { value.textContent = range.value; });
+    range.addEventListener('change', () => { setSetting('cushion', Number(range.value)); onChange(); });
+    refresh.push(() => { range.value = String(settings.cushion); value.textContent = String(settings.cushion); });
+    box.append(range, ends);
+    row.append(text, box);
+    return row;
+  }
+
+  const reset = el('button', 'quiet', 'Reset settings (not keys)');
   reset.type = 'button';
   reset.addEventListener('click', () => { resetSettings(); sync(); onChange(); });
   const footer = el('div', 'row');
   footer.append(reset);
 
+  // Collapsible sections. Which ones are open is remembered in this browser.
+  const OPEN_KEY = 'floorplan-settings-open';
+  let open: string[] = ['display'];
+  try { open = JSON.parse(localStorage.getItem(OPEN_KEY) ?? 'null') ?? open; } catch { /* bad data */ }
+  function section(id: string, title: string, blurb: string, ...rows: HTMLElement[]): HTMLDetailsElement {
+    const d = el('details', 'settings-section');
+    d.dataset.section = id;
+    d.open = open.includes(id);
+    const summary = el('summary');
+    summary.append(el('span', 'section-title', title), el('span', 'section-blurb', blurb));
+    const body = el('div', 'section-body');
+    body.append(...rows);
+    d.append(summary, body);
+    d.addEventListener('toggle', () => {
+      open = open.filter((x) => x !== id);
+      if (d.open) open.push(id);
+      try { localStorage.setItem(OPEN_KEY, JSON.stringify(open)); } catch { /* private mode */ }
+    });
+    return d;
+  }
+  const keys = el('div');
+  buildKeybinds(keys);
+
   root.replaceChildren(
-    el('p', 'note', 'Saved in this browser.'),
-    choice('menuTheme', [['light', 'Light'], ['dark', 'Dark']], 'Menu style', 'Light drafting paper, or dark graphite.'),
-    toggle('showHint', 'Controls hint', 'The line of keys at the top left during a match.'),
-    toggle('showScoreboard', 'Scoreboard and kill feed', 'Who is alive, and who shot who, at the top right.'),
-    toggle('confirmLeave', 'Ask before leaving a match', 'Leave match in the Esc menu asks you to click twice.'),
-    choice('lookAhead', (Object.keys(LOOK_AHEAD_DISTANCE) as Settings['lookAhead'][]).map((v) => [v, v[0].toUpperCase() + v.slice(1)]),
-      'Camera look-ahead', 'How far the camera leans toward where you aim. Off keeps you in the centre.'),
-    choice('aimAssist', [['off', 'Off'], ['low', 'Low'], ['normal', 'Normal'], ['strong', 'Strong']],
-      'Aim assist', 'Your aim locks onto enemies you can see near your crosshair. Each gun locks differently.'),
+    el('p', 'note', 'Saved in this browser. Click a heading to open or close it.'),
+    section('display', 'Display', 'Menu style, hint, scoreboard, camera',
+      choice('menuTheme', [['light', 'Light'], ['dark', 'Dark']], 'Menu style', 'Light drafting paper, or dark graphite.'),
+      toggle('showHint', 'Controls hint', 'The line of keys at the top left during a match.'),
+      toggle('showScoreboard', 'Scoreboard and kill feed', 'Who is alive, and who shot who, at the top right.'),
+      choice('lookAhead', (Object.keys(LOOK_AHEAD_DISTANCE) as Settings['lookAhead'][]).map((v) => [v, v[0].toUpperCase() + v.slice(1)]),
+        'Camera look-ahead', 'How far the camera leans toward where you aim. Off keeps you in the centre.')),
+    section('gameplay', 'Gameplay', 'Aim assist, movement cushion, leaving a match',
+      choice('aimAssist', [['off', 'Off'], ['low', 'Low'], ['normal', 'Normal'], ['strong', 'Strong']],
+        'Aim assist', 'Your aim locks onto enemies you can see near your crosshair. Each gun locks differently.'),
+      slider('Movement cushion', 'How quickly you speed up and stop. Snappy: instant starts and stops, so your aim settles sooner. Fluid: smooth and gliding. Works mid-match.'),
+      toggle('confirmLeave', 'Ask before leaving a match', 'Leave match in the Esc menu asks you to click twice.')),
+    section('controls', 'Keybinds', 'Keys, mouse, movement direction, gamepad', keys),
     footer,
   );
 

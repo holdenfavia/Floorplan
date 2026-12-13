@@ -176,6 +176,31 @@ label.setting { justify-content: flex-start; }
 .segmented { display: flex; gap: 4px; flex: none; }
 .bind-list .setting { margin: 2px 0 4px; max-width: none; cursor: default; }
 
+/* Settings: collapsible sections (Display, Gameplay, Keybinds) */
+.settings-section { max-width: 640px; margin: 10px 0; border: 1px solid var(--line); background: var(--card); text-align: left; }
+.settings-section > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 14px; padding: 12px 16px; user-select: none;
+}
+.settings-section > summary::-webkit-details-marker { display: none; }
+.settings-section > summary::before { content: '▸'; color: var(--pen); font-size: 14px; transition: transform 0.15s; display: inline-block; }
+.settings-section[open] > summary::before { transform: rotate(90deg); }
+.settings-section > summary:hover { background: var(--grid); }
+.settings-section > summary:focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
+.section-title { font-family: var(--head); font-weight: 700; font-size: 22px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--ink); }
+.section-blurb { font-size: 12px; color: var(--ink-soft); }
+.section-body { padding: 4px 16px 16px; border-top: 1px dashed var(--line); }
+.section-body .setting { background: transparent; max-width: none; margin: 8px 0; }
+.section-body .bind-list { max-width: none; margin: 10px 0; }
+.section-body .bind-row { background: transparent; }
+/* Range slider (Movement cushion) */
+.slider { display: grid; gap: 2px; width: 230px; flex: none; }
+.slider input[type=range] { width: 100%; min-height: 0; padding: 0; border: 0; accent-color: var(--ink); background: transparent; }
+.slider-ends { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.08em; }
+.slider-value { color: var(--pen); font-weight: 600; }
+#sheet .slider-setting { flex-wrap: wrap; }
+#sheet .settings-section { width: min(480px, 86vw); }
+#sheet .section-body .bind-list { width: auto; }
+
 /* ---- Over a match: Esc menu, and keybinds/settings/loadout opened from it ---- */
 /* The left side is a paper panel; the match stays visible on the right. */
 .screen.dim {

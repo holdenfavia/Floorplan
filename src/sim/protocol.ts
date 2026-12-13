@@ -17,6 +17,7 @@ export type ClientMessage =
   | { t: 'mode'; mode: ModeId } // host only, in the lobby: pick the game mode
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
   | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets } // your guns and grenade/gadget(s); in a match they apply from your next spawn
+  | { t: 'cushion'; cushion: number } // your movement cushion setting, 0 snappy .. 100 fluid
   | { t: 'training'; name: string } // play the training range alone
   | { t: 'training-action'; action: TrainingAction } // training: same as pressing E at a terminal
   | { t: 'leave' } // go back to the menu

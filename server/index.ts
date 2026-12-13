@@ -23,6 +23,7 @@ import { emptyInput, type InputState } from '../src/sim/types';
 import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
 import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
 import { cleanMode, DEFAULT_MODE, MODES, type ModeId } from '../src/sim/modes';
+import { CUSHION } from '../src/sim/tuning';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const TICK = 1 / 60; // simulation steps per second: 60
@@ -42,6 +43,7 @@ interface Client {
   loadout: Loadout; // the guns this player picked
   gear: Gear; // their grenade and gadget
   roles: RoleGadgets; // their gadgets for attacking and defending
+  cushion: number; // movement cushion, 0 snappy .. 100 fluid
   lobby: Lobby | null;
   playerId: number | null; // the player this browser controls, once the match has started
   inputs: InputState[]; // inputs waiting to be used, one per tick
@@ -105,7 +107,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 
 wss.on('connection', (ws) => {
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], lobby: null, playerId: null, inputs: [], last: emptyInput(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(),
   };
 
   ws.on('message', (data) => {
@@ -141,6 +143,10 @@ wss.on('connection', (ws) => {
       if (msg.roles) client.roles = cleanRoleGadgets(msg.roles[0], msg.roles[1]);
       if (client.lobby?.game && client.playerId !== null) client.lobby.game.setLoadout(client.playerId, client.loadout, client.gear, client.roles);
       if (client.lobby) sendLobby(client.lobby);
+    } else if (msg.t === 'cushion') {
+      const c = Number(msg.cushion);
+      client.cushion = Number.isFinite(c) ? Math.min(100, Math.max(0, Math.round(c))) : CUSHION.default;
+      if (client.lobby?.game && client.playerId !== null) client.lobby.game.setCushion(client.playerId, client.cushion);
     } else if (msg.t === 'start' && client.lobby && client.lobby.host === client && !client.lobby.game) {
       startMatch(client.lobby);
     } else if (msg.t === 'mode' && client.lobby && client.lobby.host === client && !client.lobby.game) {
@@ -246,6 +252,7 @@ function startTraining(client: Client): void {
   client.team = 0;
   const p = game.addPlayer(client.name, 1, 0, client.loadout, client.gear)!;
   client.playerId = p.id;
+  p.cushion = client.cushion;
   client.inputs = [];
   client.last = emptyInput(p.aim);
   send(client.ws, { t: 'started', id: p.id, team: 0, training: true });
@@ -260,6 +267,7 @@ function joinGame(client: Client, game: Game): void {
   if (!p) return;
   client.team = p.team;
   client.playerId = p.id;
+  p.cushion = client.cushion;
   client.inputs = [];
   client.last = emptyInput(p.aim);
   send(client.ws, { t: 'started', id: p.id, team: p.team });

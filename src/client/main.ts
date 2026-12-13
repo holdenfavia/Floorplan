@@ -12,9 +12,9 @@ import { drawRoster, drawView, screenToWorld, type View } from './render';
 import { drawKillFeed } from './modehud';
 import { MODE_LIST, MODES } from '../sim/modes';
 import { WEAPONS } from '../sim/weapons';
-import { buildKeybinds, buildSettings } from './home';
+import { buildSettings } from './home';
 import { controlsHint, key } from './keybinds';
-import { LOOK_AHEAD_DISTANCE, settings } from './settings';
+import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
  *  server says you can see. Other players are shown slightly in the past (INTERP_DELAY) so they
@@ -73,6 +73,11 @@ const picker = new LoadoutPicker($('loadout-picker'), (k) => { showKit(k); sendK
 function sendKit(k: Kit): void {
   conn?.send({ t: 'loadout', loadout: k.guns, gear: k.gear, roles: k.roles });
 }
+// Movement cushion is applied by the server, so tell it whenever the setting changes.
+let sentCushion = -1;
+onSettingsChange(() => {
+  if (conn?.open && settings.cushion !== sentCushion) { sentCushion = settings.cushion; conn.send({ t: 'cushion', cushion: settings.cushion }); }
+});
 function showKit(k: Kit): void {
   for (const id of ['menu-kit', 'lobby-kit', 'pause-kit']) $(id).textContent = kitLabel(k.guns, k.gear);
 }
@@ -103,9 +108,9 @@ $('lobby-loadout').addEventListener('click', () => openLoadout(lobbyScreen));
 $('pause-loadout').addEventListener('click', () => openLoadout(pauseScreen));
 $('loadout-done').addEventListener('click', closeLoadout);
 
-// --- Home screen tabs: Play, Loadouts, Keybinds, Settings -------------------------------
+// --- Home screen tabs: Play, Loadouts, Settings (keybinds are a section of Settings) -------------------------------
 
-type Tab = 'play' | 'loadouts' | 'keybinds' | 'settings';
+type Tab = 'play' | 'loadouts' | 'settings';
 const navButtons = [...menu.querySelectorAll<HTMLButtonElement>('.home-nav button[data-tab]')];
 function showTab(tab: Tab): void {
   for (const b of navButtons) {
@@ -116,15 +121,14 @@ function showTab(tab: Tab): void {
   try { localStorage.setItem('floorplan-tab', tab); } catch { /* private mode */ }
 }
 for (const b of navButtons) b.addEventListener('click', () => showTab(b.dataset.tab as Tab));
-buildKeybinds($('keybinds'));
 buildSettings($('settings'));
 
-// Keybinds and Settings can also be opened over a match from the Esc menu.
+// Settings (with keybinds inside) can also be opened over a match from the Esc menu.
 const sheet = $<HTMLDivElement>('sheet');
 let sheetPanel: HTMLElement | null = null;
-function openSheet(which: 'keybinds' | 'settings'): void {
-  sheetPanel = $(which);
-  $('sheet-title').textContent = which === 'keybinds' ? 'Keybinds' : 'Settings';
+function openSheet(): void {
+  sheetPanel = $('settings');
+  $('sheet-title').textContent = 'Settings';
   $('sheet-body').append(sheetPanel);
   pauseScreen.hidden = true;
   sheet.hidden = false;
@@ -136,8 +140,7 @@ function closeSheet(): void {
   sheet.hidden = true;
   if (conn?.inMatch) pauseScreen.hidden = false;
 }
-$('pause-keybinds').addEventListener('click', () => openSheet('keybinds'));
-$('pause-settings').addEventListener('click', () => openSheet('settings'));
+$('pause-settings').addEventListener('click', openSheet);
 $('sheet-done').addEventListener('click', closeSheet);
 
 const raw = new RawInput(canvas);
@@ -174,7 +177,7 @@ function show(screen: Screen): void {
 nameInput.value = localStorage.getItem('floorplan-name') ?? '';
 {
   const tab = localStorage.getItem('floorplan-tab');
-  showTab(new URLSearchParams(location.search).has('code') ? 'play' : tab === 'loadouts' || tab === 'keybinds' || tab === 'settings' ? tab : 'play');
+  showTab(new URLSearchParams(location.search).has('code') ? 'play' : tab === 'loadouts' ? tab : tab === 'keybinds' || tab === 'settings' ? 'settings' : 'play');
 }
 // A link like floorplan.fly.dev/?code=47 fills in the code for you.
 codeInput.value = new URLSearchParams(location.search).get('code')?.replace(/\D/g, '').slice(0, 2) ?? '';
@@ -198,6 +201,7 @@ async function connectAndSend(msg: Parameters<Connection['send']>[0]): Promise<v
       return;
     }
     sendKit(picker.value); // the server needs your loadout before the match starts
+    conn.send({ t: 'cushion', cushion: settings.cushion });
   }
   conn.send(msg);
 }
