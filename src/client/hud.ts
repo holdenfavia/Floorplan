@@ -1,3 +1,4 @@
+import { key } from './keybinds';
 import type { Game, Player } from '../sim/game';
 import { PLAYER } from '../sim/tuning';
 import { MODES } from '../sim/modes';
@@ -115,7 +116,7 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
     ctx.fillText(`${left_}`, x + 27, H / 2 + 1);
     ctx.font = `600 9px ${FONT}`;
     ctx.fillStyle = TEXT_DIM;
-    ctx.fillText(i === 0 ? 'G' : 'F', x + 40, H / 2 + 1);
+    ctx.fillText(key(i === 0 ? 'grenade' : 'gadget', true), x + 40, H / 2 + 1);
     ctx.globalAlpha = 1;
   });
   ctx.restore();

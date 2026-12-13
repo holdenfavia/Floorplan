@@ -1,0 +1,41 @@
+/** Game settings, saved in this browser (localStorage). Read them anywhere with `settings.x`. */
+
+export interface Settings {
+  /** Show the line of controls at the top left during a match. */
+  showHint: boolean;
+  /** How far the camera looks ahead of you in the direction you aim. */
+  lookAhead: 'off' | 'small' | 'normal' | 'far';
+  /** Show the scoreboard and kill feed at the top right. */
+  showScoreboard: boolean;
+  /** Ask before leaving a match from the Esc menu. */
+  confirmLeave: boolean;
+}
+
+const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false };
+export const LOOK_AHEAD_DISTANCE: Record<Settings['lookAhead'], number> = { off: 0, small: 55, normal: 110, far: 180 };
+
+const KEY = 'floorplan-settings';
+
+function load(): Settings {
+  const s = { ...DEFAULTS };
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
+    if (typeof saved.showHint === 'boolean') s.showHint = saved.showHint;
+    if (typeof saved.showScoreboard === 'boolean') s.showScoreboard = saved.showScoreboard;
+    if (typeof saved.confirmLeave === 'boolean') s.confirmLeave = saved.confirmLeave;
+    if (saved.lookAhead && saved.lookAhead in LOOK_AHEAD_DISTANCE) s.lookAhead = saved.lookAhead;
+  } catch { /* bad data: use defaults */ }
+  return s;
+}
+
+export const settings: Settings = load();
+
+export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
+  settings[key] = value;
+  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* private mode */ }
+}
+
+export function resetSettings(): void {
+  Object.assign(settings, DEFAULTS);
+  try { localStorage.removeItem(KEY); } catch { /* private mode */ }
+}
