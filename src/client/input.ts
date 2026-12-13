@@ -1,5 +1,6 @@
 import { emptyInput, type InputState } from '../sim/types';
 import { binds } from './keybinds';
+import { settings } from './settings';
 
 /** Tracks raw keyboard, mouse and gamepad state for the whole page. */
 export class RawInput {
@@ -109,6 +110,11 @@ export class LocalController extends PlayerController {
   protected readMove() {
     const k = (c: string) => (this.raw.down(c) ? 1 : 0);
     let x = k(binds.right) - k(binds.left), y = k(binds.down) - k(binds.up);
+    if (settings.movement === 'facing' && (x || y)) {
+      // Setting "Relative to your character": W walks toward your aim, A/D strafe, S backs up.
+      const a = this.aimAngle, forward = -y, strafe = x;
+      [x, y] = [Math.cos(a) * forward - Math.sin(a) * strafe, Math.sin(a) * forward + Math.cos(a) * strafe];
+    }
     const g = this.raw.gamepad();
     if (g && Math.hypot(g.axes[0] ?? 0, g.axes[1] ?? 0) > DEADZONE) { x = g.axes[0]; y = g.axes[1]; }
     return { x, y };

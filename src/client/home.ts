@@ -99,18 +99,18 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
     return row;
   }
 
-  function choice(label: string, help: string): HTMLElement {
+  function choice<K extends 'lookAhead' | 'movement'>(key: K, options: [Settings[K], string][], label: string, help: string): HTMLElement {
     const row = el('div', 'setting');
     const text = el('span');
     text.append(el('strong', '', label), el('small', '', help));
     const opts = el('div', 'segmented');
-    for (const v of Object.keys(LOOK_AHEAD_DISTANCE) as Settings['lookAhead'][]) {
-      const b = el('button', '', v[0].toUpperCase() + v.slice(1));
+    for (const [v, name] of options) {
+      const b = el('button', '', name);
       b.type = 'button';
-      b.addEventListener('click', () => { setSetting('lookAhead', v); sync(); onChange(); });
+      b.addEventListener('click', () => { setSetting(key, v); sync(); onChange(); });
       refresh.push(() => {
-        b.classList.toggle('picked', settings.lookAhead === v);
-        b.setAttribute('aria-pressed', String(settings.lookAhead === v));
+        b.classList.toggle('picked', settings[key] === v);
+        b.setAttribute('aria-pressed', String(settings[key] === v));
       });
       opts.append(b);
     }
@@ -129,7 +129,10 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
     toggle('showHint', 'Controls hint', 'The line of keys at the top left during a match.'),
     toggle('showScoreboard', 'Scoreboard and kill feed', 'Who is alive, and who shot who, at the top right.'),
     toggle('confirmLeave', 'Ask before leaving a match', 'Leave match in the Esc menu asks you to click twice.'),
-    choice('Camera look-ahead', 'How far the camera leans toward where you aim. Off keeps you in the centre.'),
+    choice('movement', [['screen', 'Screen'], ['facing', 'Character']], 'Movement keys',
+      'Screen: W is always up (north), A is left (west). Character: W walks toward where you aim, A and D step sideways, S backs up. Gamepad sticks always use Screen.'),
+    choice('lookAhead', (Object.keys(LOOK_AHEAD_DISTANCE) as Settings['lookAhead'][]).map((v) => [v, v[0].toUpperCase() + v.slice(1)]),
+      'Camera look-ahead', 'How far the camera leans toward where you aim. Off keeps you in the centre.'),
     footer,
   );
 
