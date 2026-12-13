@@ -192,6 +192,12 @@ label.setting { justify-content: flex-start; }
 .section-body .setting { background: transparent; max-width: none; margin: 8px 0; }
 .section-body .bind-list { max-width: none; margin: 10px 0; }
 .section-body .bind-row { background: transparent; }
+/* Range slider (Movement cushion) */
+.slider { display: grid; gap: 2px; width: 230px; flex: none; }
+.slider input[type=range] { width: 100%; min-height: 0; padding: 0; border: 0; accent-color: var(--ink); background: transparent; }
+.slider-ends { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.08em; }
+.slider-value { color: var(--pen); font-weight: 600; }
+#sheet .slider-setting { flex-wrap: wrap; }
 #sheet .settings-section { width: min(480px, 86vw); }
 #sheet .section-body .bind-list { width: auto; }
 

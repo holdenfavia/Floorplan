@@ -139,6 +139,25 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
     return row;
   }
 
+  function slider(label: string, help: string): HTMLElement {
+    const row = el('div', 'setting slider-setting');
+    const text = el('span');
+    text.append(el('strong', '', label), el('small', '', help));
+    const box = el('div', 'slider');
+    const range = el('input');
+    range.type = 'range'; range.min = '0'; range.max = '100'; range.step = '5';
+    range.setAttribute('aria-label', label);
+    const ends = el('div', 'slider-ends');
+    ends.append(el('span', '', 'Snappy'), el('span', 'slider-value'), el('span', '', 'Fluid'));
+    const value = ends.querySelector<HTMLElement>('.slider-value')!;
+    range.addEventListener('input', () => { value.textContent = range.value; });
+    range.addEventListener('change', () => { setSetting('cushion', Number(range.value)); onChange(); });
+    refresh.push(() => { range.value = String(settings.cushion); value.textContent = String(settings.cushion); });
+    box.append(range, ends);
+    row.append(text, box);
+    return row;
+  }
+
   const reset = el('button', 'quiet', 'Reset settings (not keys)');
   reset.type = 'button';
   reset.addEventListener('click', () => { resetSettings(); sync(); onChange(); });
@@ -176,9 +195,10 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
       toggle('showScoreboard', 'Scoreboard and kill feed', 'Who is alive, and who shot who, at the top right.'),
       choice('lookAhead', (Object.keys(LOOK_AHEAD_DISTANCE) as Settings['lookAhead'][]).map((v) => [v, v[0].toUpperCase() + v.slice(1)]),
         'Camera look-ahead', 'How far the camera leans toward where you aim. Off keeps you in the centre.')),
-    section('gameplay', 'Gameplay', 'Aim assist, leaving a match',
+    section('gameplay', 'Gameplay', 'Aim assist, movement cushion, leaving a match',
       choice('aimAssist', [['off', 'Off'], ['low', 'Low'], ['normal', 'Normal'], ['strong', 'Strong']],
         'Aim assist', 'Your aim locks onto enemies you can see near your crosshair. Each gun locks differently.'),
+      slider('Movement cushion', 'How quickly you speed up and stop. Snappy: instant starts and stops, so your aim settles sooner. Fluid: smooth and gliding. Works mid-match.'),
       toggle('confirmLeave', 'Ask before leaving a match', 'Leave match in the Esc menu asks you to click twice.')),
     section('controls', 'Keybinds', 'Keys, mouse, movement direction, gamepad', keys),
     footer,

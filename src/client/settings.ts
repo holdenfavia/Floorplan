@@ -1,4 +1,5 @@
 import { ASSIST_LEVELS, type AssistLevel } from '../sim/aimassist';
+import { CUSHION } from '../sim/tuning';
 
 /** Game settings, saved in this browser (localStorage). Read them anywhere with `settings.x`. */
 
@@ -16,11 +17,13 @@ export interface Settings {
   aimAssist: AssistLevel;
   /** Menu look: 'light' = Whiteprint (paper, blue ink), 'dark' = Graphite. Colours live in menus.css. */
   menuTheme: 'light' | 'dark';
+  /** Movement cushion: 0 = snappy (instant start and stop), 100 = fluid (smooth speed-up and slow-down). */
+  cushion: number;
   /** Ask before leaving a match from the Esc menu. */
   confirmLeave: boolean;
 }
 
-const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, movement: 'screen', aimAssist: 'normal', menuTheme: 'light' };
+const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, movement: 'screen', aimAssist: 'normal', menuTheme: 'light', cushion: CUSHION.default };
 export const LOOK_AHEAD_DISTANCE: Record<Settings['lookAhead'], number> = { off: 0, small: 55, normal: 110, far: 180 };
 
 const KEY = 'floorplan-settings';
@@ -34,6 +37,7 @@ function load(): Settings {
     if (typeof saved.confirmLeave === 'boolean') s.confirmLeave = saved.confirmLeave;
     if (saved.movement === 'screen' || saved.movement === 'facing') s.movement = saved.movement;
     if (saved.menuTheme === 'light' || saved.menuTheme === 'dark') s.menuTheme = saved.menuTheme;
+    if (typeof saved.cushion === 'number' && saved.cushion >= 0 && saved.cushion <= 100) s.cushion = Math.round(saved.cushion);
     if (saved.aimAssist && saved.aimAssist in ASSIST_LEVELS) s.aimAssist = saved.aimAssist;
     if (saved.lookAhead && saved.lookAhead in LOOK_AHEAD_DISTANCE) s.lookAhead = saved.lookAhead;
   } catch { /* bad data: use defaults */ }

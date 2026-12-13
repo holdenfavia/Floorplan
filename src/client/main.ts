@@ -14,7 +14,7 @@ import { MODE_LIST, MODES } from '../sim/modes';
 import { WEAPONS } from '../sim/weapons';
 import { buildSettings } from './home';
 import { controlsHint, key } from './keybinds';
-import { LOOK_AHEAD_DISTANCE, settings } from './settings';
+import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
  *  server says you can see. Other players are shown slightly in the past (INTERP_DELAY) so they
@@ -73,6 +73,11 @@ const picker = new LoadoutPicker($('loadout-picker'), (k) => { showKit(k); sendK
 function sendKit(k: Kit): void {
   conn?.send({ t: 'loadout', loadout: k.guns, gear: k.gear, roles: k.roles });
 }
+// Movement cushion is applied by the server, so tell it whenever the setting changes.
+let sentCushion = -1;
+onSettingsChange(() => {
+  if (conn?.open && settings.cushion !== sentCushion) { sentCushion = settings.cushion; conn.send({ t: 'cushion', cushion: settings.cushion }); }
+});
 function showKit(k: Kit): void {
   for (const id of ['menu-kit', 'lobby-kit', 'pause-kit']) $(id).textContent = kitLabel(k.guns, k.gear);
 }
@@ -196,6 +201,7 @@ async function connectAndSend(msg: Parameters<Connection['send']>[0]): Promise<v
       return;
     }
     sendKit(picker.value); // the server needs your loadout before the match starts
+    conn.send({ t: 'cushion', cushion: settings.cushion });
   }
   conn.send(msg);
 }

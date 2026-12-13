@@ -1,6 +1,6 @@
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
 import { blocksSight, TEST_MAP, type DoorDef, type MapDef } from './map';
-import { DOOR, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
+import { CUSHION, cushionAcceleration, DOOR, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
@@ -27,6 +27,8 @@ export interface Player {
   health: number;
   alive: boolean;
   steady: boolean;
+  /** Movement cushion, 0 snappy .. 100 fluid (Settings > Gameplay). Sets how fast you speed up and stop. */
+  cushion: number;
   loadout: WeaponId[]; // usually [main gun, pistol]; some modes hand out just one gun
   nextLoadout: Loadout; // what you picked; you get it the next time you spawn
   weaponIndex: number; // 0 = main gun, 1 = pistol
@@ -314,6 +316,12 @@ export class Game {
 
   weapon(p: Player): Weapon {
     return WEAPONS[p.loadout[p.weaponIndex] ?? p.loadout[0]];
+  }
+
+  /** Sets a player's movement cushion (0 snappy .. 100 fluid). Applies right away. */
+  setCushion(id: number, cushion: number): void {
+    const p = this.players.find((o) => o.id === id);
+    if (p) p.cushion = Math.min(100, Math.max(0, Math.round(cushion)));
   }
 
   /** Picks the guns and gear a player gets from their next spawn on. */
@@ -613,7 +621,7 @@ export class Game {
     const heavy = (this.weapon(p).moveSpeedMultiplier ?? 1) * (p.escorting ? 0.85 : 1); // e.g. the LMG slows you down
     const speed = PLAYER.moveSpeed * heavy * (p.steady ? PLAYER.steadyMoveMultiplier : 1);
     const tx = mx * speed - p.vx, ty = my * speed - p.vy;
-    const tl = Math.hypot(tx, ty), maxDv = PLAYER.acceleration * dt;
+    const tl = Math.hypot(tx, ty), maxDv = (p.bot ? PLAYER.acceleration : cushionAcceleration(p.cushion)) * dt;
     if (tl <= maxDv) { p.vx += tx; p.vy += ty; } else { p.vx += (tx / tl) * maxDv; p.vy += (ty / tl) * maxDv; }
     const ox = p.x, oy = p.y;
     p.x += p.vx * dt;
@@ -1292,7 +1300,7 @@ export class Game {
 function newPlayer(id: number, name: string, team: number, loadout: Loadout, gear: Gear): Player {
   return {
     id, name, team, x: 0, y: 0, vx: 0, vy: 0, aim: 0, aimDistance: 200,
-    health: PLAYER.maxHealth, alive: true, steady: false,
+    health: PLAYER.maxHealth, alive: true, steady: false, cushion: CUSHION.default,
     loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0,
     instability: 0, recoil: 0, hitFlash: 0,
