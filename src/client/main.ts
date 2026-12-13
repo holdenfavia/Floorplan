@@ -6,6 +6,7 @@ import { Connection, type ReceivedSnapshot } from './net';
 import { drawRoster, drawView, screenToWorld, type View } from './render';
 import { drawKillFeed } from './modehud';
 import { MODE_LIST, MODES } from '../sim/modes';
+import { WEAPONS } from '../sim/weapons';
 import { buildKeybinds, buildSettings } from './home';
 import { controlsHint, key } from './keybinds';
 import { LOOK_AHEAD_DISTANCE, settings } from './settings';
@@ -391,6 +392,12 @@ function frame(now: number): void {
     // Send input at a steady 60 per second.
     controller.mouseWorld = screenToWorld(view, raw.mouseX, raw.mouseY);
     controller.playerPos = { x: me.x, y: me.y };
+    // Aim assist: only enemies the server sent us (so ones you can see), and not while flashed.
+    controller.assist = me.alive && me.blind <= 0 ? {
+      me: { x: me.x, y: me.y },
+      targets: game.players.filter((p) => p.alive && p.id !== me.id && p.team !== me.team),
+      weapon: WEAPONS[me.loadout[me.weaponIndex]] ?? WEAPONS.carbine,
+    } : null;
     accumulator += dt;
     while (accumulator >= TICK) {
       conn.sendInput(controller.sample(TICK));
@@ -417,7 +424,7 @@ function frame(now: number): void {
       if (mix) $('training-mix').textContent = mix.title;
       if (difficulty) $('training-difficulty').textContent = difficulty.title;
     }
-    drawView(ctx, game, me, view, hint(!!training), training);
+    drawView(ctx, game, me, view, hint(!!training), training, controller.lockedId);
     if (!training && settings.showScoreboard) {
       const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 36);
       drawKillFeed(ctx, game.kills, game.time, view.w - 14, 46 + rows * 20);
@@ -440,4 +447,4 @@ layout();
 requestAnimationFrame(frame);
 
 // Handy for poking at things from the browser console.
-(window as unknown as { floorplan: unknown }).floorplan = { game, get conn() { return conn; } };
+(window as unknown as { floorplan: unknown }).floorplan = { game, controller, get view() { return view; }, get conn() { return conn; } };
