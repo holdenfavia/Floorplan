@@ -1,3 +1,4 @@
+import { key } from './keybinds';
 import type { Door, Player, Tracer } from '../sim/game';
 import type { Block, Ground, Label, MapDef } from '../sim/map';
 import type { StationView } from '../sim/training';
@@ -633,7 +634,7 @@ function drawTree(ctx: Ctx, b: Block, seed: number) {
 export function drawStationLabel(ctx: Ctx, s: StationView, near: boolean): void {
   ctx.save();
   ctx.font = '700 13px system-ui, sans-serif';
-  const sub = near ? 'Press E' : s.sub;
+  const sub = near ? `Press ${key('interact')}` : s.sub;
   const w = Math.max(ctx.measureText(s.title).width, 70) + 20;
   const x = s.x - w / 2, y = s.y - 62;
   ctx.fillStyle = near ? 'rgba(20,60,35,0.92)' : 'rgba(10,12,14,0.78)';

@@ -6,6 +6,9 @@ import { Connection, type ReceivedSnapshot } from './net';
 import { drawRoster, drawView, screenToWorld, type View } from './render';
 import { drawKillFeed } from './modehud';
 import { MODE_LIST, MODES } from '../sim/modes';
+import { buildKeybinds, buildSettings } from './home';
+import { controlsHint, key } from './keybinds';
+import { LOOK_AHEAD_DISTANCE, settings } from './settings';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
  *  server says you can see. Other players are shown slightly in the past (INTERP_DELAY) so they
@@ -14,15 +17,18 @@ import { MODE_LIST, MODES } from '../sim/modes';
 const TICK = 1 / 60;
 const INTERP_DELAY = 100; // ms
 const WORLD_HEIGHT_ON_SCREEN = 900;
-const CAMERA_LOOKAHEAD = 110;
-const HINT = 'Esc menu & loadout · WASD move · Mouse aim · Left click fire · Right click steady aim (double barrel: fire both) · R reload · Q swap gun · E door / objective · G grenade · F gadget   (gamepad works too)';
-const TRAINING_HINT = 'Training range · E at a green terminal: spawn enemies, change enemy mix or difficulty · Esc: menu & loadout\nWASD move · Mouse aim · Left click fire · Right click steady aim · R reload · Q swap gun · E door / objective · G grenade · F gadget';
-
+/** The line of controls at the top left, built from your keybinds (empty if turned off in Settings). */
+function hint(training: boolean): string {
+  if (!settings.showHint) return '';
+  if (training) return `Training range · ${key('interact')} at a green terminal: spawn enemies, change enemy mix or difficulty · Esc: menu & loadout\n${controlsHint()}`;
+  return `Esc menu & loadout · ${controlsHint()}   (gamepad works too)`;
+}
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const menu = $<HTMLFormElement>('menu');
+const menu = $<HTMLDivElement>('menu');
+const playForm = $<HTMLFormElement>('play-form');
 const nameInput = $<HTMLInputElement>('name');
 const codeInput = $<HTMLInputElement>('code-input');
 const createButton = $<HTMLButtonElement>('create');
@@ -66,24 +72,67 @@ function showKit(k: Kit): void {
 }
 showKit(picker.value);
 
+// The picker is one block of the page: it sits in the home screen's Loadouts tab, and moves
+// into the loadout overlay when that opens from the lobby or the Esc menu.
+const pickerBox = $('loadout-picker');
 let loadoutReturn: HTMLElement | null = null; // the screen to go back to
 function openLoadout(from: HTMLElement): void {
   loadoutReturn = from;
   from.hidden = true;
+  $('loadout-done').before(pickerBox);
   loadoutScreen.classList.toggle('dim', from === pauseScreen); // over the match: see-through
   loadoutScreen.hidden = false;
-  $<HTMLButtonElement>('loadout-done').focus();
+  $<HTMLButtonElement>('loadout-done').focus({ preventScroll: true });
 }
 function closeLoadout(): void {
   loadoutScreen.hidden = true;
+  $('home-loadout').append(pickerBox);
   if (loadoutReturn) loadoutReturn.hidden = false;
   else if (conn?.inMatch) canvas.focus(); // the match started while you were picking: straight back in
   loadoutReturn = null;
 }
-$('menu-loadout').addEventListener('click', () => openLoadout(menu));
+$('home-loadout').append(pickerBox);
+$('menu-loadout').addEventListener('click', () => showTab('loadouts'));
 $('lobby-loadout').addEventListener('click', () => openLoadout(lobbyScreen));
 $('pause-loadout').addEventListener('click', () => openLoadout(pauseScreen));
 $('loadout-done').addEventListener('click', closeLoadout);
+
+// --- Home screen tabs: Play, Loadouts, Keybinds, Settings -------------------------------
+
+type Tab = 'play' | 'loadouts' | 'keybinds' | 'settings';
+const navButtons = [...menu.querySelectorAll<HTMLButtonElement>('.home-nav button[data-tab]')];
+function showTab(tab: Tab): void {
+  for (const b of navButtons) {
+    b.classList.toggle('picked', b.dataset.tab === tab);
+    b.setAttribute('aria-current', String(b.dataset.tab === tab));
+  }
+  for (const t of menu.querySelectorAll<HTMLElement>('.tab')) t.hidden = t.dataset.tab !== tab;
+  try { localStorage.setItem('floorplan-tab', tab); } catch { /* private mode */ }
+}
+for (const b of navButtons) b.addEventListener('click', () => showTab(b.dataset.tab as Tab));
+buildKeybinds($('keybinds'));
+buildSettings($('settings'));
+
+// Keybinds and Settings can also be opened over a match from the Esc menu.
+const sheet = $<HTMLDivElement>('sheet');
+let sheetPanel: HTMLElement | null = null;
+function openSheet(which: 'keybinds' | 'settings'): void {
+  sheetPanel = $(which);
+  $('sheet-title').textContent = which === 'keybinds' ? 'Keybinds' : 'Settings';
+  $('sheet-body').append(sheetPanel);
+  pauseScreen.hidden = true;
+  sheet.hidden = false;
+  $<HTMLButtonElement>('sheet-done').focus({ preventScroll: true });
+}
+function closeSheet(): void {
+  if (sheetPanel) menu.querySelector(`.tab[data-tab="${sheetPanel.id}"]`)!.append(sheetPanel);
+  sheetPanel = null;
+  sheet.hidden = true;
+  if (conn?.inMatch) pauseScreen.hidden = false;
+}
+$('pause-keybinds').addEventListener('click', () => openSheet('keybinds'));
+$('pause-settings').addEventListener('click', () => openSheet('settings'));
+$('sheet-done').addEventListener('click', closeSheet);
 
 const raw = new RawInput(canvas);
 const controller = new LocalController(raw, 0);
@@ -101,6 +150,7 @@ type Screen = 'menu' | 'lobby' | 'game';
 function show(screen: Screen): void {
   menu.hidden = screen !== 'menu';
   lobbyScreen.hidden = screen !== 'lobby';
+  if (!sheet.hidden) closeSheet();
   pauseScreen.hidden = true;
   if (loadoutScreen.hidden === false) {
     // Something moved us on (e.g. the match started): leave the loadout open, but come back to the new screen.
@@ -113,6 +163,10 @@ function show(screen: Screen): void {
 }
 
 nameInput.value = localStorage.getItem('floorplan-name') ?? '';
+{
+  const tab = localStorage.getItem('floorplan-tab');
+  showTab(new URLSearchParams(location.search).has('code') ? 'play' : tab === 'loadouts' || tab === 'keybinds' || tab === 'settings' ? tab : 'play');
+}
 // A link like floorplan.fly.dev/?code=47 fills in the code for you.
 codeInput.value = new URLSearchParams(location.search).get('code')?.replace(/\D/g, '').slice(0, 2) ?? '';
 codeInput.addEventListener('input', () => { codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 2); });
@@ -225,7 +279,7 @@ for (const b of trainingPanel.querySelectorAll<HTMLButtonElement>('button[data-a
 createButton.addEventListener('click', () => {
   void connectAndSend({ t: 'create', name: playerName() });
 });
-menu.addEventListener('submit', (e) => {
+playForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const code = codeInput.value.trim();
   if (code.length !== 2) { menuStatus.textContent = 'Enter the 2-digit lobby code your friend sees.'; codeInput.focus(); return; }
@@ -240,10 +294,23 @@ switchButton.addEventListener('click', () => {
 startButton.addEventListener('click', () => conn?.send({ t: 'start' }));
 $('leave').addEventListener('click', () => conn?.send({ t: 'leave' }));
 $('resume').addEventListener('click', () => { pauseScreen.hidden = true; canvas.focus(); });
-$('quit').addEventListener('click', () => conn?.send({ t: 'leave' }));
+let quitArmed = false;
+$('quit').addEventListener('click', () => {
+  if (settings.confirmLeave && !quitArmed) {
+    // Setting "Ask before leaving": the first click asks, the second leaves.
+    quitArmed = true;
+    const b = $('quit'), text = b.textContent;
+    b.textContent = 'Click again to leave';
+    setTimeout(() => { quitArmed = false; b.textContent = text; }, 3000);
+    return;
+  }
+  quitArmed = false;
+  conn?.send({ t: 'leave' });
+});
 endMatchButton.addEventListener('click', () => conn?.send({ t: 'end' }));
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && !loadoutScreen.hidden) { closeLoadout(); return; }
+  if (e.code === 'Escape' && !sheet.hidden) { closeSheet(); return; }
   if (e.code === 'Escape' && conn?.inMatch) {
     pauseScreen.hidden = !pauseScreen.hidden;
     if (pauseScreen.hidden) canvas.focus();
@@ -320,7 +387,7 @@ function frame(now: number): void {
   const me = conn?.inMatch && snaps.length ? applySnapshots(snaps, conn.myId, now) : undefined;
 
   if (conn && me) {
-    if (!pauseScreen.hidden || !loadoutScreen.hidden) raw.keys.clear(); // don't walk while a menu is open
+    if (!pauseScreen.hidden || !loadoutScreen.hidden || !sheet.hidden) { raw.keys.clear(); raw.mouseButtons.clear(); } // don't walk while a menu is open
     // Send input at a steady 60 per second.
     controller.mouseWorld = screenToWorld(view, raw.mouseX, raw.mouseY);
     controller.playerPos = { x: me.x, y: me.y };
@@ -331,7 +398,8 @@ function frame(now: number): void {
     }
 
     // Camera follows you, looking a little ahead. Snap on a new round.
-    const tx = me.x + Math.cos(me.aim) * CAMERA_LOOKAHEAD, ty = me.y + Math.sin(me.aim) * CAMERA_LOOKAHEAD;
+    const lookAhead = LOOK_AHEAD_DISTANCE[settings.lookAhead];
+    const tx = me.x + Math.cos(me.aim) * lookAhead, ty = me.y + Math.sin(me.aim) * lookAhead;
     if (game.round !== lastRound) {
       lastRound = game.round;
       camera.x = tx; camera.y = ty;
@@ -349,8 +417,8 @@ function frame(now: number): void {
       if (mix) $('training-mix').textContent = mix.title;
       if (difficulty) $('training-difficulty').textContent = difficulty.title;
     }
-    drawView(ctx, game, me, view, training ? TRAINING_HINT : HINT, training);
-    if (!training) {
+    drawView(ctx, game, me, view, hint(!!training), training);
+    if (!training && settings.showScoreboard) {
       const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 36);
       drawKillFeed(ctx, game.kills, game.time, view.w - 14, 46 + rows * 20);
     }

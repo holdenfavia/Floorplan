@@ -1,4 +1,5 @@
 import { emptyInput, type InputState } from '../sim/types';
+import { binds } from './keybinds';
 
 /** Tracks raw keyboard, mouse and gamepad state for the whole page. */
 export class RawInput {
@@ -11,7 +12,7 @@ export class RawInput {
     window.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return; // typing your name
       this.keys.add(e.code);
-      if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+      if (e.target === canvas && (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Tab')) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); this.mouseButtons.clear(); });
@@ -20,13 +21,19 @@ export class RawInput {
       this.mouseX = e.clientX - r.left;
       this.mouseY = e.clientY - r.top;
     });
-    canvas.addEventListener('mousedown', (e) => { this.mouseButtons.add(e.button); canvas.focus(); });
+    canvas.addEventListener('mousedown', (e) => { this.mouseButtons.add(e.button); canvas.focus(); if (e.button > 2) e.preventDefault(); });
+    canvas.addEventListener('mouseup', (e) => { if (e.button > 2) e.preventDefault(); }); // side buttons: don't go Back a page
     window.addEventListener('mouseup', (e) => this.mouseButtons.delete(e.button));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right click = steady aim (double barrel: fire both)
   }
 
   key(code: string): boolean {
     return this.keys.has(code);
+  }
+
+  /** True while a key or mouse button is held. Mouse buttons are "Mouse0", "Mouse2", ... */
+  down(code: string): boolean {
+    return code.startsWith('Mouse') ? this.mouseButtons.has(Number(code.slice(5))) : this.keys.has(code);
   }
 
   /** First connected gamepad, if any. */
@@ -100,8 +107,8 @@ export class LocalController extends PlayerController {
   }
 
   protected readMove() {
-    const k = (c: string) => (this.raw.key(c) ? 1 : 0);
-    let x = k('KeyD') - k('KeyA'), y = k('KeyS') - k('KeyW');
+    const k = (c: string) => (this.raw.down(c) ? 1 : 0);
+    let x = k(binds.right) - k(binds.left), y = k(binds.down) - k(binds.up);
     const g = this.raw.gamepad();
     if (g && Math.hypot(g.axes[0] ?? 0, g.axes[1] ?? 0) > DEADZONE) { x = g.axes[0]; y = g.axes[1]; }
     return { x, y };
@@ -111,13 +118,14 @@ export class LocalController extends PlayerController {
     const g = this.raw.gamepad();
     const btn = (i: number) => !!g && (g.buttons[i]?.value ?? 0) > 0.4;
     return {
-      fire: this.raw.mouseButtons.has(0) || btn(7), // RT
-      steady: this.raw.mouseButtons.has(2) || btn(6), // LT
-      reload: this.raw.key('KeyR') || btn(2), // X / Square
-      swap: this.raw.key('KeyQ') || btn(3), // Y / Triangle
-      interact: this.raw.key('KeyE') || btn(0), // A / Cross
-      grenade: this.raw.key('KeyG') || btn(5), // RB / R1
-      gadget: this.raw.key('KeyF') || btn(4), // LB / L1
+      // Your keys come from the Keybinds screen (keybinds.ts); gamepad buttons are fixed.
+      fire: this.raw.down(binds.fire) || btn(7), // RT
+      steady: this.raw.down(binds.steady) || btn(6), // LT
+      reload: this.raw.down(binds.reload) || btn(2), // X / Square
+      swap: this.raw.down(binds.swap) || btn(3), // Y / Triangle
+      interact: this.raw.down(binds.interact) || btn(0), // A / Cross
+      grenade: this.raw.down(binds.grenade) || btn(5), // RB / R1
+      gadget: this.raw.down(binds.gadget) || btn(4), // LB / L1
     };
   }
 
