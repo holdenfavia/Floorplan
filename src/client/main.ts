@@ -4,6 +4,8 @@ import { LocalController, RawInput } from './input';
 import { kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
 import { Connection, type ReceivedSnapshot } from './net';
 import { drawRoster, drawView, screenToWorld, type View } from './render';
+import { drawKillFeed } from './modehud';
+import { MODE_LIST, MODES } from '../sim/modes';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
  *  server says you can see. Other players are shown slightly in the past (INTERP_DELAY) so they
@@ -13,8 +15,8 @@ const TICK = 1 / 60;
 const INTERP_DELAY = 100; // ms
 const WORLD_HEIGHT_ON_SCREEN = 900;
 const CAMERA_LOOKAHEAD = 110;
-const HINT = 'Esc menu & loadout · WASD move · Mouse aim · Left click fire · Right click steady aim (double barrel: fire both) · R reload · Q swap gun · E door · G grenade · F gadget   (gamepad works too)';
-const TRAINING_HINT = 'Training range · E at a green terminal: spawn enemies, change enemy mix or difficulty · Esc: menu & loadout\nWASD move · Mouse aim · Left click fire · Right click steady aim · R reload · Q swap gun · E door · G grenade · F gadget';
+const HINT = 'Esc menu & loadout · WASD move · Mouse aim · Left click fire · Right click steady aim (double barrel: fire both) · R reload · Q swap gun · E door / objective · G grenade · F gadget   (gamepad works too)';
+const TRAINING_HINT = 'Training range · E at a green terminal: spawn enemies, change enemy mix or difficulty · Esc: menu & loadout\nWASD move · Mouse aim · Left click fire · Right click steady aim · R reload · Q swap gun · E door / objective · G grenade · F gadget';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -35,6 +37,20 @@ const startButton = $<HTMLButtonElement>('start');
 const lobbyStatus = $<HTMLParagraphElement>('lobby-status');
 
 const pauseScreen = $<HTMLDivElement>('pause');
+const modeButtons = $<HTMLDivElement>('modes');
+const modeBlurb = $<HTMLParagraphElement>('mode-blurb');
+const endMatchButton = $<HTMLButtonElement>('end-match');
+
+// Game mode buttons in the lobby. Only the host can click them; everyone sees the pick.
+for (const m of MODE_LIST) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = m.name;
+  b.dataset.id = m.id;
+  b.title = m.blurb;
+  b.addEventListener('click', () => conn?.send({ t: 'mode', mode: m.id }));
+  modeButtons.append(b);
+}
 const loadoutScreen = $<HTMLDivElement>('loadout-screen');
 const trainingPanel = $<HTMLDivElement>('training-panel');
 
@@ -43,7 +59,7 @@ const trainingPanel = $<HTMLDivElement>('training-panel');
 
 const picker = new LoadoutPicker($('loadout-picker'), (k) => { showKit(k); sendKit(k); }, savedKit());
 function sendKit(k: Kit): void {
-  conn?.send({ t: 'loadout', loadout: k.guns, gear: k.gear });
+  conn?.send({ t: 'loadout', loadout: k.guns, gear: k.gear, roles: k.roles });
 }
 function showKit(k: Kit): void {
   for (const id of ['menu-kit', 'lobby-kit', 'pause-kit']) $(id).textContent = kitLabel(k.guns, k.gear);
@@ -134,6 +150,19 @@ function wire(c: Connection): void {
     invite.replaceChildren('Friends type this code on the menu, or send them this link:', document.createElement('br'), link);
     const iAmHost = lobby.host === lobby.you;
     const me = lobby.members.find((m) => m.id === lobby.you);
+    const mode = MODES[lobby.mode];
+    for (const b of modeButtons.querySelectorAll('button')) {
+      const on = b.dataset.id === lobby.mode;
+      b.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !iAmHost;
+    }
+    modeBlurb.textContent = mode.blurb + (iAmHost ? '' : '  (the host picks the mode)');
+    picker.setMode(lobby.mode);
+    endMatchButton.hidden = !iAmHost;
+    $('team-1').parentElement!.hidden = !!mode.coop;
+    $('team-1').parentElement!.parentElement!.style.gridTemplateColumns = mode.coop ? '1fr' : '';
+    $('team-0').parentElement!.querySelector('h3')!.textContent = mode.coop ? 'Your squad' : 'Blue';
     for (const team of [0, 1]) {
       const list = teamLists[team];
       list.replaceChildren();
@@ -147,7 +176,7 @@ function wire(c: Connection): void {
         li.append(guns);
         list.append(li);
       }
-      for (let i = members.length; i < 2; i++) {
+      for (let i = members.length; i < (mode.coop ? 4 : 2); i++) {
         const li = document.createElement('li');
         li.className = 'empty';
         li.textContent = 'open slot';
@@ -156,6 +185,7 @@ function wire(c: Connection): void {
     }
     const other = me ? 1 - me.team : 0;
     switchButton.disabled = lobby.members.filter((m) => m.team === other).length >= 2;
+    switchButton.hidden = !!mode.coop;
     startButton.hidden = !iAmHost;
     lobbyStatus.textContent = iAmHost
       ? (lobby.members.length < 2 ? 'You can start alone to look around, or wait for friends.' : '')
@@ -171,6 +201,7 @@ function wire(c: Connection): void {
     $('quit').textContent = c.training ? 'Leave training' : 'Leave match';
   };
   c.onLeft = () => show('menu');
+  c.onEnded = () => { if (c.lobby) c.onLobby(c.lobby); show('lobby'); };
   c.onError = (message) => { menuStatus.textContent = message; };
   c.onClosed = () => {
     if (conn !== c) return;
@@ -210,6 +241,7 @@ startButton.addEventListener('click', () => conn?.send({ t: 'start' }));
 $('leave').addEventListener('click', () => conn?.send({ t: 'leave' }));
 $('resume').addEventListener('click', () => { pauseScreen.hidden = true; canvas.focus(); });
 $('quit').addEventListener('click', () => conn?.send({ t: 'leave' }));
+endMatchButton.addEventListener('click', () => conn?.send({ t: 'end' }));
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && !loadoutScreen.hidden) { closeLoadout(); return; }
   if (e.code === 'Escape' && conn?.inMatch) {
@@ -265,7 +297,11 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): P
   game.blasts.push(...s.blasts);
   game.pings.length = 0;
   game.pings.push(...s.pings);
-  s.doors.forEach((open, i) => { if (game.doors[i]) { game.doors[i].open = open; game.doors[i].broken = s.broken[i]; } });
+  s.doors.forEach((open, i) => { if (game.doors[i]) { game.doors[i].open = open; game.doors[i].broken = s.broken[i]; game.doors[i].locked = s.locked[i]; } });
+  game.mode = s.mode;
+  game.objective = s.objective;
+  game.kills.length = 0;
+  game.kills.push(...s.kills);
   game.scores = s.scores;
   game.round = s.round;
   game.banner = s.banner;
@@ -314,7 +350,10 @@ function frame(now: number): void {
       if (difficulty) $('training-difficulty').textContent = difficulty.title;
     }
     drawView(ctx, game, me, view, training ? TRAINING_HINT : HINT, training);
-    if (!training) drawRoster(ctx, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 12);
+    if (!training) {
+      const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 36);
+      drawKillFeed(ctx, game.kills, game.time, view.w - 14, 46 + rows * 20);
+    }
     if (game.time < game.bannerUntil) {
       ctx.font = '600 36px system-ui, sans-serif';
       ctx.textAlign = 'center';

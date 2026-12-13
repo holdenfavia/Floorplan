@@ -52,6 +52,15 @@
       #loadout-screen .loadout { gap: 4px; }
       .loadout .slot { display: grid; gap: 6px; justify-items: center; width: 100%; padding: 8px 0 2px; border-top: 1px solid #2c2f34; }
       .loadout .slot:first-child { border-top: 0; }
+      .loadout .slot[hidden], .loadout .price[hidden], .loadout .note-line[hidden] { display: none; }
+      .loadout .price { opacity: 0.7; font-weight: 500; margin-left: 6px; font-size: 13px; }
+      .loadout .note-line { font-size: 13px; color: #ffcf66; }
+      .modes { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 44em; }
+      .screen .modes button { background: #26292d; color: #cfd2d6; font-weight: 500; padding: 6px 12px; min-height: 36px; font-size: 15px; }
+      .screen .modes button.picked { background: #eef0f2; color: #141416; font-weight: 700; }
+      .screen .modes button:disabled:not(.picked) { opacity: 0.55; }
+      .screen .modes button.picked:disabled { background: #eef0f2; color: #141416; }
+      #mode-blurb { font-size: 14px; min-height: 2.6em; }
       .training-panel { display: grid; gap: 8px; }
       .training-panel[hidden] { display: none; }
       .training-panel .row { flex-wrap: wrap; }
@@ -82,6 +91,9 @@
       <p>Lobby code</p>
       <div class="code" id="lobby-code">--</div>
       <p id="invite">Friends enter this code on the menu.</p>
+      <p class="slot-label" style="font-size:13px;text-transform:uppercase;letter-spacing:0.08em">Game mode</p>
+      <div class="modes" id="modes"></div>
+      <p id="mode-blurb"></p>
       <div class="teams">
         <div class="team team-0"><h3>Blue</h3><ul id="team-0"></ul></div>
         <div class="team team-1"><h3>Orange</h3><ul id="team-1"></ul></div>
@@ -117,6 +129,7 @@
       <div class="row">
         <button type="button" id="resume">Keep playing</button>
         <button type="button" class="quiet" id="pause-loadout">Loadout</button>
+        <button type="button" class="quiet" id="end-match" hidden>End match (back to lobby)</button>
         <button type="button" class="quiet" id="quit">Leave match</button>
       </div>
     </div>

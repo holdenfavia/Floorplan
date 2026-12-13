@@ -76,6 +76,7 @@ export abstract class PlayerController {
     s.reloadPressed = b.reload && !this.prev.reload;
     s.swapPressed = b.swap && !this.prev.swap;
     s.interactPressed = b.interact && !this.prev.interact;
+    s.interactHeld = b.interact;
     s.grenadePressed = b.grenade && !this.prev.grenade;
     s.gadgetPressed = b.gadget && !this.prev.gadget;
     s.aimDistance = this.updateAim(dt, b.steady);

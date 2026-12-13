@@ -17,10 +17,12 @@ import { generateHouse, randomSeed } from '../src/sim/housegen';
 import type { MapDef } from '../src/sim/map';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
 import { Training } from '../src/sim/training';
+import { LastStand } from '../src/sim/laststand';
 import type { TrainingAction } from '../src/sim/trainingmap';
 import { emptyInput, type InputState } from '../src/sim/types';
 import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
-import { cleanGear, DEFAULT_GEAR, type Gear } from '../src/sim/gear';
+import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
+import { cleanMode, DEFAULT_MODE, MODES, type ModeId } from '../src/sim/modes';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const TICK = 1 / 60; // simulation steps per second: 60
@@ -39,6 +41,7 @@ interface Client {
   team: number;
   loadout: Loadout; // the guns this player picked
   gear: Gear; // their grenade and gadget
+  roles: RoleGadgets; // their gadgets for attacking and defending
   lobby: Lobby | null;
   playerId: number | null; // the player this browser controls, once the match has started
   inputs: InputState[]; // inputs waiting to be used, one per tick
@@ -51,6 +54,7 @@ interface Lobby {
   members: Client[];
   host: Client;
   game: Game | null; // null until the host starts the match
+  mode: ModeId; // the game mode the host picked
   sentMap: MapDef | null; // the house every player in the match has been sent
   training: Training | null; // set for a solo training range "lobby" (nobody else can join it)
 }
@@ -101,7 +105,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 
 wss.on('connection', (ws) => {
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], lobby: null, playerId: null, inputs: [], last: emptyInput(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], lobby: null, playerId: null, inputs: [], last: emptyInput(),
   };
 
   ws.on('message', (data) => {
@@ -115,7 +119,7 @@ wss.on('connection', (ws) => {
       const code = freeCode();
       if (!code) { send(ws, { t: 'error', message: 'Every lobby code is in use right now. Try again in a minute.' }); return; }
       client.name = cleanName(msg.name);
-      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, training: null };
+      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, training: null };
       lobbies.set(code, lobby);
       addToLobby(client, lobby);
       console.log(`${client.name} created lobby ${code} (${lobbies.size} lobbies)`);
@@ -127,17 +131,24 @@ wss.on('connection', (ws) => {
       client.name = cleanName(msg.name);
       addToLobby(client, lobby);
       console.log(`${client.name} joined lobby ${code}`);
-    } else if (msg.t === 'team' && client.lobby && !client.lobby.game) {
+    } else if (msg.t === 'team' && client.lobby && !client.lobby.game && !MODES[client.lobby.mode].coop) {
       const team = msg.team === 1 ? 1 : 0;
       if (teamCount(client.lobby, team) < MAX_PER_TEAM) client.team = team;
       sendLobby(client.lobby);
     } else if (msg.t === 'loadout') {
       client.loadout = cleanLoadout(msg.loadout?.[0], msg.loadout?.[1]);
       if (msg.gear) client.gear = cleanGear(msg.gear[0], msg.gear[1]);
-      if (client.lobby?.game && client.playerId !== null) client.lobby.game.setLoadout(client.playerId, client.loadout, client.gear);
+      if (msg.roles) client.roles = cleanRoleGadgets(msg.roles[0], msg.roles[1]);
+      if (client.lobby?.game && client.playerId !== null) client.lobby.game.setLoadout(client.playerId, client.loadout, client.gear, client.roles);
       if (client.lobby) sendLobby(client.lobby);
     } else if (msg.t === 'start' && client.lobby && client.lobby.host === client && !client.lobby.game) {
       startMatch(client.lobby);
+    } else if (msg.t === 'mode' && client.lobby && client.lobby.host === client && !client.lobby.game) {
+      client.lobby.mode = cleanMode(msg.mode);
+      if (MODES[client.lobby.mode].coop) for (const m of client.lobby.members) m.team = 0; // co-op: everyone together
+      sendLobby(client.lobby);
+    } else if (msg.t === 'end' && client.lobby && client.lobby.host === client && client.lobby.game) {
+      endMatch(client.lobby);
     } else if (msg.t === 'training' && !client.lobby) {
       client.name = cleanName(msg.name);
       startTraining(client);
@@ -169,7 +180,7 @@ function teamCount(lobby: Lobby, team: number): number {
 
 function addToLobby(client: Client, lobby: Lobby): void {
   client.lobby = lobby;
-  client.team = teamCount(lobby, 0) <= teamCount(lobby, 1) ? 0 : 1; // the smaller team
+  client.team = MODES[lobby.mode].coop ? 0 : teamCount(lobby, 0) <= teamCount(lobby, 1) ? 0 : 1; // the smaller team
   lobby.members.push(client);
   sendLobby(lobby);
   if (lobby.game) joinGame(client, lobby.game); // match already running: jump straight in
@@ -194,28 +205,42 @@ function leaveLobby(client: Client): void {
 
 function sendLobby(lobby: Lobby): void {
   if (lobby.training) return; // no lobby screen in training
-  const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout, gear: m.gear }));
+  const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout, gear: m.gear, roles: m.roles }));
   for (const m of lobby.members) {
-    send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game });
+    send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode });
   }
 }
 
 function startMatch(lobby: Lobby): void {
-  const game = new Game(newHouse());
+  const game = new Game(newHouse(), lobby.mode);
   lobby.game = game;
   lobby.sentMap = game.map;
   for (const m of lobby.members) joinGame(m, game);
   game.resetMatch(); // everyone to their spawn, round 1
-  game.nextMap = newHouse; // from round 2 on, every round gets a new house
+  if (lobby.mode === 'laststand') new LastStand(game); // co-op against bots: one house for the whole game
+  else game.nextMap = newHouse; // from round 2 on, every round gets a new house
   sendLobby(lobby);
   console.log(`Lobby ${lobby.code} started a match with ${lobby.members.length} players`);
+}
+
+/** Host ended the match: everyone goes back to the lobby, where the host can pick another mode. */
+function endMatch(lobby: Lobby): void {
+  lobby.game = null;
+  lobby.sentMap = null;
+  for (const m of lobby.members) {
+    m.playerId = null;
+    m.inputs = [];
+    send(m.ws, { t: 'ended' });
+  }
+  sendLobby(lobby);
+  console.log(`Lobby ${lobby.code} ended its match`);
 }
 
 /** Training range: a private lobby with just you and the bots. Its code isn't a number, so nobody can join it. */
 function startTraining(client: Client): void {
   const game = new Game();
   const training = new Training(game);
-  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.map, training };
+  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.map, training, mode: DEFAULT_MODE };
   lobbies.set(lobby.code, lobby);
   client.lobby = lobby;
   client.team = 0;
@@ -229,8 +254,9 @@ function startTraining(client: Client): void {
 }
 
 function joinGame(client: Client, game: Game): void {
-  const p = game.addPlayer(client.name, MAX_PER_TEAM, client.team, client.loadout, client.gear)
-    ?? game.addPlayer(client.name, MAX_PER_TEAM, undefined, client.loadout, client.gear);
+  const perTeam = MODES[game.mode].coop ? MAX_LOBBY : MAX_PER_TEAM;
+  const p = game.addPlayer(client.name, perTeam, client.team, client.loadout, client.gear, client.roles)
+    ?? game.addPlayer(client.name, perTeam, undefined, client.loadout, client.gear, client.roles);
   if (!p) return;
   client.team = p.team;
   client.playerId = p.id;

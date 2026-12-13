@@ -1,5 +1,6 @@
 import type { Game, Player } from '../sim/game';
 import { PLAYER } from '../sim/tuning';
+import { MODES } from '../sim/modes';
 import type { WeaponId } from '../sim/weapons';
 import type { GearId } from '../sim/gear';
 
@@ -98,10 +99,12 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
     ctx.globalAlpha = 1;
   });
 
-  // Grenade and gadget: icon, how many are left, and the key that uses them.
-  ctx.fillStyle = 'rgba(255,255,255,0.15)';
-  ctx.fillRect(left + 456, 8, 1, H - 16);
-  p.gear.forEach((id, i) => {
+  // Grenade and gadget: icon, how many are left, and the key that uses them (not in modes without gear).
+  if (MODES[game.mode].gear) {
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    ctx.fillRect(left + 456, 8, 1, H - 16);
+  }
+  if (MODES[game.mode].gear) p.gear.forEach((id, i) => {
     const x = left + 466 + i * 62;
     const left_ = p.gearLeft[i] ?? 0;
     ctx.globalAlpha = left_ > 0 ? 1 : 0.3;
@@ -149,6 +152,22 @@ function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: 
     ctx.arc(11, 11, 7, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath(); ctx.arc(11, 11, 10, -2.4, -0.7); ctx.stroke();
+  } else if (id === 'doorcam') {
+    ctx.rect(4, 6, 14, 10);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(12,14,18,0.8)';
+    ctx.beginPath(); ctx.arc(11, 11, 3, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'barricade') {
+    ctx.rect(2, 4, 18, 4);
+    ctx.rect(2, 13, 18, 4);
+    ctx.rect(5, 1, 3, 19);
+    ctx.rect(14, 1, 3, 19);
+    ctx.fill();
+  } else if (id === 'alarm') {
+    ctx.rect(6, 8, 10, 7);
+    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, 11.5); ctx.lineTo(22, 11.5); ctx.stroke();
+    ctx.beginPath(); ctx.arc(11, 6, 5, -2.6, -0.5); ctx.stroke();
   } else {
     ctx.rect(3, 7, 12, 9);
     ctx.rect(15, 10, 6, 2.5);

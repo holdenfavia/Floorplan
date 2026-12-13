@@ -926,6 +926,21 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
   ctx.beginPath(); ctx.arc(len - 10, -panel / 2 - 1.5, 2, 0, Math.PI * 2); ctx.arc(len - 10, panel / 2 + 1.5, 2, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#2b2b2b';
   ctx.beginPath(); ctx.arc(2, 0, 2.5, 0, Math.PI * 2); ctx.fill();
+  if (d.locked) {
+    // Barricaded: planks nailed across both sides of the door.
+    for (const f of [0.22, 0.5, 0.78]) {
+      ctx.save();
+      ctx.translate(len * f, 0);
+      ctx.rotate(0.5);
+      ctx.fillStyle = 'rgba(0,0,0,0.4)';
+      ctx.fillRect(-4, -13, 9, 27);
+      ctx.fillStyle = '#a07a4a';
+      ctx.fillRect(-5, -14, 9, 27);
+      ctx.fillStyle = '#d8d2c4';
+      ctx.fillRect(-2, -11, 2, 2); ctx.fillRect(-2, 8, 2, 2);
+      ctx.restore();
+    }
+  }
   ctx.restore();
 }
 
