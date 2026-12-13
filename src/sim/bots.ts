@@ -28,6 +28,18 @@ export const BOT_LEVELS: Record<Difficulty, { reaction: number; turnSpeed: numbe
 };
 
 const HEARING = 900; // hunters hear gunshots this far away
+
+/** Bots only shoot at players inside this box around themselves, so they never fire from off your screen.
+ *  Your screen shows 900 world units top to bottom (WORLD_HEIGHT_ON_SCREEN in client/main.ts) and about
+ *  1600 side to side on a usual widescreen, centred near you. The box is a bit smaller than that,
+ *  and wider east-west than north-south to match the screen's shape. Numbers are half widths. */
+export const BOT_RANGE_X = 640;
+export const BOT_RANGE_Y = 360;
+
+/** Is `other` close enough for a bot at `p` to engage (inside the screen-shaped box)? */
+export function inBotRange(p: { x: number; y: number }, other: { x: number; y: number }): boolean {
+  return Math.abs(other.x - p.x) <= BOT_RANGE_X && Math.abs(other.y - p.y) <= BOT_RANGE_Y;
+}
 const WALK = 0.5; // bots walk at half speed (a careful pace)
 
 export const NAMES: Record<BotKind, string> = { target: '', guard: 'Guard', patrol: 'Patrol', hunter: 'Hunter' };
@@ -149,7 +161,7 @@ export class BotSquad {
     let best = Infinity;
     for (const h of humans) {
       const d = Math.hypot(h.x - p.x, h.y - p.y);
-      if (d < best && game.canSee(p, h)) { best = d; target = h; }
+      if (d < best && inBotRange(p, h) && game.canSee(p, h)) { best = d; target = h; }
     }
 
     let want = b.facing;

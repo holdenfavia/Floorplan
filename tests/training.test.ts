@@ -81,3 +81,13 @@ const run = (g: Game, secs: number, id: number, each?: (i: number) => any) => {
   tr.action('newhouse');
   ok(g.map !== before && !g.players.some((p) => p.bot && p.bot !== 'target'), 'new house, no leftover enemies');
 }
+
+// Bots only engage inside a screen-shaped box: wider east-west than north-south.
+{
+  const { inBotRange, BOT_RANGE_X, BOT_RANGE_Y } = await import('../src/sim/bots');
+  const b = { x: 0, y: 0 };
+  ok(BOT_RANGE_X > BOT_RANGE_Y, 'bot range is wider than it is tall');
+  ok(inBotRange(b, { x: 600, y: 0 }), 'bot engages 600 east');
+  ok(!inBotRange(b, { x: 0, y: 600 }), 'bot does not engage 600 south (off screen)');
+  ok(!inBotRange(b, { x: 800, y: 0 }), 'bot does not engage 800 east (off screen)');
+}
