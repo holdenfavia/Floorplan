@@ -142,6 +142,9 @@ let conn: Connection | null = null;
 let view: View = { x: 0, y: 0, w: 1, h: 1, scale: 1, camX: 0, camY: 0 };
 const camera = { x: 800, y: 500 };
 let lastRound = -1;
+// Where we draw you. Snapshots arrive a little unevenly, so jumping straight to "newest snapshot +
+// velocity" makes you (and your whole vision outline) twitch a few pixels; this glides there instead.
+let shownMe: { id: number; x: number; y: number; at: number } | null = null;
 let accumulator = 0;
 let lastTime = performance.now();
 
@@ -347,9 +350,20 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): P
   const meNow = latest.s.players.find((p) => p.id === myId);
   if (meNow) {
     const ahead = Math.min(now - latest.at, 100) / 1000;
+    const tx = meNow.x + meNow.vx * ahead, ty = meNow.y + meNow.vy * ahead;
+    const dt = shownMe ? Math.min((now - shownMe.at) / 1000, 0.1) : 0;
+    if (!shownMe || shownMe.id !== myId || !meNow.alive || dt <= 0 || Math.hypot(tx - shownMe.x, ty - shownMe.y) > 40) {
+      shownMe = { id: myId, x: tx, y: ty, at: now }; // first frame, dead, respawned or teleported: snap
+    } else {
+      // Keep moving at your speed, and ease out any leftover gap to where the server says you are.
+      const pull = 1 - Math.exp(-10 * dt);
+      shownMe.x += meNow.vx * dt; shownMe.y += meNow.vy * dt;
+      shownMe.x += (tx - shownMe.x) * pull; shownMe.y += (ty - shownMe.y) * pull;
+      shownMe.at = now;
+    }
     // Your aim is drawn from your own mouse/stick right away instead of waiting for the server.
     players.push({
-      ...meNow, x: meNow.x + meNow.vx * ahead, y: meNow.y + meNow.vy * ahead,
+      ...meNow, x: shownMe.x, y: shownMe.y,
       aim: controller.aim, aimDistance: controller.lastAimDistance,
     });
   }
