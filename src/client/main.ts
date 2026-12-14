@@ -371,6 +371,7 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): v
   game.pings.length = 0;
   game.pings.push(...s.pings);
   s.doors.forEach((angle, i) => { if (game.doors[i]) { game.doors[i].angle = angle; game.doors[i].open = angle !== 0; game.doors[i].broken = s.broken[i]; game.doors[i].locked = s.locked[i]; } });
+  game.syncBreaches(s.breaches ?? []); // holes blown through walls
   game.mode = s.mode;
   game.objective = s.objective;
   game.kills.length = 0;

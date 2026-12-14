@@ -239,7 +239,7 @@ function tryHouse(seed: number, opts: HouseOptions): MapDef | null {
   // --- Walls ---
   const blocks: Block[] = [];
   const doors: DoorDef[] = [];
-  buildWalls(rooms, openings, blocks, doors);
+  buildWalls(rooms, openings, blocks, doors, house);
   const structural = blocks.length;
 
   // Map border.
@@ -341,8 +341,9 @@ function splitStrip(rng: Rng, a: number, b: number, maxRooms = 3): { a: number; 
   return out;
 }
 
-/** Turns room outlines into wall blocks, leaving gaps for openings (doors and windows fill theirs). */
-function buildWalls(rooms: PlanRoom[], openings: Opening[], blocks: Block[], doors: DoorDef[]): void {
+/** Turns room outlines into wall blocks, leaving gaps for openings (doors and windows fill theirs).
+ *  Inside walls (not on the house's outline) are drywall: a breaching charge can blow a hole through them. */
+function buildWalls(rooms: PlanRoom[], openings: Opening[], blocks: Block[], doors: DoorDef[], house: Rect): void {
   const lines = new Map<string, { axis: 'h' | 'v'; at: number; spans: [number, number][] }>();
   for (const r of rooms) {
     for (const side of ['n', 's', 'w', 'e'] as Side[]) {
@@ -353,6 +354,8 @@ function buildWalls(rooms: PlanRoom[], openings: Opening[], blocks: Block[], doo
     }
   }
   for (const { axis, at, spans } of lines.values()) {
+    const outside = axis === 'h' ? at === house.y || at === house.y + house.h : at === house.x || at === house.x + house.w;
+    const wall = (r: Rect): Block => (outside ? { ...r, kind: 'wall' } : { ...r, kind: 'wall', breakable: true });
     // Join overlapping pieces of the same wall line.
     spans.sort((p, q) => p[0] - q[0]);
     const merged: [number, number][] = [];
@@ -368,10 +371,10 @@ function buildWalls(rooms: PlanRoom[], openings: Opening[], blocks: Block[], doo
       const b = b0 + WALL / 2;
       for (const h of holes) {
         if (h.b <= a || h.a >= b) continue;
-        if (h.a > a) blocks.push({ ...edgeRect(axis, at, a, h.a), kind: 'wall' });
+        if (h.a > a) blocks.push(wall(edgeRect(axis, at, a, h.a)));
         a = Math.max(a, h.b);
       }
-      if (b > a) blocks.push({ ...edgeRect(axis, at, a, b), kind: 'wall' });
+      if (b > a) blocks.push(wall(edgeRect(axis, at, a, b)));
     }
   }
   for (const o of openings) {

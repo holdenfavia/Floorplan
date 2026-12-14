@@ -61,7 +61,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
 }
 
 function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
-  drawMapArt(ctx, game.map);
+  drawMapArt(ctx, game.baseMap, game.map, game.breaches);
   drawShotDecals(ctx, game.tracers, game.round);
   for (const d of game.doors) drawDoorArt(ctx, d);
   drawObjectiveFloor(ctx, game);

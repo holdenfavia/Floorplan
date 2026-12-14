@@ -226,7 +226,7 @@ function sendLobby(lobby: Lobby): void {
 function startMatch(lobby: Lobby): void {
   const game = new Game(newHouse(), lobby.mode);
   lobby.game = game;
-  lobby.sentMap = game.map;
+  lobby.sentMap = game.baseMap;
   for (const m of lobby.members) joinGame(m, game);
   game.resetMatch(); // everyone to their spawn, round 1
   if (lobby.mode === 'laststand') new LastStand(game); // co-op against bots: one house for the whole game
@@ -252,7 +252,7 @@ function endMatch(lobby: Lobby): void {
 function startTraining(client: Client): void {
   const game = new Game();
   const training = new Training(game);
-  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.map, training, mode: DEFAULT_MODE };
+  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE };
   lobbies.set(lobby.code, lobby);
   client.lobby = lobby;
   client.team = 0;
@@ -262,7 +262,7 @@ function startTraining(client: Client): void {
   client.inputs = [];
   client.last = emptyInput(p.aim);
   send(client.ws, { t: 'started', id: p.id, team: 0, training: true });
-  send(client.ws, { t: 'map', map: game.map });
+  send(client.ws, { t: 'map', map: game.baseMap });
   console.log(`${client.name} opened the training range (${lobbies.size} lobbies)`);
 }
 
@@ -277,7 +277,7 @@ function joinGame(client: Client, game: Game): void {
   client.inputs = [];
   client.last = emptyInput(p.aim);
   send(client.ws, { t: 'started', id: p.id, team: p.team });
-  send(client.ws, { t: 'map', map: game.map });
+  send(client.ws, { t: 'map', map: game.baseMap });
 }
 
 function queueInput(client: Client, input: InputState): void {
@@ -332,10 +332,10 @@ setInterval(() => {
         inputs.set(c.playerId, next ?? c.last);
       }
       game.step(inputs, TICK);
-      if (game.map !== lobby.sentMap) {
+      if (game.baseMap !== lobby.sentMap) {
         // A new round started in a new house: everyone needs it before the next snapshot.
-        lobby.sentMap = game.map;
-        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { t: 'map', map: game.map });
+        lobby.sentMap = game.baseMap;
+        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { t: 'map', map: game.baseMap });
       }
       if (sendNow) {
         const training = lobby.training?.view();

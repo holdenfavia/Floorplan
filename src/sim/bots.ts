@@ -93,13 +93,17 @@ export class BotSquad {
   difficulty: Difficulty = 'normal';
   nav: NavGrid;
 
+  private navVersion: number;
+
   constructor(private readonly game: Game, map: MapDef) {
     this.nav = new NavGrid(map);
+    this.navVersion = game.mapVersion;
   }
 
   /** Call when the map changes, so paths follow the new walls. */
   setMap(map: MapDef): void {
     this.nav = new NavGrid(map);
+    this.navVersion = this.game.mapVersion;
   }
 
   spawn(kind: BotKind, group: string, post: Post, loadout: Loadout, seek = false): Player {
@@ -124,6 +128,8 @@ export class BotSquad {
 
   /** Inputs for every living bot this tick. `humans` are the players they hunt. */
   inputs(game: Game, dt: number, humans: Player[]): Map<number, InputState> {
+    // A wall got blown open (or the house changed): find paths through the new holes.
+    if (game.mapVersion !== this.navVersion) { this.nav = new NavGrid(game.map); this.navVersion = game.mapVersion; }
     const out = new Map<number, InputState>();
     for (const p of game.players) {
       const b = this.brains.get(p.id);

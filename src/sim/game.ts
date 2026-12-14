@@ -1,4 +1,5 @@
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
+import { cutHole, wallSpot } from './breach';
 import { blocksSight, TEST_MAP, type DoorDef, type MapDef } from './map';
 import { CUSHION, cushionAcceleration, DOOR, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect } from './types';
@@ -155,6 +156,7 @@ export interface Thrown {
   life: number; // seconds left once active
   radius: number; // smoke: how big the cloud is right now
   door: number; // breaching charge, door camera: which door it is stuck to (-1 otherwise)
+  hole?: Rect; // breaching charge on a wall: the hole it will blow
   next: number; // sensor: seconds to the next scan. decoy: seconds to the next fake shot
   burst: number; // decoy: fake shots left in this burst
   dir: number; // decoy: which way the fake gun points
@@ -188,9 +190,16 @@ function seededRandom(seed: number): () => number {
 /** The whole match. step() advances it by one tick using each player's input.
  *  It has no idea about screens, keyboards or the network, so a server can run the exact same code. */
 export class Game {
-  map: MapDef;
+  /** The map being played, with any breached holes cut out of its walls. */
+  map!: MapDef;
+  /** The map as it was made, before any holes: what the server sends to browsers. */
+  baseMap!: MapDef;
+  /** Holes blown through walls this round, in order. Browsers get the list in every snapshot. */
+  breaches: Rect[] = [];
+  /** Goes up whenever walls change (new map, new hole), so drawings and bot paths know to update. */
+  mapVersion = 0;
   readonly players: Player[] = [];
-  doors: Door[];
+  doors!: Door[];
   /** If set, called at the start of every round to get a fresh map (the server uses this for random houses). */
   nextMap: ((round: number) => MapDef) | null = null;
   /** Training mode: bots, terminals, no rounds. */
@@ -217,9 +226,8 @@ export class Game {
   private nextThrownId = 1;
 
   constructor(map: MapDef = TEST_MAP, mode: ModeId = DEFAULT_MODE) {
-    this.map = map;
     this.mode = mode;
-    this.doors = map.doors.map(newDoor);
+    this.setMap(map);
   }
 
   get rules(): ModeInfo {
@@ -228,8 +236,33 @@ export class Game {
 
   /** Swaps in a different map. Doors go back to how the new map starts. */
   setMap(map: MapDef): void {
-    this.map = map;
+    this.baseMap = map;
+    this.map = { ...map, blocks: map.blocks.map((b) => ({ ...b })) };
+    this.breaches = [];
+    this.mapVersion++;
     this.doors = map.doors.map(newDoor);
+  }
+
+  /** Blows a hole through the inside walls it touches (hard breaching). */
+  breach(hole: Rect): void {
+    this.breaches.push(hole);
+    cutHole(this.map.blocks, hole);
+    this.mapVersion++;
+  }
+
+  /** Puts every breached wall back the way the map started (a new round in the same house). */
+  repairWalls(): void {
+    if (!this.breaches.length) return;
+    this.map = { ...this.baseMap, blocks: this.baseMap.blocks.map((b) => ({ ...b })) };
+    this.breaches = [];
+    this.mapVersion++;
+  }
+
+  /** Browsers: match the server's list of holes. */
+  syncBreaches(holes: Rect[]): void {
+    const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+    if (holes.length < this.breaches.length || this.breaches.some((h, i) => !same(h, holes[i]))) this.repairWalls();
+    for (let i = this.breaches.length; i < holes.length; i++) this.breach(holes[i]);
   }
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
@@ -388,6 +421,7 @@ export class Game {
     if (this.roundActive && this.rules.economy) for (const p of this.players) { p.money += p.spent; p.spent = 0; }
     this.round++;
     if (this.nextMap) this.setMap(this.nextMap(this.round));
+    else this.repairWalls();
     for (const d of this.doors) resetDoor(d);
     this.doorHolds.clear();
     this.thrown.length = 0;
@@ -1151,7 +1185,13 @@ export class Game {
       id: this.nextThrownId++, kind, owner: p.id, team: p.team, vx: 0, vy: 0,
       active: false, life: 0, radius: 0, door: -1, next: 0, burst: 3, dir: p.aim,
     };
-    if (kind === 'breach') {
+    const wall = kind === 'breach' ? wallSpot(this.map.blocks, p.x, p.y, PLAYER.radius) : null;
+    // Right next to a door, the charge goes on the door; otherwise on an inside wall you're touching.
+    const doorInTheWay = wall && this.doors.some((d) => !d.broken && overlapsRect(grow(wall.hole, 12), d));
+    if (wall && !doorInTheWay) {
+      this.thrown.push({ ...base, x: wall.cx, y: wall.cy, timer: BREACH.fuse, hole: wall.hole, dir: wall.dir });
+      p.throwLeft = BREACH.plantTime;
+    } else if (kind === 'breach') {
       const di = this.nearestDoor(p, PLAYER.doorReach + 10);
       if (di < 0) return; // nothing to stick it to
       const d = this.doors[di];
@@ -1313,6 +1353,7 @@ export class Game {
     if (t.kind === 'breach') {
       const d = this.doors[t.door];
       if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = 0; }
+      if (t.hole) this.breach(t.hole);
     }
     this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
     const owner = this.players.find((o) => o.id === t.owner) ?? null;
@@ -1385,6 +1426,7 @@ export function snapshotFor(game: Game, viewerId: number): Snapshot {
     bannerUntil: game.bannerUntil,
     doors: game.doors.map((d) => Math.round(d.angle * 1000) / 1000),
     broken: game.doors.map((d) => d.broken),
+    breaches: game.breaches,
     locked: game.doors.map((d) => d.locked),
     mode: game.mode,
     objective: objectiveFor(game, viewer),
@@ -1410,3 +1452,6 @@ function objectiveFor(game: Game, viewer: Player | undefined): Objective {
   const seen = game.canSeePoint(viewer, h.x, h.y);
   return seen ? o : { ...o, hostage: { ...h, x: 0, y: 0, seen: false } };
 }
+
+const overlapsRect = (p: Rect, q: Rect) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
+const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, w: r.w + by * 2, h: r.h + by * 2 });
