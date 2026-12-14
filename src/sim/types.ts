@@ -16,6 +16,7 @@ export interface InputState {
   grenadePressed: boolean; // throw your grenade (G)
   gadgetPressed: boolean; // use your gadget (F)
   meleePressed?: boolean; // melee strike (V)
+  crouch?: boolean; // crouching (C toggles it): slower, and hidden behind low cover
   seq?: number; // online: counts up with every input you send, so the server can say which one it used last
 }
 
