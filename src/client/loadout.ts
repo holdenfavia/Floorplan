@@ -2,7 +2,7 @@ import { PLAYER } from '../sim/tuning';
 import { key, onBindsChange } from './keybinds';
 import { cleanLoadout, fullReloadTime, PRIMARIES, SECONDARIES, WEAPONS, type Loadout, type Weapon } from '../sim/weapons';
 import {
-  ATTACK_GADGETS, cleanGear, partnerAfterPick, cleanRoleGadgets, DEFEND_GADGETS, GADGETS, GEAR, GRENADES, type GadgetId, type Gear, type GearInfo, type RoleGadgets,
+  ATTACK_GADGETS, cleanGear, cleanRoleGadgets, DEFEND_GADGETS, GADGETS, GEAR, GRENADES, type Gear, type GearInfo, type RoleGadgets,
 } from '../sim/gear';
 import { DEFAULT_MODE, MODES, PRICES, type ModeId } from '../sim/modes';
 import { drawGearIcon } from './hud';
@@ -104,7 +104,7 @@ function gunStats(w: Weapon): string {
 }
 
 function gearStats(g: GearInfo, action: GearAction): string {
-  if (g.id === 'punch') return `Unlimited · takes both gadget slots · press ${key(action)} next to a window`;
+  if (g.id === 'punch') return `Unlimited · press ${key(action)} next to a window`;
   const verb = g.id === 'breach' ? 'use it at a door or inside wall' : g.id === 'shaped' ? 'use it at a door or any wall' : g.id === 'doorcam' || g.id === 'barricade' ? 'use it at a door' : 'throw';
   return `${g.count} per round · press ${key(action)} to ${verb}`;
 }
@@ -388,12 +388,9 @@ export class LoadoutPicker {
   private pick(slot: number, id: string): void {
     this.open = null;
     if (this.picks[slot] !== id) {
-      // Picking the gadget your other slot holds swaps the two. The window punch fills both slots.
+      // Picking the gadget your other slot holds swaps the two.
       const partner = SLOTS[slot].partner;
-      if (partner !== undefined) {
-        const pool = SLOTS[slot].choices.map((c) => c.gear!).filter(Boolean);
-        this.picks[partner] = partnerAfterPick(pool, id as GadgetId, this.picks[slot] as GadgetId, this.picks[partner] as GadgetId);
-      }
+      if (partner !== undefined && this.picks[partner] === id) this.picks[partner] = this.picks[slot];
       this.picks[slot] = id;
       presets.list[presets.active].kit = this.value;
       savePresets();
