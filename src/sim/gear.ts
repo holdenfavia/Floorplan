@@ -22,7 +22,7 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'frag', name: 'Frag grenade', slot: 'grenade', count: 1, blurb: 'Bounces, then explodes after 2.5s. Kills up close; walls stop the blast. Hurts teammates too.' },
   { id: 'flash', name: 'Flashbang', slot: 'grenade', count: 2, blurb: 'Pops after 1.5s. Anyone who can see it is blinded for up to 3s. Look away to shrug it off.' },
   { id: 'smoke', name: 'Smoke grenade', slot: 'grenade', count: 2, blurb: 'A thick cloud for 14s. Nobody can see into, out of or through it. Bullets still go through.' },
-  { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 1, role: 'attack', blurb: 'Stick it on a door (stand next to one). After 2.5s it blows the door off and stuns whoever is behind it.' },
+  { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 1, role: 'attack', blurb: 'Stick it on a door or an inside wall (stand next to one). After 2.5s it blows the door off or a hole through the wall, and stuns whoever is behind it. Outside brick walls are too thick.' },
   { id: 'sensor', name: 'Motion sensor', slot: 'gadget', count: 2, role: 'defend', blurb: 'Throw it down. Every 1.5s it marks enemies near it for your team. Enemies can shoot it.' },
   { id: 'decoy', name: 'Decoy', slot: 'gadget', count: 1, role: 'attack', blurb: 'Throw it down. It fakes bursts of gunfire for 8s so enemies look the wrong way.' },
   { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 2, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s it marks every enemy it can see on the other side.' },

@@ -61,7 +61,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
 }
 
 function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
-  drawMapArt(ctx, game.map);
+  drawMapArt(ctx, game.baseMap, game.map, game.breaches);
   drawShotDecals(ctx, game.tracers, game.round);
   const now = performance.now(), dt = Math.min((now - lastDoorFrame) / 1000, 0.1);
   lastDoorFrame = now;

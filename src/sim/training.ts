@@ -116,6 +116,7 @@ export class Training implements Director {
     const g = this.game;
     this.removeGroup(group);
     const area = group === 'armory' ? this.armoryArea() : this.layout.house;
+    if (group === 'house') g.repairWalls(); // patch up any walls you blew open
     // Close the building's doors again (the way the map starts).
     g.doors.forEach((d) => { if (inside({ x: d.x + d.w / 2, y: d.y + d.h / 2 }, area)) resetDoor(d); });
     const posts = group === 'armory' ? this.layout.armoryPosts : this.housePosts();

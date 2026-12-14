@@ -4,7 +4,7 @@ import type { ModeId } from './modes';
 import type { MapDef } from './map';
 import type { TrainingView } from './training';
 import type { TrainingAction } from './trainingmap';
-import type { InputState } from './types';
+import type { InputState, Rect } from './types';
 import type { Loadout } from './weapons';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
@@ -61,6 +61,7 @@ export interface Snapshot {
   bannerUntil: number;
   doors: number[]; // how far each door has swung, in radians (0 = shut)
   broken: boolean[]; // blown off by a breaching charge?
+  breaches: Rect[]; // holes blown through inside walls this round, in order
   locked: boolean[]; // barricaded?
   mode: ModeId;
   objective: Objective; // bomb sites, the bomb, the hostage, the round clock...

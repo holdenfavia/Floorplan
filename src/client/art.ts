@@ -1,5 +1,6 @@
 import { key } from './keybinds';
 import type { Door, Player, Tracer } from '../sim/game';
+import type { Rect } from '../sim/types';
 import type { Block, Ground, Label, MapDef } from '../sim/map';
 import type { StationView } from '../sim/training';
 import { PLAYER } from '../sim/tuning';
@@ -110,33 +111,55 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
 
 // ---------------------------------------------------------------- the baked map
 
-interface Tile { x: number; y: number; w: number; h: number; canvas: HTMLCanvasElement } // x..h in world units
-let baked: { map: MapDef; tiles: Tile[] } | null = null;
+interface Tile { x: number; y: number; w: number; h: number; scale: number; canvas: HTMLCanvasElement } // x..h in world units
+let baked: { base: MapDef; map: MapDef; holes: Rect[]; tiles: Tile[] } | null = null;
 
-/** Draws the floors, walls, crates and counters (everything except doors). */
-export function drawMapArt(ctx: Ctx, map: MapDef): void {
-  if (!baked || baked.map !== map) baked = { map, tiles: bakeMap(map) };
+/** Draws the floors, walls, crates and counters (everything except doors).
+ *  base is the map as it was made; map is the same with breached holes cut out of its walls, and `holes` lists them.
+ *  When a hole is added, only the tiles around it are redrawn. */
+export function drawMapArt(ctx: Ctx, base: MapDef, map: MapDef = base, holes: Rect[] = []): void {
+  if (!baked || baked.base !== base || holes.length < baked.holes.length || !sameStart(baked.holes, holes)) {
+    baked = { base, map, holes: [...holes], tiles: bakeMap(map, holes) };
+  } else if (holes.length > baked.holes.length || baked.map !== map) {
+    const fresh = holes.slice(baked.holes.length);
+    baked.map = map;
+    baked.holes = [...holes];
+    for (const t of baked.tiles) {
+      if (!fresh.some((h) => h.x - 60 < t.x + t.w && t.x < h.x + h.w + 60 && h.y - 60 < t.y + t.h && t.y < h.y + h.h + 60)) continue;
+      paintTile(t, map, holes);
+    }
+  }
   for (const t of baked.tiles) ctx.drawImage(t.canvas, t.x, t.y, t.w, t.h);
 }
 
-function bakeMap(map: MapDef): Tile[] {
+const sameStart = (a: Rect[], b: Rect[]) => a.every((h, i) => b[i] && h.x === b[i].x && h.y === b[i].y && h.w === b[i].w && h.h === b[i].h);
+
+function bakeMap(map: MapDef, holes: Rect[]): Tile[] {
   const scale = Math.min(BAKE_SCALE, Math.sqrt(BAKE_BUDGET / (map.width * map.height)));
   const step = BAKE_TILE / scale; // tile size in world units
   const tiles: Tile[] = [];
   for (let y = 0; y < map.height; y += step) {
     for (let x = 0; x < map.width; x += step) {
       const w = Math.min(step, map.width - x), h = Math.min(step, map.height - y);
-      const [canvas, ctx] = makeCanvas(w * scale, h * scale);
-      ctx.scale(scale, scale);
-      ctx.translate(-x, -y);
-      paintMap(ctx, map);
-      tiles.push({ x, y, w, h, canvas });
+      const [canvas] = makeCanvas(w * scale, h * scale);
+      const t = { x, y, w, h, scale, canvas };
+      paintTile(t, map, holes);
+      tiles.push(t);
     }
   }
   return tiles;
 }
 
-function paintMap(ctx: Ctx, map: MapDef): void {
+function paintTile(t: Tile, map: MapDef, holes: Rect[]): void {
+  const ctx = t.canvas.getContext('2d')!;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, t.canvas.width, t.canvas.height);
+  ctx.scale(t.scale, t.scale);
+  ctx.translate(-t.x, -t.y);
+  paintMap(ctx, map, holes);
+}
+
+function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = []): void {
   if (map.outdoor === 'grass') drawGrassland(ctx, map);
   else drawYard(ctx, map);
   for (const r of map.indoor) drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 11);
@@ -146,6 +169,9 @@ function paintMap(ctx: Ctx, map: MapDef): void {
     else if (r.type === 'kitchen' || r.type === 'bathroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, r.type === 'bathroom' ? 22 : 34, 40 + i);
     else drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 20 + i);
   });
+
+  // Blown-open walls: scorch and plaster on the floor, under everything that's still standing.
+  holes.forEach((h, i) => drawBreachRubble(ctx, h, i));
 
   // Shadows first, so every block sits on top of every shadow.
   for (const b of map.blocks) if (b.kind !== 'window') drawBlockShadow(ctx, b);
@@ -841,6 +867,7 @@ function drawBlockShadow(ctx: Ctx, b: Block) {
 
 /** Walls: poured concrete seen from above, with a bevelled top edge. */
 function drawWall(ctx: Ctx, b: Block, seed: number) {
+  if (b.breakable) { drawDrywall(ctx, b, seed); return; }
   ctx.fillStyle = '#7d7f80';
   ctx.fillRect(b.x, b.y, b.w, b.h);
   ctx.save();
@@ -864,6 +891,70 @@ function drawWall(ctx: Ctx, b: Block, seed: number) {
   if (b.w > b.h) { ctx.moveTo(b.x, b.y + b.h / 2); ctx.lineTo(b.x + b.w, b.y + b.h / 2); }
   else { ctx.moveTo(b.x + b.w / 2, b.y); ctx.lineTo(b.x + b.w / 2, b.y + b.h); }
   ctx.stroke();
+}
+
+/** Inside walls a breaching charge can blow through: paler plaster on studs, no block-wall cap line. */
+function drawDrywall(ctx: Ctx, b: Block, seed: number) {
+  ctx.fillStyle = '#9b9892';
+  ctx.fillRect(b.x, b.y, b.w, b.h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(b.x, b.y, b.w, b.h);
+  ctx.clip();
+  grain(ctx, b.x, b.y, b.w, b.h, 0.14, seed * 17);
+  // Studs every 40 units, seen from above as faint ticks across the wall.
+  ctx.strokeStyle = 'rgba(70,60,45,0.22)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (b.w > b.h) for (let x = Math.ceil(b.x / 40) * 40; x < b.x + b.w; x += 40) { ctx.moveTo(x, b.y + 3); ctx.lineTo(x, b.y + b.h - 3); }
+  else for (let y = Math.ceil(b.y / 40) * 40; y < b.y + b.h; y += 40) { ctx.moveTo(b.x + 3, y); ctx.lineTo(b.x + b.w - 3, y); }
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.fillRect(b.x, b.y, b.w, 1.5);
+  ctx.fillRect(b.x, b.y, 1.5, b.h);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(b.x, b.y + b.h - 1.5, b.w, 1.5);
+  ctx.fillRect(b.x + b.w - 1.5, b.y, 1.5, b.h);
+}
+
+/** A wall blown open: scorch on the floor, broken plaster chunks and splintered stud ends on both sides. */
+function drawBreachRubble(ctx: Ctx, h: Rect, seed: number) {
+  const r = rng(9001 + seed * 131 + Math.round(h.x + h.y));
+  const vertical = h.h > h.w; // the hole runs along a vertical wall
+  const cx = h.x + h.w / 2, cy = h.y + h.h / 2;
+  const along = vertical ? h.h : h.w;
+  // Scorch mark.
+  const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, along * 0.75);
+  g.addColorStop(0, 'rgba(20,16,12,0.55)');
+  g.addColorStop(1, 'rgba(20,16,12,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(cx, cy, along * 0.75, 0, Math.PI * 2); ctx.fill();
+  // Plaster dust and chunks thrown out both ways.
+  for (let i = 0; i < 46; i++) {
+    const u = (r() - 0.5) * along * 1.1; // along the wall
+    const side = r() < 0.5 ? -1 : 1;
+    const v = side * (4 + Math.pow(r(), 1.6) * 46); // away from the wall
+    const x = vertical ? cx + v : cx + u, y = vertical ? cy + u : cy + v;
+    const s = 1.5 + r() * (i < 14 ? 6 : 3);
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(80,72,60,0.8)' : r() < 0.5 ? 'rgba(196,190,178,0.9)' : 'rgba(160,154,144,0.9)';
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(r() * Math.PI);
+    ctx.fillRect(-s / 2, -s / 2, s, s * (0.6 + r() * 0.8));
+    ctx.restore();
+  }
+  // Ragged plaster edges where the wall was torn.
+  ctx.fillStyle = '#8a867f';
+  for (const end of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const u = end * (along / 2 - r() * 7);
+      const v = (r() - 0.5) * 14;
+      const s = 3 + r() * 4;
+      const x = vertical ? cx + v : cx + u, y = vertical ? cy + u : cy + v;
+      ctx.fillRect(x - s / 2, y - s / 2, s, s);
+    }
+  }
 }
 
 /** Crates: wooden boxes with a frame, planks and a diagonal brace. Long ones become a row of crates. */
