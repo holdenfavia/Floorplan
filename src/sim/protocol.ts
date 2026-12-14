@@ -84,7 +84,7 @@ export interface Snapshot {
   thrown: Thrown[]; // grenades and gadgets you can see or hear, and every smoke cloud
   blasts: Blast[]; // explosions and flashes are always visible
   sounds: SoundEvent[]; // noises from the last half second that you're close enough to hear
-  pings: Ping[]; // enemies your team's motion sensors picked up
+  pings: Ping[]; // enemies your team's gadgets picked up (sensor pings are just a zone)
   roster: RosterEntry[]; // everyone in the match, for the scoreboard
   training?: TrainingView; // training range only: enemies left, clock, terminal labels
 }
