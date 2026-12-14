@@ -5,6 +5,7 @@ import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage } from './art';
 import { drawBeams, drawNight } from './nightart';
+import { drawInstructor, drawLessonPanel } from './instructor';
 import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
 import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
 import { GUN_GAME_ORDER, MODES, shownTeam } from '../sim/modes';
@@ -54,6 +55,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   drawPings(ctx, game.pings, game.time);
   // Terminal labels stay readable through the fog.
   for (const s of training?.stations ?? []) drawStationLabel(ctx, s, Math.hypot(s.x - viewer.x, s.y - viewer.y) < 70);
+  if (training?.instructor) drawInstructor(ctx, training.instructor, viewer, game.time);
   const locked = game.players.find((p) => p.id === lockedId && p.alive);
   if (viewer.alive && locked) drawLock(ctx, locked);
   if (viewer.alive) drawAim(ctx, game, viewer);
@@ -61,6 +63,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
 
   drawBlindness(ctx, viewer, v.w, v.h);
   drawHud(ctx, game, viewer, v, hint, training);
+  if (training?.instructor && viewer.alive) drawLessonPanel(ctx, training.instructor, viewer, v);
   ctx.restore();
 }
 
@@ -75,9 +78,12 @@ function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
   drawShotDecals(ctx, game.tracers, game.round);
   const now = performance.now(), dt = Math.min((now - lastDoorFrame) / 1000, 0.1);
   lastDoorFrame = now;
+  const plywood = game.map.plywood ?? [];
   for (const d of game.doors) {
     const a = shownDoorAngle(d, dt);
-    drawDoorArt(ctx, a === d.angle ? d : { ...d, angle: a, open: a !== 0 });
+    const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+    const ply = plywood.some((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h);
+    drawDoorArt(ctx, a === d.angle ? d : { ...d, angle: a, open: a !== 0 }, ply);
   }
   drawObjectiveFloor(ctx, game);
 }

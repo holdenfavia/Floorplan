@@ -28,6 +28,10 @@ export type GroundKind = 'grass' | 'mown' | 'path' | 'gravel' | 'concrete' | 'di
 export interface Ground extends Rect { kind: GroundKind }
 /** Words painted on the ground, e.g. "25 m" on the firing range. */
 export interface Label { x: number; y: number; text: string; size?: number }
+/** A wooden signpost: boards stacked on one post, each pointing somewhere ("Armory", arrow up-right).
+ *  dir is the compass way the arrow points: n, ne, e, se, s, sw, w, nw. */
+export type SignDir = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
+export interface Sign { x: number; y: number; boards: { text: string; dir: SignDir }[] }
 
 export interface MapDef {
   seed?: number; // generated maps: the same seed always makes the same house
@@ -43,6 +47,8 @@ export interface MapDef {
   ground?: Ground[]; // training range: grass, paths, gravel...
   entries?: { x: number; y: number }[]; // where Last Stand bots come in (default: anywhere round the map's edge)
   labels?: Label[];
+  signs?: Sign[]; // training range: signposts to each area
+  plywood?: Rect[]; // shoot houses (training range): plywood walls, doors and furniture on a dirt floor
   night?: boolean; // lights off: see night.ts
 }
 

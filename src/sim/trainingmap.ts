@@ -1,5 +1,5 @@
 import { generateHouse } from './housegen';
-import type { Block, BlockKind, DoorDef, Ground, Label, MapDef, Room, RoomType } from './map';
+import type { Block, BlockKind, DoorDef, Ground, Label, MapDef, Room, RoomType, Sign } from './map';
 import type { Rect } from './types';
 
 /**
@@ -10,8 +10,10 @@ import type { Rect } from './types';
  *   |  targets <- benches  |  +------------------------+
  *   |                      |  plaza
  *   +----------------------+  (spawn,    +---------------------------+
- *   park with trees           terminals) |  BIG RANDOM HOUSE           |
- *                                        +---------------------------+
+ *   +------------+ INSTRUCTOR terminals) |  BIG RANDOM HOUSE           |
+ *   | SHOOT HOUSE| (by the door)           |  (plywood, dirt floor)     |
+ *   +------------+                         +---------------------------+
+ *   park with trees
  *
  * The armory is drawn by hand below. The house comes from the normal house generator in "big" mode
  * and is dropped into the bottom right corner, so pressing "New house" just swaps that part.
@@ -30,11 +32,16 @@ export const ARMORY = { x: 2100, y: 180, w: 1200, h: 820 };
 /** The space the random house (with its small yard) is centred in. */
 export const HOUSE_AREA: Rect = { x: 1900, y: 1240, w: TRAINING_W - BORDER - 1900, h: TRAINING_H - BORDER - 1240 };
 
+/** The plywood shoot house next to the instructor: rooms with center-fed and corner-fed doors. */
+export const SHOOT_HOUSE = { x: 300, y: 1290, w: 800, h: 580 };
+/** Where the instructor stands, outside the shoot house's door. */
+export const INSTRUCTOR = { x: 1180, y: 1520 };
+
 /** A spot an enemy starts at. patrol: points it walks between, in order, then back to the start. */
 export interface Post { x: number; y: number; angle: number; patrol?: { x: number; y: number }[] }
 
 /** Range targets: where they stand, and the moving one's track. */
-export interface TargetSpot { x: number; y: number; patrol?: { x: number; y: number }[] }
+export interface TargetSpot { x: number; y: number; angle?: number; patrol?: { x: number; y: number }[] }
 
 export interface TrainingStation { x: number; y: number; action: TrainingAction }
 export type TrainingAction = 'armory' | 'house' | 'newhouse' | 'clear' | 'mix' | 'difficulty';
@@ -160,6 +167,81 @@ function buildArmory(blocks: Block[], doors: DoorDef[], rooms: Room[], indoor: R
   ];
 }
 
+// ------------------------------------------------------------------------------- the shoot house
+
+/**
+ * An army-style shoot house: plywood walls on a dirt floor, no furniture, built to practise entries.
+ *
+ *   0          300         560        800
+ *   +-----------+-----------+-----------+ 0
+ *   | A         | B         | C         |
+ *   | center-   | corner-   | center-   |
+ *   | fed       | fed       | fed       |
+ *   +---[]------+-------[]--+----[]-----+ 240
+ *   |              hallway              [] entry (east)
+ *   +-[]--------------+---------[]------+ 360
+ *   | D corner-fed    | E center-fed    |
+ *   +-----------------+-----------------+ 580
+ *
+ * A paper target stands in one hard corner of every room.
+ */
+function buildShootHouse(blocks: Block[], doors: DoorDef[], indoor: Rect[], plywood: Rect[], labels: Label[]): TargetSpot[] {
+  const { x: ox, y: oy, w: W, h: H } = SHOOT_HOUSE;
+  const b: Block[] = [], d: DoorDef[] = [];
+  line('h', 0, -T / 2, W + T / 2, [], b, d);
+  line('h', H, -T / 2, W + T / 2, [], b, d);
+  line('v', 0, T / 2, H - T / 2, [], b, d);
+  line('v', W, T / 2, H - T / 2, [[260, 340, 'door']], b, d);
+  line('h', 240, T / 2, W - T / 2, [[110, 190, 'door'], [462, 542, 'door'], [640, 720, 'door']], b, d);
+  line('h', 360, T / 2, W - T / 2, [[20, 100, 'door'], [560, 640, 'door']], b, d);
+  line('v', 300, T / 2, 240 - T / 2, [], b, d);
+  line('v', 560, T / 2, 240 - T / 2, [], b, d);
+  line('v', 400, 360 + T / 2, H - T / 2, [], b, d);
+  const shift = <R extends Rect>(r: R): R => ({ ...r, x: r.x + ox, y: r.y + oy });
+  blocks.push(...b.map(shift));
+  doors.push(...d.map(shift));
+  const area = { x: ox - T / 2, y: oy - T / 2, w: W + T, h: H + T };
+  indoor.push(area);
+  plywood.push(area);
+  // Room names painted on the dirt, the way a range crew sprays them.
+  const paint = (x: number, y: number, text: string, size = 15) => labels.push({ x: ox + x, y: oy + y, text, size });
+  paint(150, 110, 'A', 30); paint(150, 140, 'CENTER-FED');
+  paint(430, 110, 'B', 30); paint(430, 140, 'CORNER-FED');
+  paint(680, 110, 'C', 30); paint(680, 140, 'CENTER-FED');
+  paint(200, 470, 'D', 30); paint(200, 500, 'CORNER-FED');
+  paint(600, 470, 'E', 30); paint(600, 500, 'CENTER-FED');
+  labels.push({ x: ox + W / 2, y: oy - 34, text: 'SHOOT HOUSE', size: 26 });
+  // Paper targets in the hard corners (the corners beside each door that you can't see from outside).
+  const target = (x: number, y: number, doorX: number, doorY: number): TargetSpot =>
+    ({ x: ox + x, y: oy + y, angle: Math.atan2(doorY - y, doorX - x) });
+  return [
+    target(34, 206, 150, 240), // A: left of its door
+    target(334, 206, 502, 240), // B: the far side of a corner-fed door
+    target(766, 206, 680, 240), // C: right of its door
+    target(366, 394, 60, 360), // D: the far side of a corner-fed door
+    target(434, 394, 600, 360), // E: left of its door
+  ];
+}
+
+// ------------------------------------------------------------------------------- signposts
+
+/** Signposts at the paths' junctions. Each also gets a thin post block (you can't walk through it). */
+const SIGNS: Sign[] = [
+  { x: 1700, y: 1250, boards: [
+    { text: 'Firing range', dir: 'nw' }, { text: 'Armory', dir: 'ne' }, { text: 'House', dir: 'se' },
+    { text: 'Instructor', dir: 'sw' }, { text: 'Park', dir: 's' },
+  ] },
+  { x: 1310, y: 1380, boards: [
+    { text: 'Firing range', dir: 'n' }, { text: 'Shoot house', dir: 'w' }, { text: 'Plaza', dir: 'e' },
+  ] },
+  { x: 2370, y: 1150, boards: [
+    { text: 'Armory', dir: 'n' }, { text: 'Parking lot', dir: 'ne' }, { text: 'House', dir: 's' }, { text: 'Plaza', dir: 'w' },
+  ] },
+  { x: 1620, y: 1880, boards: [
+    { text: 'Plaza', dir: 'n' }, { text: 'Park', dir: 'w' },
+  ] },
+];
+
 // ------------------------------------------------------------------------------- the whole range
 
 export function buildTrainingRange(houseSeed: number): TrainingLayout {
@@ -168,6 +250,7 @@ export function buildTrainingRange(houseSeed: number): TrainingLayout {
   const rooms: Room[] = [];
   const indoor: Rect[] = [];
   const labels: Label[] = [];
+  const plywood: Rect[] = [];
   const W = TRAINING_W, H = TRAINING_H;
 
   // Map border: a tall fence.
@@ -189,6 +272,7 @@ export function buildTrainingRange(houseSeed: number): TrainingLayout {
     ground(1800, 1400, 1960, 1480, 'path'), // plaza to the house yard
     ground(3300, 30, 4076, 1180, 'gravel'), // parking lot east of the armory
     ground(3300, 360 + ARMORY.y, 3400, 440 + ARMORY.y, 'path'), // armory east door
+    ground(1100, 1550, 1360, 1630, 'path'), // plaza to the shoot house door
     ground(1500, 1560, 1580, 2620, 'path'), ground(400, 1900, 1580, 1980, 'path'), // park paths
   );
 
@@ -220,17 +304,16 @@ export function buildTrainingRange(houseSeed: number): TrainingLayout {
 
   // --- Park in the south west: trees, bushes and benches to practise moving between cover.
   const trees: [number, number, number][] = [
-    [200, 1400, 46], [420, 1520, 56], [760, 1420, 42], [1000, 1560, 52], [260, 1760, 50], [640, 1720, 60],
-    [1100, 1780, 44], [180, 2160, 54], [560, 2120, 46], [900, 2240, 58], [1260, 2120, 44], [380, 2420, 50], [1100, 2460, 48],
+    [200, 1400, 46], [230, 1760, 50], [180, 2160, 54], [560, 2120, 46], [900, 2240, 58], [1260, 2120, 44], [380, 2420, 50], [1100, 2460, 48],
     [2000, 140, 40], [1820, 420, 52], [1700, 800, 44], [1880, 980, 36], [1460, 640, 50],
   ];
   for (const [x, y, r] of trees) blocks.push(box(x - r / 2, y - r / 2, x + r / 2, y + r / 2, 'crate', 'tree'));
   const bushes: [number, number, number, number][] = [
-    [520, 1360, 120, 30], [860, 1640, 30, 110], [300, 2000, 140, 30], [760, 2020, 30, 120], [1180, 2300, 130, 30], [700, 2380, 30, 100],
+    [300, 2000, 140, 30], [760, 2020, 30, 120], [1180, 2300, 130, 30], [700, 2380, 30, 100],
     [1640, 1660, 120, 30], [1700, 2000, 30, 140], [1650, 2380, 140, 30],
   ];
   for (const [x, y, w, h] of bushes) blocks.push(box(x, y, x + w, y + h, 'low', 'bush'));
-  blocks.push(box(1330, 1920, 1380, 1960, 'low', 'park bench'), box(560, 1860, 640, 1890, 'low', 'park bench'));
+  blocks.push(box(1330, 1920, 1380, 1960, 'low', 'park bench'), box(560, 1990, 640, 2020, 'low', 'park bench'));
 
   // --- Between the armory and the house: sandbag positions.
   blocks.push(
@@ -249,8 +332,18 @@ export function buildTrainingRange(houseSeed: number): TrainingLayout {
   const armoryPosts = buildArmory(blocks, doors, rooms, indoor);
   labels.push({ x: ARMORY.x + 600, y: ARMORY.y + ARMORY.h + 60, text: 'ARMORY', size: 30 });
 
-  // --- The big random house.
-  const house = placeHouse(houseSeed, blocks, doors, rooms, indoor);
+  // --- The shoot house, with the instructor outside its door and a whiteboard beside him.
+  for (const t of buildShootHouse(blocks, doors, indoor, plywood, labels)) targets.push(t);
+  blocks.push(
+    box(INSTRUCTOR.x - 12, INSTRUCTOR.y - 12, INSTRUCTOR.x + 12, INSTRUCTOR.y + 12, 'low', 'instructor'),
+    box(INSTRUCTOR.x + 30, INSTRUCTOR.y - 50, INSTRUCTOR.x + 40, INSTRUCTOR.y + 30, 'low', 'whiteboard'),
+  );
+
+  // --- Signposts.
+  for (const s of SIGNS) blocks.push(box(s.x - 5, s.y - 5, s.x + 5, s.y + 5, 'low', 'signpost'));
+
+  // --- The big random house: built of plywood too, like a real training shoot house.
+  const house = placeHouse(houseSeed, blocks, doors, rooms, indoor, plywood);
   labels.push({ x: 1880, y: 1560, text: 'HOUSE', size: 26 });
 
   // --- Terminals: walk up and press E (or the door button).
@@ -269,13 +362,13 @@ export function buildTrainingRange(houseSeed: number): TrainingLayout {
     width: W, height: H,
     indoor, rooms: [...rooms, ...house.rooms], blocks, doors,
     spawns: [TRAINING_SPAWN, { x: 3900, y: 1150, angle: Math.PI }],
-    outdoor: 'grass', ground: g, labels,
+    outdoor: 'grass', ground: g, labels, signs: SIGNS, plywood,
   };
   return { map, armoryPosts, house: house.area, houseRooms: house.rooms, targets, stations };
 }
 
 /** Generates a big house and moves it into HOUSE_AREA. */
-function placeHouse(seed: number, blocks: Block[], doors: DoorDef[], rooms: Room[], indoor: Rect[]): { area: Rect; rooms: Room[] } {
+function placeHouse(seed: number, blocks: Block[], doors: DoorDef[], rooms: Room[], indoor: Rect[], plywood: Rect[]): { area: Rect; rooms: Room[] } {
   const h = generateHouse(seed, { big: true });
   const dx = Math.round(HOUSE_AREA.x + (HOUSE_AREA.w - h.width) / 2);
   const dy = Math.round(HOUSE_AREA.y + (HOUSE_AREA.h - h.height) / 2);
@@ -283,6 +376,7 @@ function placeHouse(seed: number, blocks: Block[], doors: DoorDef[], rooms: Room
   blocks.push(...h.blocks.map(shift));
   doors.push(...h.doors.map(shift));
   indoor.push(...h.indoor.map(shift));
+  plywood.push(...h.indoor.map(shift));
   void rooms;
   return { area: { x: dx, y: dy, w: h.width, h: h.height }, rooms: (h.rooms ?? []).map(shift) };
 }

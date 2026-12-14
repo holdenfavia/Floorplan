@@ -91,3 +91,22 @@ const run = (g: Game, secs: number, id: number, each?: (i: number) => any) => {
   ok(!inBotRange(b, { x: 0, y: 600 }), 'bot does not engage 600 south (off screen)');
   ok(!inBotRange(b, { x: 800, y: 0 }), 'bot does not engage 800 east (off screen)');
 }
+
+// The instructor: walk up, press E, he moves through his lessons and wraps around.
+{
+  const { g, tr, me } = setup();
+  const { INSTRUCTOR } = await import('../src/sim/trainingmap');
+  const { LESSONS } = await import('../src/sim/lessons');
+  me.x = INSTRUCTOR.x - 50; me.y = INSTRUCTOR.y + 10;
+  const press = () => { run(g, 0.05, me.id, (i) => ({ ...emptyInput(), interactPressed: i === 0, interactHeld: i === 0 })); run(g, 0.05, me.id); };
+  ok(tr.view().instructor?.lesson === -1, 'instructor waits until you talk to him');
+  press();
+  ok(tr.view().instructor?.lesson === 0, 'E at the instructor starts lesson 1');
+  for (let i = 1; i < LESSONS.length; i++) press();
+  ok(tr.view().instructor?.lesson === LESSONS.length - 1, `goes through all ${LESSONS.length} lessons`);
+  press();
+  ok(tr.view().instructor?.lesson === 0, 'starts over after the last lesson');
+  const L = buildTrainingRange(77);
+  ok(allReachable(L.map, [L.map.spawns[0], { x: INSTRUCTOR.x - 50, y: INSTRUCTOR.y + 10 }, ...(L.map.signs ?? []).map((s) => ({ x: s.x, y: s.y + 30 }))]), 'instructor and signposts can be walked to');
+  ok((L.map.plywood ?? []).length >= 2, 'shoot house and big house are plywood');
+}
