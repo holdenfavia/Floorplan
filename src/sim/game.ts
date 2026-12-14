@@ -1,7 +1,8 @@
 import { GHOST, GHOST_SEES_ALL } from './spectate';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
 import { cutHole, wallSpot, type Hole } from './breach';
-import { blocksSight, objectiveRooms, TEST_MAP, type DoorDef, type MapDef } from './map';
+import { WOOD, woodHealth, distToRect } from './wood';
+import { blocksSight, objectiveRooms, TEST_MAP, type Block, type DoorDef, type MapDef } from './map';
 import { COVER, CUSHION, cushionAcceleration, DOOR, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
@@ -231,6 +232,12 @@ export class Game {
   baseMap!: MapDef;
   /** Holes blown through walls this round, in order. Browsers get the list in every snapshot. */
   breaches: Hole[] = [];
+  /** Wooden cover's health, by block id (0 for blocks that aren't wood). See wood.ts. */
+  woodHp: number[] = [];
+  /** Health each wooden block started with, by block id. */
+  woodMax: number[] = [];
+  /** Wooden blocks shot or blown to pieces this round, by block id, in the order they broke. */
+  smashed: number[] = [];
   /** Goes up whenever walls change (new map, new hole), so drawings and bot paths know to update. */
   mapVersion = 0;
   readonly players: Player[] = [];
@@ -277,10 +284,19 @@ export class Game {
   /** Swaps in a different map. Doors go back to how the new map starts. */
   setMap(map: MapDef): void {
     this.baseMap = map;
-    this.map = { ...map, blocks: map.blocks.map((b) => ({ ...b })) };
-    this.breaches = [];
-    this.mapVersion++;
+    this.freshMap();
     this.doors = map.doors.map((d) => newDoor(d, map.blocks));
+  }
+
+  /** The map exactly as it was made: no holes, every table and crate whole. */
+  private freshMap(): void {
+    const base = this.baseMap;
+    this.map = { ...base, blocks: base.blocks.map((b, i) => ({ ...b, id: i })) };
+    this.woodMax = base.blocks.map(woodHealth);
+    this.woodHp = [...this.woodMax];
+    this.breaches = [];
+    this.smashed = [];
+    this.mapVersion++;
   }
 
   /** Blows a hole through the walls it touches (hard breaching). */
@@ -290,19 +306,65 @@ export class Game {
     this.mapVersion++;
   }
 
-  /** Puts every breached wall back the way the map started (a new round in the same house). */
+  /** Puts every breached wall and broken table back the way the map started (a new round in the same house). */
   repairWalls(): void {
-    if (!this.breaches.length) return;
-    this.map = { ...this.baseMap, blocks: this.baseMap.blocks.map((b) => ({ ...b })) };
-    this.breaches = [];
-    this.mapVersion++;
+    if (!this.breaches.length && !this.smashed.length && this.woodHp.every((h, i) => h === this.woodMax[i])) return;
+    this.freshMap();
   }
 
   /** Browsers: match the server's list of holes. */
   syncBreaches(holes: Hole[]): void {
     const same = (a: Hole, b: Hole) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && !a.outer === !b.outer;
-    if (holes.length < this.breaches.length || this.breaches.some((h, i) => !same(h, holes[i]))) this.repairWalls();
+    if (holes.length < this.breaches.length || this.breaches.some((h, i) => !same(h, holes[i]))) this.resyncMap(holes, this.smashed);
     for (let i = this.breaches.length; i < holes.length; i++) this.breach(holes[i]);
+  }
+
+  /** Browsers: match the server's wooden cover. `damaged` is [id, health, id, health...] for chipped
+   *  blocks still standing; `smashed` lists the broken ones in the order they broke. */
+  syncWood(damaged: number[], smashed: number[]): void {
+    if (smashed.length < this.smashed.length || this.smashed.some((id, i) => id !== smashed[i])) this.resyncMap(this.breaches, smashed);
+    for (let i = this.smashed.length; i < smashed.length; i++) this.smashWood(smashed[i]);
+    const hp = new Map<number, number>();
+    for (let i = 0; i + 1 < damaged.length; i += 2) hp.set(damaged[i], damaged[i + 1]);
+    this.woodMax.forEach((max, id) => {
+      if (max > 0 && this.woodHp[id] > 0) this.woodHp[id] = hp.get(id) ?? max;
+    });
+  }
+
+  /** Starts from the fresh map and applies these holes and broken blocks (browsers, when the server's list
+   *  doesn't follow on from ours, e.g. a new round). */
+  private resyncMap(holes: Hole[], smashed: number[]): void {
+    holes = [...holes]; smashed = [...smashed];
+    this.freshMap();
+    for (const h of holes) this.breach(h);
+    for (const id of smashed) this.smashWood(id);
+  }
+
+  /** Chips a wooden block. Breaks it at 0 health. */
+  damageWood(id: number, amount: number): void {
+    if (!(this.woodHp[id] > 0) || amount <= 0) return;
+    this.woodHp[id] = Math.max(0, this.woodHp[id] - amount);
+    if (this.woodHp[id] > 0) return;
+    this.smashWood(id);
+    const b = this.baseMap.blocks[id];
+    this.sound('splinter', b.x + b.w / 2, b.y + b.h / 2, -1);
+  }
+
+  /** The wooden block breaks: gone from the map, so you can walk, see and shoot through where it was. */
+  private smashWood(id: number): void {
+    this.woodHp[id] = 0;
+    if (!this.smashed.includes(id)) this.smashed.push(id);
+    const i = this.map.blocks.findIndex((b) => b.id === id);
+    if (i >= 0) this.map.blocks.splice(i, 1);
+    this.mapVersion++;
+  }
+
+  /** The wooden block (if any) that a bullet stopping at (x, y) hit. */
+  private woodAt(x: number, y: number): Block | null {
+    for (const b of this.map.blocks) {
+      if (b.id !== undefined && this.woodHp[b.id] > 0 && distToRect(x, y, b) < 1) return b;
+    }
+    return null;
   }
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
@@ -982,6 +1044,11 @@ export class Game {
     } else if (pellet < 2 && dist < w.maxRange - 1) this.sound('impact', tracer.x2, tracer.y2, shooter.id);
     // One in the Chamber: every bullet kills.
     if (victim) this.damage(victim, this.mode === 'chamber' ? 999 : damageAt(w, dist), shooter, w.id);
+    // Hit a wooden crate, or a table someone is crouched behind: chip it.
+    else if (!gadget && dist < w.maxRange - 1) {
+      const wood = this.woodAt(tracer.x2, tracer.y2);
+      if (wood) this.damageWood(wood.id!, damageAt(w, dist));
+    }
   }
 
   /** One in the Chamber, out of bullets: a short knife swing that kills whoever is right in front. */
@@ -1548,6 +1615,17 @@ export class Game {
     this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
     this.sound(t.kind === 'shaped' ? 'breach' : t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
     const owner = this.players.find((o) => o.id === t.owner) ?? null;
+    if (t.kind !== 'flash') {
+      // Wooden cover nearby splinters.
+      const spec = t.kind === 'frag' ? FRAG : { ...BREACH, killRadius: 20 };
+      for (const b of [...this.map.blocks]) {
+        if (b.id === undefined || !(this.woodHp[b.id] > 0)) continue;
+        const dist = distToRect(t.x, t.y, b);
+        if (dist > spec.radius) continue;
+        const f = dist <= spec.killRadius ? 1 : 1 - (dist - spec.killRadius) / (spec.radius - spec.killRadius);
+        this.damageWood(b.id, spec.maxDamage * f * WOOD.blastFactor);
+      }
+    }
     for (const o of this.players) {
       if (!o.alive) continue;
       const dist = Math.hypot(o.x - t.x, o.y - t.y);
@@ -1638,6 +1716,8 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     doors: game.doors.map((d) => Math.round(d.angle * 1000) / 1000),
     broken: game.doors.map((d) => d.broken),
     breaches: game.breaches,
+    wood: game.woodHp.flatMap((hp, id) => (hp > 0 && hp < game.woodMax[id] ? [id, Math.ceil(hp)] : [])),
+    smashed: game.smashed,
     locked: game.doors.map((d) => d.locked),
     mode: game.mode,
     objective: objectiveFor(game, viewer, eyes),

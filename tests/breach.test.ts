@@ -83,7 +83,7 @@ ok(!g2.thrown.some((t) => t.kind === 'breach') && c.gearLeft[1] === 2, 'outside 
 
 // Next round in the same house: walls are patched up again.
 g.startRound();
-ok(g.breaches.length === 0 && JSON.stringify(g.map.blocks) === JSON.stringify(map.blocks), 'a new round repairs the walls');
+ok(g.breaches.length === 0 && JSON.stringify(g.map.blocks) === JSON.stringify(map.blocks.map((b, i) => ({ ...b, id: i }))), 'a new round repairs the walls');
 client.syncBreaches(snapshotFor(g, a.id).breaches);
 ok(client.breaches.length === 0 && client.map.blocks.length === map.blocks.length, 'and browsers repair them too');
 ok(HOLE.width > PLAYER.radius * 2 + 10, 'holes are wide enough to walk through');
