@@ -108,21 +108,26 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
 // ---------------------------------------------------------------- the baked map
 
 interface Tile { x: number; y: number; w: number; h: number; scale: number; canvas: HTMLCanvasElement } // x..h in world units
-let baked: { base: MapDef; map: MapDef; holes: Rect[]; tiles: Tile[] } | null = null;
+let baked: { base: MapDef; map: MapDef; holes: Rect[]; smashed: number[]; tiles: Tile[] } | null = null;
 
 /** Draws the floors, walls, crates and counters (everything except doors).
- *  base is the map as it was made; map is the same with breached holes cut out of its walls, and `holes` lists them.
- *  When a hole is added, only the tiles around it are redrawn. */
-export function drawMapArt(ctx: Ctx, base: MapDef, map: MapDef = base, holes: Rect[] = []): void {
-  if (!baked || baked.base !== base || holes.length < baked.holes.length || !sameStart(baked.holes, holes)) {
-    baked = { base, map, holes: [...holes], tiles: bakeMap(map, holes) };
-  } else if (holes.length > baked.holes.length || baked.map !== map) {
-    const fresh = holes.slice(baked.holes.length);
+ *  base is the map as it was made; map is the same with breached holes cut out of its walls and broken
+ *  wooden cover taken away. `holes` lists the holes, `smashed` the broken tables and crates (by block id).
+ *  When one is added, only the tiles around it are redrawn. */
+export function drawMapArt(ctx: Ctx, base: MapDef, map: MapDef = base, holes: Rect[] = [], smashed: number[] = []): void {
+  const debris = () => smashed.map((id) => ({ b: base.blocks[id], id })).filter((d) => d.b);
+  if (!baked || baked.base !== base || holes.length < baked.holes.length || !sameStart(baked.holes, holes)
+    || smashed.length < baked.smashed.length || baked.smashed.some((id, i) => smashed[i] !== id)) {
+    baked = { base, map, holes: [...holes], smashed: [...smashed], tiles: bakeMap(map, holes, debris()) };
+  } else if (holes.length > baked.holes.length || smashed.length > baked.smashed.length || baked.map !== map) {
+    const fresh: Rect[] = [...holes.slice(baked.holes.length), ...smashed.slice(baked.smashed.length).map((id) => base.blocks[id]).filter(Boolean)];
     baked.map = map;
     baked.holes = [...holes];
+    baked.smashed = [...smashed];
+    const d = debris();
     for (const t of baked.tiles) {
       if (!fresh.some((h) => h.x - 60 < t.x + t.w && t.x < h.x + h.w + 60 && h.y - 60 < t.y + t.h && t.y < h.y + h.h + 60)) continue;
-      paintTile(t, map, holes);
+      paintTile(t, map, holes, d);
     }
   }
   for (const t of baked.tiles) ctx.drawImage(t.canvas, t.x, t.y, t.w, t.h);
@@ -130,7 +135,9 @@ export function drawMapArt(ctx: Ctx, base: MapDef, map: MapDef = base, holes: Re
 
 const sameStart = (a: Rect[], b: Rect[]) => a.every((h, i) => b[i] && h.x === b[i].x && h.y === b[i].y && h.w === b[i].w && h.h === b[i].h);
 
-function bakeMap(map: MapDef, holes: Rect[]): Tile[] {
+type Debris = { b: Block; id: number }[];
+
+function bakeMap(map: MapDef, holes: Rect[], debris: Debris): Tile[] {
   const scale = Math.min(BAKE_SCALE, Math.sqrt(BAKE_BUDGET / (map.width * map.height)));
   const step = BAKE_TILE / scale; // tile size in world units
   const tiles: Tile[] = [];
@@ -139,23 +146,23 @@ function bakeMap(map: MapDef, holes: Rect[]): Tile[] {
       const w = Math.min(step, map.width - x), h = Math.min(step, map.height - y);
       const [canvas] = makeCanvas(w * scale, h * scale);
       const t = { x, y, w, h, scale, canvas };
-      paintTile(t, map, holes);
+      paintTile(t, map, holes, debris);
       tiles.push(t);
     }
   }
   return tiles;
 }
 
-function paintTile(t: Tile, map: MapDef, holes: Rect[]): void {
+function paintTile(t: Tile, map: MapDef, holes: Rect[], debris: Debris): void {
   const ctx = t.canvas.getContext('2d')!;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, t.canvas.width, t.canvas.height);
   ctx.scale(t.scale, t.scale);
   ctx.translate(-t.x, -t.y);
-  paintMap(ctx, map, holes);
+  paintMap(ctx, map, holes, debris);
 }
 
-function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = []): void {
+function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = [], debris: Debris = []): void {
   if (map.outdoor === 'grass') drawGrassland(ctx, map);
   else if (!drawEnvGround(ctx, map)) drawYard(ctx, map);
   for (const r of map.indoor) {
@@ -176,10 +183,19 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = []): void {
 
   // Blown-open walls: scorch and plaster on the floor, under everything that's still standing.
   holes.forEach((h, i) => drawBreachRubble(ctx, h, i));
+  // Tables and crates shot to pieces: splinters and planks where they stood.
+  for (const d of debris) {
+    const mx = d.b.x + d.b.w / 2, my = d.b.y + d.b.h / 2;
+    const room = map.rooms?.find((r) => r.type !== 'rug' && mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h);
+    drawWoodDebris(ctx, d.b, d.id, room);
+  }
 
   // Shadows first, so every block sits on top of every shadow.
   for (const b of map.blocks) if (b.kind !== 'window') drawBlockShadow(ctx, b);
-  map.blocks.forEach((b, i) => {
+  // Each block's look is seeded by where it was in the map as made (its id), so it doesn't change
+  // when another block breaks and the list shifts.
+  map.blocks.forEach((b, j) => {
+    const i = b.id ?? j;
     if (drawPropArt(ctx, b, i) || drawNamedBlock(ctx, b, i)) return;
     if (b.kind === 'window') drawWindow(ctx, b);
     else if (b.kind === 'crate') drawCrate(ctx, b, i);
@@ -187,7 +203,7 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = []): void {
     else drawWall(ctx, b, i);
   });
   // Trees last: their leaves hang over everything around them.
-  map.blocks.forEach((b, i) => { if (b.name === 'tree') drawTree(ctx, b, i); else if (b.name === 'palm') drawPalm(ctx, b, i); });
+  map.blocks.forEach((b, j) => { const i = b.id ?? j; if (b.name === 'tree') drawTree(ctx, b, i); else if (b.name === 'palm') drawPalm(ctx, b, i); });
   for (const l of map.labels ?? []) drawGroundLabel(ctx, l);
 }
 
@@ -959,6 +975,109 @@ function drawBreachRubble(ctx: Ctx, h: Rect, seed: number) {
       ctx.fillRect(x - s / 2, y - s / 2, s, s);
     }
   }
+}
+
+// ---------------------------------------------------------------- destructible wood (sim/wood.ts)
+
+const WOOD_TONES = ['#8a6840', '#7a5a36', '#9c7a4c', '#6b4c2c', '#b0905e'];
+
+/** A table or crate that got shot to pieces: a scatter of broken planks and splinters on the floor
+ *  where it stood, with a little spilling out round it. Walkable, see-through, shoot-through. */
+function drawWoodDebris(ctx: Ctx, b: Rect, seed: number, room?: Rect) {
+  const r = rng(7717 + seed * 97);
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  ctx.save();
+  if (room) { ctx.beginPath(); ctx.rect(room.x - 2, room.y - 2, room.w + 4, room.h + 4); ctx.clip(); } // splinters stay in the room
+  // Dust left on the floor.
+  const reach = Math.max(b.w, b.h) * 0.6 + 8;
+  const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, reach);
+  g.addColorStop(0, 'rgba(70,52,32,0.35)');
+  g.addColorStop(1, 'rgba(70,52,32,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(cx, cy, reach, 0, Math.PI * 2); ctx.fill();
+  // Broken planks: lying roughly where the thing stood, at all angles.
+  const along = Math.max(b.w, b.h), area = b.w * b.h;
+  const planks = Math.max(5, Math.min(18, Math.round(area / 380)));
+  for (let i = 0; i < planks; i++) {
+    const x = b.x + r() * b.w + (r() - 0.5) * 10, y = b.y + r() * b.h + (r() - 0.5) * 10;
+    const len = Math.min(along, 10 + r() * along * 0.45), wid = 3 + r() * 4;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(r() * Math.PI);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(-len / 2 + 1.5, -wid / 2 + 1.5, len, wid);
+    ctx.fillStyle = WOOD_TONES[Math.floor(r() * WOOD_TONES.length)];
+    // Jagged broken ends.
+    ctx.beginPath();
+    ctx.moveTo(-len / 2, -wid / 2);
+    ctx.lineTo(len / 2 - r() * 4, -wid / 2);
+    ctx.lineTo(len / 2, (r() - 0.5) * wid);
+    ctx.lineTo(len / 2 - r() * 4, wid / 2);
+    ctx.lineTo(-len / 2 + r() * 3, wid / 2);
+    ctx.lineTo(-len / 2 - 2, (r() - 0.5) * wid);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(40,24,10,0.45)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath(); ctx.moveTo(-len / 2 + 2, 0); ctx.lineTo(len / 2 - 3, 0); ctx.stroke();
+    ctx.restore();
+  }
+  // Splinters and chips, sprayed a bit further.
+  for (let i = 0; i < planks * 4; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * reach;
+    const x = cx + Math.cos(a) * d * (b.w / along + 0.3), y = cy + Math.sin(a) * d * (b.h / along + 0.3);
+    ctx.fillStyle = r() < 0.4 ? '#c9a878' : WOOD_TONES[Math.floor(r() * WOOD_TONES.length)];
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(r() * Math.PI);
+    ctx.fillRect(-2.5, -0.7, 2 + r() * 5, 1.4);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/** Damage drawn on top of a chipped table or crate, worse as it loses health (`hurt` 0..1):
+ *  pale gouges where splinters flew off, then cracks, then dark holes right through. */
+export function drawWoodDamage(ctx: Ctx, b: Rect, seed: number, hurt: number) {
+  if (hurt <= 0.02) return;
+  const r = rng(3301 + seed * 61);
+  const pad = 2;
+  const px = () => b.x + pad + r() * Math.max(1, b.w - pad * 2), py = () => b.y + pad + r() * Math.max(1, b.h - pad * 2);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();
+  // Bullet holes: a dark hole with a streak of raw pale wood torn up along the grain.
+  const grain = b.w >= b.h ? 0 : Math.PI / 2;
+  const gouges = Math.round(2 + hurt * Math.min(16, (b.w * b.h) / 250));
+  for (let i = 0; i < gouges; i++) {
+    const x = px(), y = py(), len = 2.5 + r() * 4;
+    ctx.fillStyle = 'rgba(206,176,128,0.75)';
+    ctx.beginPath(); ctx.ellipse(x + (r() - 0.5) * 2, y, len, 1 + r() * 0.8, grain + (r() - 0.5) * 0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(22,13,6,0.92)';
+    ctx.beginPath(); ctx.arc(x, y, 1 + r() * 0.7, 0, Math.PI * 2); ctx.fill();
+  }
+  // Cracks running along the grain.
+  if (hurt > 0.35) {
+    ctx.strokeStyle = 'rgba(30,18,8,0.8)';
+    ctx.lineWidth = 1.1;
+    const n = Math.round(1 + (hurt - 0.35) * 8);
+    for (let i = 0; i < n; i++) crack(ctx, px(), py(), Math.min(b.w, b.h) * (0.5 + r() * 0.6) + 6, r);
+  }
+  // Nearly gone: dark holes where chunks are missing.
+  if (hurt > 0.65) {
+    const n = Math.round(1 + (hurt - 0.65) * 10);
+    for (let i = 0; i < n; i++) {
+      const x = px(), y = py(), s = 3 + r() * Math.min(10, Math.min(b.w, b.h) * 0.3);
+      ctx.fillStyle = 'rgba(18,12,8,0.85)';
+      ctx.beginPath();
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2, d = s * (0.55 + r() * 0.6);
+        if (k === 0) ctx.moveTo(x + Math.cos(a) * d, y + Math.sin(a) * d); else ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 }
 
 /** Crates: wooden boxes with a frame, planks and a diagonal brace. Long ones become a row of crates. */

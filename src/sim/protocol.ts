@@ -68,6 +68,8 @@ export interface Snapshot {
   doors: number[]; // how far each door has swung, in radians (0 = shut)
   broken: boolean[]; // blown off by a breaching charge?
   breaches: Rect[]; // holes blown through inside walls this round, in order
+  wood?: number[]; // chipped wooden cover still standing: [block id, health, block id, health...]
+  smashed?: number[]; // wooden cover broken this round, by block id, in the order it broke
   locked: boolean[]; // barricaded?
   mode: ModeId;
   objective: Objective; // bomb sites, the bomb, the hostage, the round clock...
