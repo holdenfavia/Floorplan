@@ -44,6 +44,8 @@ export interface Player {
   instability: number; // 0 = settled, 1 = wildly inaccurate
   recoil: number; // extra sideways angle from recoil
   hitFlash: number;
+  fallAngle: number; // which way you fell when you went down: away from whatever got you
+  diedAt: number; // game time you went down, for the falling animation
   gear: Gear; // [grenade, gadget]
   nextGear: Gear; // what you picked; you get it the next time you spawn
   gearLeft: number[]; // how many of each you still have this round
@@ -879,7 +881,7 @@ export class Game {
     if (best) this.damage(best, CHAMBER.knifeDamage, p, 'knife');
   }
 
-  private damage(p: Player, amount: number, attacker: Player | null = null, weapon = ''): void {
+  private damage(p: Player, amount: number, attacker: Player | null = null, weapon = '', from?: { x: number; y: number }): void {
     if (!p.alive) return; // e.g. several shotgun pellets hitting someone already down
     if (this.time < p.protectedUntil) return; // just respawned
     p.health -= amount;
@@ -888,6 +890,10 @@ export class Game {
     if (p.health > 0) return;
     p.health = 0;
     p.alive = false;
+    // Knocked over away from the shot or blast; with no source (e.g. the bomb's own owner) fall backwards.
+    const src = from ?? (attacker && attacker !== p ? attacker : null);
+    p.fallAngle = src && (src.x !== p.x || src.y !== p.y) ? Math.atan2(p.y - src.y, p.x - src.x) : p.aim + Math.PI;
+    p.diedAt = this.time;
     p.action = '';
     this.onKill(p, attacker, weapon);
     this.checkRoundOver();
@@ -1103,7 +1109,7 @@ export class Game {
       this.endRound(o.attackers, `The bomb went off. ${TEAM_NAMES[o.attackers]} wins the round`);
       for (const p of this.players) {
         const d = Math.hypot(p.x - b.x, p.y - b.y);
-        if (d < BOMB.radius && this.clearLine(b.x, b.y, p.x, p.y, false)) this.damage(p, 200 * (1 - d / BOMB.radius) + 40);
+        if (d < BOMB.radius && this.clearLine(b.x, b.y, p.x, p.y, false)) this.damage(p, 200 * (1 - d / BOMB.radius) + 40, null, '', b);
       }
       return;
     }
@@ -1394,7 +1400,7 @@ export class Game {
       if (dist > spec.radius || !this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
       const f = dist <= spec.killRadius ? 1 : 1 - (dist - spec.killRadius) / (spec.radius - spec.killRadius);
       if (t.kind === 'breach') o.blind = Math.max(o.blind, BREACH.stun * f + 0.3);
-      this.damage(o, spec.maxDamage * f, owner, t.kind);
+      this.damage(o, spec.maxDamage * f, owner, t.kind, t);
     }
   }
 
@@ -1410,7 +1416,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     health: PLAYER.maxHealth, alive: true, steady: false, cushion: CUSHION.default,
     loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
-    instability: 0, recoil: 0, hitFlash: 0,
+    instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9,
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
     nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
     respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, escorting: false,

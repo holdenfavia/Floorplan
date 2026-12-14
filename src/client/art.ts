@@ -14,10 +14,6 @@ import { WEAPONS, type WeaponId } from '../sim/weapons';
  *  (bakeMap) and then copied to the screen every frame, which keeps drawing cheap. */
 
 const TEAM_ACCENT = ['#4d8cff', '#ff8c33']; // bright team colours: armbands, rings, names
-const TEAM_VEST = ['#34465f', '#6b5438']; // plate carrier: navy for Blue, coyote brown for Orange
-const TEAM_HELMET = ['#2c3a4c', '#5a4a33'];
-const SLEEVE = '#3a3d38';
-const GLOVE = '#1d1e1c';
 const GUN = '#18191b';
 const GUN_LIGHT = '#34363a';
 const LIGHT = { x: 5, y: 7 }; // shadow offset: light comes from the top left
@@ -1125,14 +1121,84 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
 
 // ---------------------------------------------------------------- players
 
-/** A top-down operator: helmet, shoulders in a plate carrier, arms holding the gun.
- *  `weapon` is the gun in their hands. */
-export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId): void {
+/** How each team's operators look. Blue is a SWAT entry team (navy uniform, black armour, high-cut
+ *  helmet with a face visor, blue shoulder guards). Orange is light recon (ball cap and headset,
+ *  chest rig, rolled sleeves with bare forearms, rifle sling). */
+interface Kit {
+  sleeve: string; skin: string | null; glove: string; boot: string; vest: string; head: 'swat' | 'cap'; hat: string; outline: number;
+}
+const KITS: Kit[] = [
+  { sleeve: '#26303f', skin: null, glove: '#121314', boot: '#101112', vest: '#1c1f24', head: 'swat', hat: '#1b1e22', outline: 1 },
+  { sleeve: '#5a5f4e', skin: '#b98a68', glove: '#2b2a27', boot: '#3a3128', vest: '#6e5f45', head: 'cap', hat: '#6a5a40', outline: 0 },
+];
+const OUTLINE = '#0b0c0d';
+
+/** Per-player animation memory on this screen: how far they've walked (for the step cycle)
+ *  and when they last fired (for the recoil kick). */
+const anim = new Map<number, { x: number; y: number; dist: number; shots: number; kickAt: number; now: number }>();
+const STRIDE = 34; // units walked per full step cycle (left + right foot)
+const KICK_TIME = 0.13;
+
+function animFor(p: Player, now: number) {
+  let a = anim.get(p.id);
+  if (!a) { a = { x: p.x, y: p.y, dist: 0, shots: p.shots, kickAt: -9, now }; anim.set(p.id, a); }
+  if (now !== a.now) {
+    const d = Math.hypot(p.x - a.x, p.y - a.y);
+    if (d < 60) a.dist += d; // a bigger jump is a respawn, not a step
+    a.x = p.x; a.y = p.y;
+    if (p.shots > a.shots) a.kickAt = now;
+    a.shots = p.shots;
+    a.now = now;
+  }
+  if (p.shots < a.shots) a.shots = p.shots; // reset on respawn
+  return a;
+}
+
+/** Elbow position for an arm from shoulder (sx, sy) to hand (hx, hy); bend = which side the elbow goes. */
+function elbow(sx: number, sy: number, hx: number, hy: number, l1: number, l2: number, bend: number): [number, number] {
+  const dx = hx - sx, dy = hy - sy;
+  const d = Math.max(0.01, Math.min(Math.hypot(dx, dy), l1 + l2 - 0.01));
+  const ang = Math.atan2(dy, dx);
+  const A = Math.acos(Math.max(-1, Math.min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d))));
+  return [sx + Math.cos(ang + bend * A) * l1, sy + Math.sin(ang + bend * A) * l1];
+}
+
+/** A two-jointed arm (upper arm, forearm, glove). Player space, facing +x. */
+function arm(ctx: Ctx, kit: Kit, sx: number, sy: number, hx: number, hy: number, bend: number) {
+  const [ex, ey] = elbow(sx, sy, hx, hy, 7.5, 8.5, bend);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (kit.outline) {
+    ctx.strokeStyle = OUTLINE; ctx.lineWidth = 5.2 + kit.outline * 2;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+  }
+  ctx.strokeStyle = kit.sleeve; ctx.lineWidth = 5.2;
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+  ctx.strokeStyle = kit.skin ?? kit.sleeve; ctx.lineWidth = kit.skin ? 4 : 4.6;
+  ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+  if (kit.skin) { // rolled-up sleeve at the elbow
+    ctx.strokeStyle = kit.sleeve; ctx.lineWidth = 5.6;
+    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex + (hx - ex) * 0.15, ey + (hy - ey) * 0.15); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.moveTo(sx, sy - 1); ctx.lineTo(ex, ey - 1); ctx.stroke();
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  ctx.fillStyle = kit.glove;
+  ctx.beginPath(); ctx.arc(hx, hy, 2.6, 0, Math.PI * 2); ctx.fill();
+}
+
+/** A top-down operator, animated: feet step while walking, shoulders sway, chest breathes,
+ *  the gun kicks back on each shot, the support hand swaps the magazine on reloads, the gun
+ *  comes up from low on a weapon swap, and the head drops onto the stock when steadying.
+ *  `weapon` is the gun in their hands, `now` the game time. */
+export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): void {
   const r = PLAYER.radius;
   const team = p.team % TEAM_ACCENT.length;
   if (p.bot === 'target') { drawPaperTarget(ctx, p); return; }
-  if (!p.alive) { drawBody(ctx, p, team); return; }
+  if (!p.alive) { drawBody(ctx, p, team, now); return; }
+  const kit = KITS[team];
   const a = p.aim + p.recoil;
+  const st = animFor(p, now);
+  const w = WEAPONS[weapon];
 
   // Team ring on the ground and a soft shadow.
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -1143,41 +1209,156 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId): void {
   ctx.beginPath(); ctx.arc(p.x, p.y, r + 3, 0, Math.PI * 2); ctx.stroke();
   ctx.globalAlpha = 1;
 
+  // Animation inputs.
+  const speed = Math.min(1, Math.hypot(p.vx, p.vy) / PLAYER.moveSpeed);
+  const phase = (st.dist / STRIDE) * Math.PI * 2;
+  const stride = Math.sin(phase) * Math.min(1, speed * 1.6);
+  const kick = Math.max(0, 1 - (now - st.kickAt) / KICK_TIME);
+  const breath = 0.5 + 0.5 * Math.sin(now * 2.4 + p.id);
+  const steady = p.steady;
+  const sway = (team === 1 ? 0.08 : 0.045) * stride;
+  const reloading = p.reloadLeft > 0 && p.reloadTotal > 0;
+  const reloadT = reloading ? 1 - p.reloadLeft / p.reloadTotal : 0;
+  const equipT = p.equipLeft > 0 ? 1 - p.equipLeft / Math.max(w.equipTime, 0.01) : 1;
+  const raise = 1 - (1 - equipT) * (1 - equipT); // gun comes up fast, then settles
+
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(a);
-  drawGun(ctx, weapon);
-  // Arms: right hand on the grip, left hand forward on the handguard (both on the grip for pistols).
+
+  // Feet: one steps forward while the other pushes back.
+  const fx = stride * (steady ? 7 : 11);
+  for (const [sx, sy] of [[fx + 1.5, -6.5], [-fx - 0.5, 6.5]]) {
+    if (kit.outline) {
+      ctx.fillStyle = OUTLINE;
+      ctx.beginPath(); ctx.ellipse(sx, sy, 6 + kit.outline, 3.3 + kit.outline, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = kit.boot;
+    ctx.beginPath(); ctx.ellipse(sx, sy, 6, 3.3, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.beginPath(); ctx.ellipse(sx + 2.4, sy - 0.8, 2.2, 1.2, 0, 0, Math.PI * 2); ctx.fill();
+  }
+
+  ctx.save();
+  ctx.rotate(sway + (steady ? 0.1 : 0));
+  ctx.translate(-kick * 1.3, 0);
+  ctx.scale(1, 1 + breath * 0.025);
+
+  // Torso and kit.
+  if (kit.outline) {
+    roundRect(ctx, -7 - kit.outline, -12.5 - kit.outline, 13 + kit.outline * 2, 25 + kit.outline * 2, 6.5 + kit.outline);
+    ctx.fillStyle = OUTLINE; ctx.fill();
+  }
+  roundRect(ctx, -7, -12.5, 13, 25, 6.5);
+  ctx.fillStyle = kit.sleeve; ctx.fill();
+  if (kit.head === 'swat') {
+    roundRect(ctx, -6.5, -10, 12.5, 20, 3);
+    ctx.fillStyle = kit.vest; ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    ctx.fillRect(-2, -9, 6, 18);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; // mag pouches on the front
+    ctx.fillRect(2, -7, 2.8, 3.6); ctx.fillRect(2, -2, 2.8, 3.6); ctx.fillRect(2, 3, 2.8, 3.6);
+    ctx.fillStyle = TEAM_ACCENT[team]; // shoulder guards and a back panel
+    roundRect(ctx, -4, -13, 8, 4.2, 2); ctx.fill();
+    roundRect(ctx, -4, 8.8, 8, 4.2, 2); ctx.fill();
+    roundRect(ctx, -7.4, -5, 2.6, 10, 1); ctx.fill();
+  } else {
+    roundRect(ctx, -3.5, -8.5, 9, 17, 2.5);
+    ctx.fillStyle = kit.vest; ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    for (const yy of [-7, -2.5, 2]) ctx.fillRect(1.5, yy, 3.2, 3.6);
+    ctx.fillStyle = TEAM_ACCENT[team]; // armbands
+    ctx.fillRect(-5.5, -12.5, 4, 2.5); ctx.fillRect(-5.5, 10, 4, 2.5);
+    ctx.strokeStyle = '#1e1f1b'; ctx.lineWidth = 1.3; // rifle sling across the chest
+    ctx.beginPath(); ctx.moveTo(-6, -10.5); ctx.lineTo(5, 10); ctx.stroke();
+  }
+
+  // The gun, with its pose for recoil, reloads and weapon swaps.
   const [grip, front] = HANDS[weapon] ?? HANDS.carbine;
-  limb(ctx, -1, 11, grip, 2.5);
-  limb(ctx, -1, -11, front, grip === front ? 0.5 : -1);
-  // Torso: shoulders and plate carrier.
-  roundRect(ctx, -8, -r + 1, 15, (r - 1) * 2, 7);
-  ctx.fillStyle = SLEEVE;
-  ctx.fill();
-  roundRect(ctx, -6.5, -9, 12, 18, 3);
-  ctx.fillStyle = TEAM_VEST[team];
-  ctx.fill();
-  // Pouches on the carrier.
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.fillRect(1.5, -7, 3, 4); ctx.fillRect(1.5, -2, 3, 4); ctx.fillRect(1.5, 3, 3, 4);
-  // Team armbands on both shoulders.
-  ctx.fillStyle = TEAM_ACCENT[team];
-  ctx.fillRect(-3, -r + 1, 5, 3);
-  ctx.fillRect(-3, r - 4, 5, 3);
-  // Helmet with a highlight and a team stripe.
-  ctx.fillStyle = TEAM_HELMET[team];
-  ctx.beginPath(); ctx.arc(-0.5, 0, 7.2, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.beginPath(); ctx.arc(-2, -2, 3.5, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = TEAM_ACCENT[team];
-  ctx.fillRect(-6, -1, 5, 2);
-  // Night-vision mount at the front of the helmet.
-  ctx.fillStyle = '#111';
-  ctx.fillRect(5, -1.5, 2.5, 3);
+  const pistol = grip === front;
+  let gx = steady ? 1 : 0, gr = 0;
+  const gy = 0;
+  gx -= kick * 2.4;
+  if (reloading) {
+    const tilt = Math.min(1, reloadT * 6, (1 - reloadT) * 6); // tilt in, hold, tilt back
+    gr -= 0.4 * tilt; gx -= 3 * tilt;
+  }
+  gr += (1 - raise) * 1.0; gx -= (1 - raise) * 7; // swapping: gun swings up from low on the right
+  ctx.save();
+  ctx.translate(gx, gy); ctx.rotate(gr);
+  drawGun(ctx, weapon);
+  ctx.restore();
+  const G = (lx: number, ly: number): [number, number] =>
+    [gx + lx * Math.cos(gr) - ly * Math.sin(gr), gy + lx * Math.sin(gr) + ly * Math.cos(gr)];
+  const gripHand = G(grip, 2.5);
+  let frontHand = G(front, pistol ? 0.5 : -1);
+  let mag: [number, number] | null = null;
+  if (reloading) {
+    // Support hand: to the gun, down to a pouch for a fresh mag (or shell), and back.
+    const well = G(pistol ? grip : Math.min(grip + 4, front - 2), -3);
+    const pouch: [number, number] = [2, -6.5];
+    const shells = w.reloadStyle === 'shells';
+    const t = shells ? (reloadT * 2) % 1 : reloadT;
+    const lerp = (p0: [number, number], p1: [number, number], k: number): [number, number] =>
+      [p0[0] + (p1[0] - p0[0]) * k, p0[1] + (p1[1] - p0[1]) * k];
+    if (t < 0.25) frontHand = lerp(frontHand, well, t / 0.25);
+    else if (t < 0.5) { frontHand = lerp(well, pouch, (t - 0.25) / 0.25); }
+    else if (t < 0.8) { frontHand = lerp(pouch, well, (t - 0.5) / 0.3); mag = frontHand; }
+    else frontHand = lerp(well, G(front, -1), (t - 0.8) / 0.2);
+  }
+  if (raise < 0.6) frontHand = [3, -7]; // off-hand waits at the chest while the gun comes up
+  arm(ctx, kit, 3, 9.5, gripHand[0], gripHand[1], 1);
+  arm(ctx, kit, 3, -9.5, frontHand[0], frontHand[1], -1);
+  if (mag) {
+    ctx.fillStyle = '#2a2b2e';
+    ctx.fillRect(mag[0] - 1.5, mag[1] - 5.5, 3, 5.5);
+    ctx.fillStyle = kit.glove;
+    ctx.beginPath(); ctx.arc(mag[0], mag[1], 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Head: drops onto the stock when steadying; recon turns their head into the aim.
+  ctx.save();
+  ctx.translate(steady ? 2 : 0.5, steady ? 1.5 : 0);
+  if (team === 1) ctx.rotate((steady ? 0.2 : 0) - sway);
+  if (kit.head === 'swat') {
+    ctx.fillStyle = OUTLINE;
+    ctx.beginPath(); ctx.arc(0, 0, 6.8 + kit.outline, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = kit.hat;
+    ctx.beginPath(); ctx.arc(0, 0, 6.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.13)';
+    ctx.beginPath(); ctx.arc(-1.3, -1.6, 3.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#34373b'; // ear cups
+    roundRect(ctx, -2.5, -8.2, 5, 3, 1.2); ctx.fill();
+    roundRect(ctx, -2.5, 5.2, 5, 3, 1.2); ctx.fill();
+    ctx.fillStyle = TEAM_ACCENT[team]; // team stripe
+    roundRect(ctx, -5.5, -1.1, 6, 2.2, 1); ctx.fill();
+    ctx.strokeStyle = 'rgba(170,200,230,0.55)'; // face visor
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0, 0, 6.6, -0.9, 0.9); ctx.stroke();
+  } else {
+    ctx.fillStyle = '#4b3a2b'; // hair showing at the back
+    ctx.beginPath(); ctx.arc(-0.6, 0, 6.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = kit.hat;
+    ctx.beginPath(); ctx.arc(0, 0, 5.9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath(); ctx.arc(-1.5, -1.6, 2.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1f2224'; // brim
+    ctx.beginPath(); ctx.ellipse(5.2, 0, 4.4, 4.8, 0, -Math.PI / 2, Math.PI / 2); ctx.fill();
+    ctx.fillStyle = '#1a1a1a'; // headset
+    roundRect(ctx, -2.5, -8, 4.5, 3, 1.2); ctx.fill();
+    roundRect(ctx, -2.5, 5, 4.5, 3, 1.2); ctx.fill();
+    ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(-0.3, 0, 6.6, -Math.PI * 0.6, Math.PI * 0.6, true); ctx.stroke();
+    ctx.fillStyle = TEAM_ACCENT[team];
+    ctx.beginPath(); ctx.arc(-0.5, 0, 1.3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  if (team === 1) { // light catching the side that faces the gun
+    ctx.strokeStyle = 'rgba(255,236,200,0.3)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(-0.5, 0, 12.5, -1.1, 1.1); ctx.stroke();
+  }
+  ctx.restore();
+
   if (p.hitFlash > 0) {
     ctx.globalAlpha = Math.min(1, p.hitFlash * 6) * 0.7;
     ctx.fillStyle = '#ffe9e6';
@@ -1219,17 +1400,6 @@ function drawPaperTarget(ctx: Ctx, p: Player) {
     ctx.beginPath(); ctx.arc(-13, 0, 5, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
-}
-
-/** One arm from the shoulder to a hand at (hx, hy). Draws in player space (facing +x). */
-function limb(ctx: Ctx, sx: number, sy: number, hx: number, hy: number) {
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = SLEEVE;
-  ctx.lineWidth = 5.5;
-  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(hx, hy); ctx.stroke();
-  ctx.lineCap = 'butt';
-  ctx.fillStyle = GLOVE;
-  ctx.beginPath(); ctx.arc(hx, hy, 2.8, 0, Math.PI * 2); ctx.fill();
 }
 
 /** Where the hands go on each gun: [grip x, front hand x]. Player space, facing +x. */
@@ -1378,29 +1548,54 @@ function drawGun(ctx: Ctx, id: WeaponId) {
   }
 }
 
-/** A downed player: slumped body and a pool of blood that grows for a moment. */
-function drawBody(ctx: Ctx, p: Player, team: number) {
+/** A downed player. They topple over away from whatever hit them (p.fallAngle) in about a third
+ *  of a second, the gun flies out of their hands, and a pool of blood spreads under them. */
+const FALL_TIME = 0.35;
+function drawBody(ctx: Ctx, p: Player, team: number, now: number) {
   const r = rng(p.id * 97 + 13);
+  const since = Math.max(0, now - (p.diedAt ?? -9));
+  const t = Math.min(1, since / FALL_TIME);
+  const e = 1 - (1 - t) * (1 - t) * (1 - t); // fast at first, settling at the end
+  const fall = p.fallAngle ?? p.aim + Math.PI;
+  const twist = (r() - 0.5) * 0.7; // nobody lands perfectly straight
+  const slide = 9 * e; // knocked back a little
   ctx.save();
-  ctx.translate(p.x, p.y);
-  ctx.fillStyle = 'rgba(95,10,8,0.75)';
-  ctx.beginPath();
-  ctx.ellipse(r() * 6 - 3, r() * 6 - 3, 17 + r() * 4, 13 + r() * 4, r() * Math.PI, 0, Math.PI * 2);
+  ctx.translate(p.x + Math.cos(fall) * slide, p.y + Math.sin(fall) * slide);
+  // Blood spreads once they're down.
+  const pool = Math.min(1, Math.max(0, (since - 0.2) / 1.2));
+  if (pool > 0) {
+    ctx.fillStyle = 'rgba(95,10,8,0.75)';
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(fall) * 4, Math.sin(fall) * 4, (8 + r() * 4) * (0.4 + 0.6 * pool) + 9 * pool, (7 + r() * 4) * (0.4 + 0.6 * pool) + 6 * pool, fall, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Turn from where they were facing to lying along the fall line, head furthest from the shooter.
+  let from = p.aim - fall;
+  from = Math.atan2(Math.sin(from), Math.cos(from));
+  ctx.rotate(fall + twist * e + from * (1 - e) * 0.3);
+  const stretch = 0.75 + 0.25 * e; // upright shoulders flatten out into a body lying down
+  roundRect(ctx, -10 * stretch, -12, 20 * stretch, 24, 8);
+  ctx.fillStyle = KITS[team].sleeve;
   ctx.fill();
-  ctx.rotate(p.aim + 2.6);
-  roundRect(ctx, -10, -12, 20, 24, 8);
-  ctx.fillStyle = SLEEVE;
+  roundRect(ctx, -7 * stretch, -8, 13 * stretch, 16, 3);
+  ctx.fillStyle = KITS[team].vest;
   ctx.fill();
-  roundRect(ctx, -7, -8, 13, 16, 3);
-  ctx.fillStyle = TEAM_VEST[team];
-  ctx.fill();
-  ctx.fillStyle = TEAM_HELMET[team];
-  ctx.beginPath(); ctx.arc(10, 2, 6.5, 0, Math.PI * 2); ctx.fill();
-  limb(ctx, -2, 11, -14, 18);
-  ctx.translate(-6, -22);
-  ctx.rotate(0.5);
-  drawGun(ctx, p.loadout?.[0] ?? 'carbine');
+  // Arms flung out to the sides and back.
+  arm(ctx, KITS[team], -2, 10, -4 - 9 * e, 12 + 11 * e, 1);
+  arm(ctx, KITS[team], -2, -10, 2 - 8 * e, -12 - 12 * e, -1);
+  ctx.fillStyle = KITS[team].hat;
+  ctx.beginPath(); ctx.arc(10 * e, 2 * e, 6.5, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
+  // The gun lands a little to one side of the body.
+  ctx.save();
+  const side = r() < 0.5 ? -1 : 1;
+  const gx = Math.cos(fall + side * 1.2) * 22 * e, gy = Math.sin(fall + side * 1.2) * 22 * e;
+  ctx.translate(p.x + gx, p.y + gy);
+  ctx.rotate(p.aim + (r() - 0.5) * 2 * e + side * 1.5 * e);
+  ctx.translate(-14, -2);
+  drawGun(ctx, p.loadout?.[p.weaponIndex] ?? p.loadout?.[0] ?? 'carbine');
+  ctx.restore();
+  if (t < 1) return;
   ctx.fillStyle = 'rgba(255,255,255,0.5)';
   ctx.font = '12px system-ui, sans-serif';
   ctx.textAlign = 'center';

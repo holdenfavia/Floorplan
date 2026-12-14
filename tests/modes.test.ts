@@ -179,3 +179,11 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
   run(g, 8.2);
   ok(ls.wave === 1 && a.alive && c.alive && !g.objective.matchOver, 'starts again from wave 1');
 }
+
+// Bodies fall away from the shooter
+{
+  const { g, a, b } = setup('elimination');
+  run(g, 0.1);
+  kill(g, a, b); // a stands to the west of b and shoots east
+  ok(!b.alive && Math.abs(b.fallAngle) < 0.01 && b.diedAt > 0, 'shot from the west, the body falls east');
+}
