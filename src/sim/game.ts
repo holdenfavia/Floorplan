@@ -1,7 +1,7 @@
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
 import { blocksSight, TEST_MAP, type DoorDef, type MapDef } from './map';
 import { CUSHION, cushionAcceleration, DOOR, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
-import { emptyInput, type InputState, type Rect } from './types';
+import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
   ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, SENSOR, SMOKE, THROW,
@@ -105,26 +105,55 @@ function emptyObjective(): Objective {
 
 /** A door in a wall gap. `angle` is how far it has swung on its hinge, in radians: 0 is shut,
  *  up to DOOR.maxSwingDeg either way (the sign says which side of the wall it swung into).
+ *  Tap E and it swings by itself toward `target` (shut, or wide open away from you).
  *  `open` is just angle !== 0. An open door is still there: its slab blocks movement, bullets and sight. */
 export interface Door extends Rect {
   open: boolean; startsOpen: boolean; broken: boolean; locked: boolean;
   angle: number;
-  lastDir: number; // which way it last moved: 1 opening, -1 closing (the next hold of E goes the other way)
+  target: number; // where it is swinging to (0 = shut)
+  /** How far it can open on each side before it would hit a wall or furniture: [+ side, - side]. */
+  room: [number, number];
 }
 
 /** A fresh door, the way the map starts it. Doors that start open stand fully open. */
-export function newDoor(d: DoorDef): Door {
-  const door: Door = { ...d, open: false, broken: false, locked: false, angle: 0, lastDir: -1 };
+export function newDoor(d: DoorDef, blocks: Rect[] = []): Door {
+  const door: Door = { ...d, open: false, broken: false, locked: false, angle: 0, target: 0, room: [0, 0] };
+  door.room = [swingRoom(door, 1, blocks), swingRoom(door, -1, blocks)];
   resetDoor(door);
   return door;
 }
 
 export function resetDoor(d: Door): void {
-  d.angle = d.startsOpen ? -deg(DOOR.maxSwingDeg) : 0;
+  // Doors that start open stand open on whichever side has more room.
+  d.angle = d.startsOpen ? (d.room[0] >= d.room[1] ? d.room[0] : -d.room[1]) : 0;
+  d.target = d.angle;
   d.open = d.angle !== 0;
-  d.lastDir = d.open ? 1 : -1;
   d.broken = false;
   d.locked = false;
+}
+
+/** How far (radians) a door can swing to one side before it hits a wall, crate or prop. */
+function swingRoom(d: Door, sign: number, blocks: Rect[]): number {
+  const max = deg(DOOR.maxSwingDeg);
+  const steps = 30;
+  for (let i = 1; i <= steps; i++) {
+    const a = sign * (max * i) / steps;
+    const s = doorShape(d, a).slab!;
+    // Skip the bit by the hinge: it always touches the wall the door sits in.
+    for (let t = 0.2; t <= 1.001; t += 0.1) {
+      const x = s.x1 + (s.x2 - s.x1) * t, y = s.y1 + (s.y2 - s.y1) * t;
+      if (blocks.some((b) => pointInRect(x, y, b, s.r))) return (max * (i - 1)) / steps;
+    }
+  }
+  return max;
+}
+
+/** True if two door slabs overlap (checked at a few points along each). */
+function slabsTouch(a: Slab, b: Slab): boolean {
+  for (let t = 0; t <= 1.001; t += 0.125) {
+    if (pointInRect(a.x1 + (a.x2 - a.x1) * t, a.y1 + (a.y2 - a.y1) * t, { x: 0, y: 0, w: 0, h: 0, slab: b }, a.r)) return true;
+  }
+  return false;
 }
 
 /** Where the door's hinge is, and which way the door points when shut. */
@@ -211,7 +240,6 @@ export class Game {
   private roundActive = true;
   private defenderSpots: { x: number; y: number }[] = []; // attack/defend modes: where defenders start, inside the house
   private hostageTrail: { x: number; y: number }[] = []; // where the escort walked, for the hostage to follow
-  private doorHolds = new Map<number, number>(); // player id -> the door they're swinging with E held
 
   private nextId = 1;
   private nextThrownId = 1;
@@ -219,7 +247,7 @@ export class Game {
   constructor(map: MapDef = TEST_MAP, mode: ModeId = DEFAULT_MODE) {
     this.map = map;
     this.mode = mode;
-    this.doors = map.doors.map(newDoor);
+    this.doors = map.doors.map((d) => newDoor(d, map.blocks));
   }
 
   get rules(): ModeInfo {
@@ -229,7 +257,7 @@ export class Game {
   /** Swaps in a different map. Doors go back to how the new map starts. */
   setMap(map: MapDef): void {
     this.map = map;
-    this.doors = map.doors.map(newDoor);
+    this.doors = map.doors.map((d) => newDoor(d, map.blocks));
   }
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
@@ -389,7 +417,6 @@ export class Game {
     this.round++;
     if (this.nextMap) this.setMap(this.nextMap(this.round));
     for (const d of this.doors) resetDoor(d);
-    this.doorHolds.clear();
     this.thrown.length = 0;
     this.blasts.length = 0;
     this.pings.length = 0;
@@ -417,6 +444,7 @@ export class Game {
     const botInputs = this.director?.inputs(this, dt);
     for (const p of this.players) this.simulatePlayer(p, inputs.get(p.id) ?? botInputs?.get(p.id) ?? emptyInput(p.aim), dt);
     this.separatePlayers();
+    this.stepDoors(dt);
     this.stepThrown(dt);
     this.stepMode(dt);
     this.director?.update(this, dt);
@@ -664,7 +692,6 @@ export class Game {
 
     if (!this.predicting) {
       if (inp.interactPressed && !this.startObjectiveAction(p)) this.interact(p);
-      this.holdDoor(p, inp, dt);
       if (inp.grenadePressed) this.useGear(p, 0);
       else if (inp.gadgetPressed) this.useGear(p, 1);
     }
@@ -926,49 +953,42 @@ export class Game {
     this.restartAt = this.time + MATCH_OVER_DELAY;
   }
 
-  /** Pressing E next to a door grabs it. Each new hold swings it the other way from last time:
-   *  a shut door always opens (away from you), a fully open one always closes. */
+  /** Tapping E next to a door opens it (it swings away from you) or, if it's open, closes it.
+   *  Tapping again while it's still swinging sends it back the other way. */
   private interact(p: Player): void {
     if (this.director?.interact(this, p)) return;
     const i = this.nearestDoor(p, PLAYER.doorReach);
     if (i < 0) return;
     const d = this.doors[i];
     if (d.locked) return; // barricaded: only a breaching charge gets through
-    const max = deg(DOOR.maxSwingDeg);
-    let dir = -d.lastDir;
-    if (d.angle === 0) {
-      dir = 1;
-      // Swing away from whoever opens it: pick the side the door's free end moves toward.
-      const h = doorHinge(d);
-      const side = -Math.sin(h.base) * (p.x - h.x) + Math.cos(h.base) * (p.y - h.y);
-      d.angle = side > 0 ? -1e-6 : 1e-6; // a tiny nudge just to remember which way it goes
-      d.open = true;
-    } else if (Math.abs(d.angle) >= max - 1e-6) dir = -1;
-    d.lastDir = dir;
-    this.doorHolds.set(p.id, i);
+    if (d.target !== 0) { d.target = 0; return; }
+    // Which side of the wall are you on? The door swings to the other side.
+    const h = doorHinge(d);
+    let side = -Math.sin(h.base) * (p.x - h.x) + Math.cos(h.base) * (p.y - h.y);
+    if (Math.abs(side) < 2) side = -(-Math.sin(h.base) * Math.cos(p.aim) + Math.cos(h.base) * Math.sin(p.aim)); // in the doorway: the way you face
+    let sign = side > 0 ? -1 : 1;
+    // Something right behind it on that side (a wardrobe, a corner)? Swing it the other way instead.
+    const roomOf = (s: number) => d.room[s > 0 ? 0 : 1];
+    if (roomOf(sign) < deg(45) && roomOf(-sign) > roomOf(sign)) sign = -sign;
+    // Already part way open on one side: keep that side.
+    if (d.angle !== 0) sign = Math.sign(d.angle);
+    d.target = sign * roomOf(sign);
   }
 
-  /** While E stays held, the door you grabbed keeps swinging. Let go and it stays where it is. */
-  private holdDoor(p: Player, inp: InputState, dt: number): void {
-    const i = this.doorHolds.get(p.id);
-    if (i === undefined) return;
-    const d = this.doors[i];
-    const c = doorHinge(d);
-    const reach = Math.hypot(c.x + Math.cos(c.base) * c.len / 2 - p.x, c.y + Math.sin(c.base) * c.len / 2 - p.y);
-    if (!d || !inp.interactHeld || d.broken || d.locked || reach > PLAYER.doorReach + 30) {
-      this.doorHolds.delete(p.id);
-      if (d && Math.abs(d.angle) < 1e-3) { d.angle = 0; d.open = false; } // let go before it really moved
-      return;
+  /** Doors swing toward their target. A door won't swing through someone or another door: it waits
+   *  against them and carries on once they move. */
+  private stepDoors(dt: number): void {
+    const step = deg(DOOR.swingDegPerSec) * dt;
+    for (const d of this.doors) {
+      if (d.broken || d.angle === d.target) continue;
+      const diff = d.target - d.angle;
+      const next = Math.abs(diff) <= step ? d.target : d.angle + Math.sign(diff) * step;
+      const shape = doorShape(d, next);
+      if (this.players.some((o) => o.alive && pushCircleOutOfRect({ x: o.x, y: o.y }, PLAYER.radius - 1, shape))) continue;
+      if (next !== 0 && this.doors.some((o) => o !== d && !o.broken && o.angle !== 0 && slabsTouch(shape.slab!, doorShape(o).slab!))) continue;
+      d.angle = next;
+      d.open = next !== 0;
     }
-    const sign = d.angle < 0 ? -1 : 1;
-    const amount = clamp(Math.abs(d.angle) + d.lastDir * deg(DOOR.swingDegPerSec) * dt, 0, deg(DOOR.maxSwingDeg));
-    const next = amount < 1e-3 ? 0 : sign * amount;
-    // A door won't swing through someone: it stops against them.
-    const shape = doorShape(d, next);
-    if (this.players.some((o) => o.alive && pushCircleOutOfRect({ x: o.x, y: o.y }, PLAYER.radius - 1, shape))) return;
-    d.angle = next;
-    d.open = next !== 0;
-    if (next === 0) this.doorHolds.delete(p.id); // clicked shut
   }
 
   // --- Game modes: objectives, round clock, respawns -------------------------------------
@@ -1168,7 +1188,7 @@ export class Game {
       const d = this.doors[di];
       // Close it (unless someone is standing in the doorway) and board it up.
       if (this.players.some((o) => o.alive && pushCircleOutOfRect({ x: o.x, y: o.y }, PLAYER.radius, d))) return;
-      d.angle = 0;
+      d.angle = d.target = 0;
       d.open = false;
       d.locked = true;
       p.throwLeft = BARRICADE.plantTime;
@@ -1312,7 +1332,7 @@ export class Game {
     this.thrown.splice(this.thrown.indexOf(t), 1);
     if (t.kind === 'breach') {
       const d = this.doors[t.door];
-      if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = 0; }
+      if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = d.target = 0; }
     }
     this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
     const owner = this.players.find((o) => o.id === t.owner) ?? null;
