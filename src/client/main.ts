@@ -12,6 +12,8 @@ import { Predictor } from './predict';
 import { drawGhost, drawRoster, drawSpectating, drawView, screenToWorld, worldToScreen, type View } from './render';
 import { GHOST, GHOST_SEES_ALL, GHOST_SPEED } from '../sim/spectate';
 import { drawKillFeed } from './modehud';
+import { drawKillcam } from './killcamhud';
+import type { KillcamFrame } from '../sim/killcam';
 import { MODE_LIST, MODES } from '../sim/modes';
 import { ENV_LIST, ENVS } from '../sim/environments';
 import { TIME_LIST } from '../sim/night';
@@ -30,6 +32,7 @@ import { MapEditor, savedMaps, saveSharedMap } from './editor';
  *  smoothly between the server's 30 updates per second. */
 
 const TICK = 1 / 60;
+const KILLCAM_VIEW = -3; // lastWatched while the killcam plays
 const INTERP_DELAY = 75; // ms: a bit over two server updates, enough to hide uneven arrival
 const WORLD_HEIGHT_ON_SCREEN = 900;
 /** The line of controls at the top left, built from your keybinds (empty if turned off in Settings). */
@@ -549,6 +552,25 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): v
   game.time = s.time + (now - latest.at) / 1000;
 }
 
+/** The killcam replay as drawn this frame (smoothed between updates like everyone else), or null. */
+function killcamView(snaps: ReceivedSnapshot[], now: number): { frame: KillcamFrame; players: Player[]; time: number } | null {
+  const latest = snaps[snaps.length - 1]?.s.killcam;
+  if (!latest) return null;
+  const renderAt = now - INTERP_DELAY;
+  let older: ReceivedSnapshot | undefined, newer: ReceivedSnapshot | undefined;
+  for (let i = snaps.length - 1; i > 0; i--) {
+    if (snaps[i - 1].at <= renderAt) { older = snaps[i - 1]; newer = snaps[i]; break; }
+  }
+  const a = older?.s.killcam, b = newer?.s.killcam;
+  if (!a || !b || a.killer !== b.killer || b.time < a.time) return { frame: latest, players: latest.players, time: latest.time };
+  const f = newer!.at > older!.at ? Math.min(Math.max((renderAt - older!.at) / (newer!.at - older!.at), 0), 1) : 1;
+  const players = b.players.map((p) => {
+    const q = a.players.find((o) => o.id === p.id);
+    return q ? { ...p, x: q.x + (p.x - q.x) * f, y: q.y + (p.y - q.y) * f, aim: q.aim + angleDiff(q.aim, p.aim) * f } : p;
+  });
+  return { frame: b, players, time: a.time + (b.time - a.time) * f };
+}
+
 /** You, as drawn this frame: the prediction, eased over any correction, with your live aim. */
 function shownMe(): Player | undefined {
   const p = predictor.me;
@@ -632,12 +654,33 @@ function frame(now: number): void {
     if (me.blind > lastBlind + 0.3) audio.flashed(me.blind);
     lastBlind = me.blind;
     if (!isGhost) ghost = null;
+    // Killcam: swap the world for the replay (the next frame puts the live one back) and look
+    // through the killer's eyes.
+    const liveTime = game.time;
+    const kc = me.alive ? null : killcamView(snaps, now);
+    const killer = kc?.players.find((p) => p.id === kc.frame.killer);
+    if (kc && killer) {
+      if (lastWatched !== KILLCAM_VIEW) audio.resetReplay();
+      game.players.length = 0;
+      game.players.push(...kc.players);
+      game.tracers.length = 0;
+      game.tracers.push(...kc.frame.tracers);
+      game.thrown.length = 0;
+      game.thrown.push(...kc.frame.thrown);
+      game.blasts.length = 0;
+      game.blasts.push(...kc.frame.blasts);
+      kc.frame.doors.forEach((angle, i) => { if (game.doors[i]) { game.doors[i].angle = angle; game.doors[i].open = angle !== 0; } });
+      game.time = kc.time;
+      audio.listener.x = killer.x; audio.listener.y = killer.y;
+      audio.replay(kc.frame.sounds, killer.id, kc.frame.time);
+    }
     // As a ghost you're nobody: no fog (the server already left out what you may not see).
-    const eyes = watched ?? (ghost ? { ...me, x: ghost.x, y: ghost.y, blind: 0 } : me);
-    const nowWatching = isGhost ? GHOST : watched?.id ?? -1;
+    const eyes = killer ?? watched ?? (ghost ? { ...me, x: ghost.x, y: ghost.y, blind: 0 } : me);
+    const nowWatching = killer ? KILLCAM_VIEW : isGhost ? GHOST : watched?.id ?? -1;
     if (nowWatching !== lastWatched) {
-      // Cut straight to a new teammate instead of sliding across the house.
-      if (watched) { camera.x = watched.x; camera.y = watched.y; }
+      // Cut straight to a new teammate (or the killer) instead of sliding across the house.
+      if (killer) { camera.x = killer.x; camera.y = killer.y; }
+      else if (watched) { camera.x = watched.x; camera.y = watched.y; }
       lastWatched = nowWatching;
     }
 
@@ -661,11 +704,14 @@ function frame(now: number): void {
       if (mix) $('training-mix').textContent = mix.title;
       if (difficulty) $('training-difficulty').textContent = difficulty.title;
     }
-    const spectating = !!watched || !!ghost;
+    const spectating = !!watched || !!ghost || !!killer;
     const touchOn = settings.touchControls;
     drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
     if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
-    if (spectating) {
+    if (kc && killer) {
+      drawKillcam(ctx, kc.frame, worldToScreen(view, killer.x, killer.y), view.w, view.h);
+      game.time = liveTime; // the kill feed and banner below run on live time
+    } else if (spectating) {
       const mates = latestSnap.roster.filter((r) => r.team === me!.team && r.alive && r.id !== me!.id).length;
       drawSpectating(ctx, watched ?? null, mates, GHOST_SEES_ALL || !mates, view.w, view.h);
     }

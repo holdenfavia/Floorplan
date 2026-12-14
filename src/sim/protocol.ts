@@ -9,6 +9,7 @@ import type { TrainingView } from './training';
 import type { TrainingAction } from './trainingmap';
 import type { SoundEvent } from './sound';
 import type { InputState } from './types';
+import type { KillcamFrame } from './killcam';
 import type { Loadout } from './weapons';
 import type { LoadoutAttach } from './attachments';
 
@@ -89,6 +90,7 @@ export interface Snapshot {
   pings: Ping[]; // enemies your team's gadgets picked up (sensor pings are just a zone)
   roster: RosterEntry[]; // everyone in the match, for the scoreboard
   training?: TrainingView; // training range only: enemies left, clock, terminal labels
+  killcam?: KillcamFrame; // you just got taken down: the replay through your killer's eyes
 }
 
 export type ServerMessage =
