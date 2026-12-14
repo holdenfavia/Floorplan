@@ -1,6 +1,6 @@
 /** Checks for the window punch gadget (knock out a window, climb through, get cut a little), run with: npm test */
 import { Game, snapshotFor } from '../src/sim/game';
-import { cleanGear, cleanRoleGadgets, GADGETS, partnerAfterPick, PUNCH } from '../src/sim/gear';
+import { cleanGear, cleanRoleGadgets, PUNCH } from '../src/sim/gear';
 import { windowSpot } from '../src/sim/breach';
 import { generateHouse } from '../src/sim/housegen';
 import { PLAYER } from '../src/sim/tuning';
@@ -9,12 +9,9 @@ const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m)
 function place(p: any, x: number, y: number) { p.x = x; p.y = y; p.vx = p.vy = 0; }
 const press = (p: any) => { const i = emptyInput(p.aim); i.gadgetPressed = true; return new Map([[p.id, i]]); };
 
-// Loadout rules: it takes both gadget slots.
-ok(JSON.stringify(cleanGear(['frag', 'punch', 'doorcam'])) === '["frag","punch","punch"]', 'picking it in slot 1 fills slot 2 too');
-ok(JSON.stringify(cleanGear(['frag', 'breach', 'punch'])) === '["frag","punch","punch"]', 'picking it in slot 2 fills slot 1 too');
-ok(JSON.stringify(cleanRoleGadgets(['punch', 'breach', 'barricade', 'alarm']).slice(0, 2)) === '["punch","punch"]', 'attack side can take it');
-ok(partnerAfterPick(GADGETS, 'breach', 'punch', 'punch') !== 'punch', 'picking another gadget over it frees the other slot');
-ok(partnerAfterPick(GADGETS, 'punch', 'breach', 'doorcam') === 'punch', 'picking it puts it in the other slot');
+// Loadout rules: it takes one gadget slot, like any other gadget.
+ok(JSON.stringify(cleanGear(['frag', 'punch', 'doorcam'])) === '["frag","punch","doorcam"]', 'it goes in one slot, next to another gadget');
+ok(JSON.stringify(cleanRoleGadgets(['punch', 'breach', 'barricade', 'alarm']).slice(0, 2)) === '["punch","breach"]', 'attack side can take it');
 
 // Find a house window with room to stand on both sides.
 const map = generateHouse(12345);
@@ -37,11 +34,11 @@ for (const w of windows) {
 
 ok(inside.x > 0, 'found a window to test on');
 const g = new Game(map, 'elimination');
-const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['flash', 'punch', 'punch'])!;
+const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['flash', 'punch', 'doorcam'])!;
 g.addPlayer('B', 2, 1);
 g.step(new Map(), 1 / 60);
 place(a, inside.x, inside.y);
-ok(JSON.stringify(a.gear) === '["flash","punch","punch"]', 'player carries it in both gadget slots');
+ok(JSON.stringify(a.gear) === '["flash","punch","doorcam"]', 'player carries it in one slot, plus another gadget');
 
 // Walking into the window does nothing before it's broken.
 for (let i = 0; i < 60; i++) { const inp = emptyInput(0); if (vertical) inp.moveX = 1; else inp.moveY = 1; g.step(new Map([[a.id, inp]]), 1 / 60); }
