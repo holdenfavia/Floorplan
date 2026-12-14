@@ -3,7 +3,7 @@ import type { Game, Player } from '../sim/game';
 import { PLAYER } from '../sim/tuning';
 import { MODES } from '../sim/modes';
 import type { WeaponId } from '../sim/weapons';
-import type { GearId } from '../sim/gear';
+import { GEAR, type GearId } from '../sim/gear';
 
 /** The bottom-centre HUD strip: health, rounds left in the magazine (or a reload/switch bar),
  *  and both guns with the one in your hands highlighted.
@@ -131,7 +131,7 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
     ctx.textAlign = 'left';
     ctx.font = `600 14px ${FONT}`;
     ctx.fillStyle = TEXT;
-    ctx.fillText(`${left_}`, x + 27, H / 2 + 1);
+    ctx.fillText(GEAR[id].unlimited ? '∞' : `${left_}`, x + 27, H / 2 + 1);
     ctx.font = `600 9px ${FONT}`;
     ctx.fillStyle = TEXT_DIM;
     ctx.fillText(key(i === 0 ? 'grenade' : i === 1 ? 'gadget' : 'gadget2', true), x + 40, H / 2 + 1);
@@ -173,6 +173,17 @@ export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: numb
     ctx.rect(8, 6, 6, 11);
     ctx.fill();
     ctx.beginPath(); ctx.moveTo(14, 6); ctx.quadraticCurveTo(17, 1, 21, 2); ctx.stroke(); // wire
+  } else if (id === 'punch') {
+    // A fist through cracked glass.
+    ctx.rect(1, 1, 20, 18);
+    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(1, 8); ctx.lineTo(7, 10); ctx.lineTo(4, 17); ctx.moveTo(21, 6); ctx.lineTo(15, 9); ctx.lineTo(19, 15); ctx.stroke();
+    ctx.beginPath();
+    ctx.rect(7, 7, 9, 8); // knuckles
+    ctx.rect(9, 14, 5, 5); // wrist
+    ctx.fill();
+    ctx.fillStyle = cut;
+    for (const xx of [9.2, 11.4, 13.6]) ctx.fillRect(xx, 7, 0.9, 4);
   } else if (id === 'sensor') {
     ctx.arc(11, 11, 7, 0, Math.PI * 2);
     ctx.fill();

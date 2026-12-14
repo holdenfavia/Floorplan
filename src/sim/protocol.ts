@@ -21,7 +21,7 @@ export type ClientMessage =
   | { t: 'team'; team: number } // switch to the other team while in the lobby
   | { t: 'start' } // host only: start the match
   | { t: 'mode'; mode: ModeId } // host only, in the lobby: pick the game mode
-  | { t: 'map'; pick: MapPick } // host only, in the lobby: pick the kind of map (or random)
+  | { t: 'map'; pick: MapPick; code?: string } // host only, in the lobby: pick the kind of map (or random, or 'custom' with a map editor share code)
   | { t: 'time'; pick: TimePick } // host only, in the lobby: day, night, or mixed
   | { t: 'size'; unlimited: boolean } // host only, in the lobby: 2 vs 2 (default) or Unlimited players
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
@@ -44,6 +44,7 @@ export interface LobbyInfo {
   playing: boolean; // a match is running in this lobby
   mode: ModeId; // the game mode the host picked
   mapPick: MapPick; // the kind of map the host picked
+  custom?: { name: string; code: string }; // mapPick 'custom': the map's name and share code (so anyone can save it)
   timePick: TimePick; // day, night, or mixed
   unlimited: boolean; // false: 2 vs 2, true: the host switched the lobby to Unlimited players
 }

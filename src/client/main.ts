@@ -24,6 +24,7 @@ import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
 import { audio, type Surface } from './audio';
 import { pointInRect } from '../sim/geometry';
 import { TouchControls } from './touch';
+import { MapEditor, savedMaps, saveSharedMap } from './editor';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
  *  server says you can see. Your own player is predicted (see predict.ts) so moving and shooting
@@ -78,15 +79,53 @@ for (const m of MODE_LIST) {
 const mapButtons = $<HTMLDivElement>('maps');
 const mapBlurb = $<HTMLParagraphElement>('map-blurb');
 const RANDOM_BLURB = 'Every round is a new place: house, bank, office, warehouse, apartments or compound.';
-for (const m of [{ id: 'random', name: 'Random', blurb: RANDOM_BLURB }, ...ENV_LIST]) {
+const CUSTOM_BLURB = 'A map drawn in the Map editor. Pick one you saved, or paste a code a friend sent.';
+const customBox = $<HTMLDivElement>('custom-map');
+const customSaved = $<HTMLSelectElement>('custom-saved');
+const customCode = $<HTMLInputElement>('custom-code');
+for (const m of [{ id: 'random', name: 'Random', blurb: RANDOM_BLURB }, ...ENV_LIST, { id: 'custom', name: 'Custom', blurb: CUSTOM_BLURB }]) {
   const b = document.createElement('button');
   b.type = 'button';
   b.textContent = m.name;
   b.dataset.id = m.id;
   b.title = m.blurb;
-  b.addEventListener('click', () => conn?.send({ t: 'map', pick: m.id as 'random' }));
+  if (m.id === 'custom') b.addEventListener('click', () => { fillCustomSaved(); customBox.hidden = !customBox.hidden; });
+  else b.addEventListener('click', () => { customBox.hidden = true; conn?.send({ t: 'map', pick: m.id as 'random' }); });
   mapButtons.append(b);
 }
+/** The host's saved maps, for the lobby's Custom map picker. */
+function fillCustomSaved(): void {
+  const maps = savedMaps();
+  customSaved.replaceChildren(...maps.map((m) => { const o = document.createElement('option'); o.value = m.code; o.textContent = m.name; return o; }));
+  if (!maps.length) { const o = document.createElement('option'); o.value = ''; o.textContent = 'No saved maps yet (Map editor)'; customSaved.append(o); }
+  customSaved.disabled = $<HTMLButtonElement>('custom-use').disabled = !maps.length;
+}
+function useCustom(code: string): void {
+  if (!code.trim()) return;
+  lobbyStatus.textContent = '';
+  customBox.hidden = true;
+  conn?.send({ t: 'map', pick: 'custom', code: code.trim() });
+}
+$('custom-use').addEventListener('click', () => useCustom(customSaved.value));
+$('custom-paste').addEventListener('click', () => useCustom(customCode.value));
+$('custom-save').addEventListener('click', () => {
+  const c = conn?.lobby?.custom;
+  if (!c) return;
+  saveSharedMap(c.name, c.code);
+  $('custom-save').textContent = 'Saved to My maps';
+});
+
+// Map editor: opens from the home screen. "Play it" makes a lobby on the map you drew.
+const editor = new MapEditor();
+document.body.append(editor.root);
+let pendingCustom: string | null = null; // a map to pick as soon as our new lobby exists
+$('open-editor').addEventListener('click', () => { menu.hidden = true; editor.open(); });
+editor.onClose = () => { menu.hidden = false; };
+editor.onPlay = (code) => {
+  menu.hidden = false;
+  pendingCustom = code;
+  void connectAndSend({ t: 'create', name: playerName() });
+};
 // Time of day: Day, Night (lights off, flashlights) or Mixed. Only the host can pick.
 const timeButtons = $<HTMLDivElement>('times');
 const timeBlurb = $<HTMLParagraphElement>('time-blurb');
@@ -324,7 +363,14 @@ function wire(c: Connection): void {
       b.setAttribute('aria-pressed', String(on));
       b.disabled = !iAmHost;
     }
-    const pick = lobby.mapPick === 'random' ? RANDOM_BLURB : ENVS[lobby.mapPick]?.blurb ?? '';
+    if (pendingCustom && iAmHost) { useCustom(pendingCustom); pendingCustom = null; }
+    if (!iAmHost) customBox.hidden = true;
+    const custom = lobby.mapPick === 'custom' && lobby.custom;
+    const saveCustom = $<HTMLButtonElement>('custom-save');
+    saveCustom.hidden = !custom || savedMaps().some((m) => m.code === lobby.custom!.code);
+    if (!saveCustom.hidden) saveCustom.textContent = 'Save this map to My maps';
+    const pick = custom ? `Custom map: "${lobby.custom!.name}". The same map every round.`
+      : lobby.mapPick === 'random' ? RANDOM_BLURB : lobby.mapPick === 'custom' ? CUSTOM_BLURB : ENVS[lobby.mapPick]?.blurb ?? '';
     mapBlurb.textContent = (lobby.mode === 'laststand' ? pick.replace('Every round is a new place', 'One place for the whole game') : pick) + (iAmHost ? '' : '  (the host picks the map)');
     for (const b of timeButtons.querySelectorAll('button')) {
       const on = b.dataset.id === lobby.timePick;
@@ -389,7 +435,7 @@ function wire(c: Connection): void {
   };
   c.onLeft = () => show('menu');
   c.onEnded = () => { if (c.lobby) c.onLobby(c.lobby); show('lobby'); };
-  c.onError = (message) => { menuStatus.textContent = message; };
+  c.onError = (message) => { menuStatus.textContent = message; if (!lobbyScreen.hidden) lobbyStatus.textContent = message; };
   c.onClosed = () => {
     if (conn !== c) return;
     conn = null;

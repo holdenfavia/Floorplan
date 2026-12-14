@@ -54,7 +54,7 @@ export class LastStand implements Director {
   private findHomeSpots(): Point[] {
     const g = this.game;
     const rooms = objectiveRooms(g.map);
-    const room: Rect = rooms.length ? rooms.reduce((a, b) => (a.w * a.h >= b.w * b.h ? a : b)) : g.map.indoor[0];
+    const room: Rect = rooms.length ? rooms.reduce((a, b) => (a.w * a.h >= b.w * b.h ? a : b)) : g.map.indoor[0] ?? { x: 0, y: 0, w: g.map.width, h: g.map.height };
     const blockers = g.moveBlockers();
     const spots: Point[] = [];
     for (let i = 0; i < 400 && spots.length < 4; i++) {
