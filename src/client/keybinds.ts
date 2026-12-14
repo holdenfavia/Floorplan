@@ -109,5 +109,5 @@ export function controlsHint(): string {
   const move = [binds.up, binds.left, binds.down, binds.right].map((c) => keyLabel(c));
   const moveText = move.join('') === 'WASD' ? 'WASD' : move.join(' ');
   return `${moveText} move · Mouse aim · ${key('fire')}${binds.fire !== 'Mouse0' && clickFires() ? ' / click' : ''} fire · ${key('steady')} steady aim · ${key('reload')} reload · ` +
-    `${key('swap')} swap gun · hold ${key('interact')} door / objective · ${key('grenade')} grenade · ${key('gadget')} gadget`;
+    `${key('swap')} swap gun · ${key('interact')} door · hold ${key('interact')} objective · ${key('grenade')} grenade · ${key('gadget')} gadget`;
 }
