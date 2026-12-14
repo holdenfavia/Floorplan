@@ -1,5 +1,6 @@
 import { generateApartment } from './apartmentgen';
 import { generateBank } from './bankgen';
+import { generateCompound } from './compoundgen';
 import { generateHouse } from './housegen';
 import type { EnvId, MapDef } from './map';
 import { generateOffice } from './officegen';
@@ -20,6 +21,7 @@ export const ENV_LIST: EnvInfo[] = [
   { id: 'office', name: 'Office', blurb: 'One floor of an office tower: cubicle mazes, glass meeting rooms and a long hallway.' },
   { id: 'warehouse', name: 'Warehouse', blurb: 'Tall shelving rows, forklifts and pallets, loading bays, and an office up on a catwalk.' },
   { id: 'apartment', name: 'Apartments', blurb: 'A narrow shared hallway lined with small flats. Lots and lots of doors.' },
+  { id: 'compound', name: 'Compound', blurb: 'A high mud-brick wall with two gates, a courtyard, and flat-roofed buildings you can breach into.' },
 ];
 
 export const ENVS = Object.fromEntries(ENV_LIST.map((e) => [e.id, e])) as Record<EnvId, EnvInfo>;
@@ -35,6 +37,7 @@ const GENERATORS: Record<EnvId, (seed: number) => MapDef> = {
   office: generateOffice,
   warehouse: generateWarehouse,
   apartment: generateApartment,
+  compound: generateCompound,
 };
 
 /** Builds a map of this kind from a seed. The same seed always gives the same map. */

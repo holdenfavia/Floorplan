@@ -71,7 +71,7 @@ for (const m of MODE_LIST) {
 // Map buttons in the lobby: Random (a different kind of place every round) or one kind every round.
 const mapButtons = $<HTMLDivElement>('maps');
 const mapBlurb = $<HTMLParagraphElement>('map-blurb');
-const RANDOM_BLURB = 'Every round is a new place: house, bank, office, warehouse or apartments.';
+const RANDOM_BLURB = 'Every round is a new place: house, bank, office, warehouse, apartments or compound.';
 for (const m of [{ id: 'random', name: 'Random', blurb: RANDOM_BLURB }, ...ENV_LIST]) {
   const b = document.createElement('button');
   b.type = 'button';

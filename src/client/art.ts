@@ -1,5 +1,5 @@
 import { drawGunTop } from './gunart';
-import { drawEnvGround, drawFloorStyle, drawPropArt, floorStyle } from './propart';
+import { drawEnvGround, drawFloorStyle, drawPalm, drawPropArt, floorStyle } from './propart';
 import { key } from './keybinds';
 import type { Door, Player, Tracer } from '../sim/game';
 import type { Rect } from '../sim/types';
@@ -167,7 +167,7 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = []): void {
   map.rooms?.forEach((r, i) => {
     const style = floorStyle(map, r);
     if (style) drawFloorStyle(ctx, style, r.x, r.y, r.w, r.h, 20 + i);
-    else if (r.type === 'concrete' || r.type === 'warehouse') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 60 + i);
+    else if (r.type === 'concrete' || r.type === 'warehouse' || r.type === 'storeroom') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 60 + i);
     else if (r.type === 'lobby') drawTileFloor(ctx, r.x, r.y, r.w, r.h, 40, 40 + i);
     else if (r.type === 'breakroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, 30, 40 + i);
     else if (r.type === 'kitchen' || r.type === 'bathroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, r.type === 'bathroom' ? 22 : 34, 40 + i);
@@ -187,7 +187,7 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = []): void {
     else drawWall(ctx, b, i);
   });
   // Trees last: their leaves hang over everything around them.
-  map.blocks.forEach((b, i) => { if (b.name === 'tree') drawTree(ctx, b, i); });
+  map.blocks.forEach((b, i) => { if (b.name === 'tree') drawTree(ctx, b, i); else if (b.name === 'palm') drawPalm(ctx, b, i); });
   for (const l of map.labels ?? []) drawGroundLabel(ctx, l);
 }
 
@@ -856,7 +856,7 @@ function drawWoodFloor(ctx: Ctx, x: number, y: number, w: number, h: number, see
 }
 
 function drawBlockShadow(ctx: Ctx, b: Block) {
-  if (b.name === 'tree' || b.name === 'bush') return; // drawn with their own soft shadows
+  if (b.name === 'tree' || b.name === 'bush' || b.name === 'palm') return; // drawn with their own soft shadows
   // A soft shadow from a few stacked, growing rectangles (canvas blur filters are slow and patchy).
   const off = b.kind === 'low' ? 0.5 : 1;
   const strength = b.kind === 'low' ? 0.1 : 0.14;
