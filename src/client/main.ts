@@ -538,6 +538,8 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): v
   game.blasts.push(...s.blasts);
   game.pings.length = 0;
   game.pings.push(...s.pings);
+  game.strayBeams.length = 0;
+  game.strayBeams.push(...(s.beams ?? []));
   s.doors.forEach((angle, i) => { if (game.doors[i]) { game.doors[i].angle = angle; game.doors[i].open = angle !== 0; game.doors[i].broken = s.broken[i]; game.doors[i].locked = s.locked[i]; } });
   game.syncBreaches(s.breaches ?? []); // holes blown through walls
   game.syncWood(s.wood ?? [], s.smashed ?? []); // chipped and broken tables and crates

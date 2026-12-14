@@ -49,7 +49,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   const ffa = MODES[game.mode].ffa;
   for (const p of game.players) drawPlayer(ctx, game, ffa ? { ...p, team: shownTeam(p.team, viewer.team, true) } : p);
   drawThrownItems(ctx, game, viewer);
-  if (game.night) { drawNight(ctx, game, viewer); drawBeams(ctx, game); }
+  if (game.night) { drawNight(ctx, game, viewer); drawBeams(ctx, game, viewer); }
   if (sight) {
     drawFog(ctx, sight, v);
     drawGunSmokePuffs(ctx, game.tracers.filter((t) => t.shooter !== viewer.id && !insidePolygon(sight, t.x1, t.y1)), game.time);

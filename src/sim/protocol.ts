@@ -1,4 +1,4 @@
-import type { Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
+import type { Beam, Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
 import type { Gear, RoleGadgets } from './gear';
 import type { Hole } from './breach';
 import type { MapPick } from './environments';
@@ -87,6 +87,7 @@ export interface Snapshot {
   thrown: Thrown[]; // grenades and gadgets you can see or hear, and every smoke cloud
   blasts: Blast[]; // explosions and flashes are always visible
   sounds: SoundEvent[]; // noises from the last half second that you're close enough to hear
+  beams?: Beam[]; // night: flashlight beams of enemies you can't see that shine into your view
   pings: Ping[]; // enemies your team's gadgets picked up (sensor pings are just a zone)
   roster: RosterEntry[]; // everyone in the match, for the scoreboard
   training?: TrainingView; // training range only: enemies left, clock, terminal labels
