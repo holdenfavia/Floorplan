@@ -1124,11 +1124,11 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
  *  helmet with a face visor, blue shoulder guards). Orange is light recon (ball cap and headset,
  *  chest rig, rolled sleeves with bare forearms, rifle sling). */
 interface Kit {
-  sleeve: string; skin: string | null; glove: string; boot: string; vest: string; head: 'swat' | 'cap'; hat: string; outline: number;
+  sleeve: string; skin: string | null; glove: string; vest: string; head: 'swat' | 'cap'; hat: string; outline: number;
 }
 const KITS: Kit[] = [
-  { sleeve: '#26303f', skin: null, glove: '#121314', boot: '#101112', vest: '#1c1f24', head: 'swat', hat: '#1b1e22', outline: 1 },
-  { sleeve: '#5a5f4e', skin: '#b98a68', glove: '#2b2a27', boot: '#3a3128', vest: '#6e5f45', head: 'cap', hat: '#6a5a40', outline: 0 },
+  { sleeve: '#26303f', skin: null, glove: '#121314', vest: '#1c1f24', head: 'swat', hat: '#1b1e22', outline: 1 },
+  { sleeve: '#5a5f4e', skin: '#b98a68', glove: '#2b2a27', vest: '#6e5f45', head: 'cap', hat: '#6a5a40', outline: 0 },
 ];
 const OUTLINE = '#0b0c0d';
 
@@ -1185,7 +1185,7 @@ function arm(ctx: Ctx, kit: Kit, sx: number, sy: number, hx: number, hy: number,
   ctx.beginPath(); ctx.arc(hx, hy, 2.6, 0, Math.PI * 2); ctx.fill();
 }
 
-/** A top-down operator, animated: feet step while walking, shoulders sway, chest breathes,
+/** A top-down operator, animated: shoulders sway while walking, chest breathes,
  *  the gun kicks back on each shot, the support hand swaps the magazine on reloads, the gun
  *  comes up from low on a weapon swap, and the head drops onto the stock when steadying.
  *  `weapon` is the gun in their hands, `now` the game time. */
@@ -1224,19 +1224,6 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): v
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(a);
-
-  // Feet: one steps forward while the other pushes back.
-  const fx = stride * (steady ? 7 : 11);
-  for (const [sx, sy] of [[fx + 1.5, -6.5], [-fx - 0.5, 6.5]]) {
-    if (kit.outline) {
-      ctx.fillStyle = OUTLINE;
-      ctx.beginPath(); ctx.ellipse(sx, sy, 6 + kit.outline, 3.3 + kit.outline, 0, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.fillStyle = kit.boot;
-    ctx.beginPath(); ctx.ellipse(sx, sy, 6, 3.3, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.beginPath(); ctx.ellipse(sx + 2.4, sy - 0.8, 2.2, 1.2, 0, 0, Math.PI * 2); ctx.fill();
-  }
 
   ctx.save();
   ctx.rotate(sway + (steady ? 0.1 : 0));
