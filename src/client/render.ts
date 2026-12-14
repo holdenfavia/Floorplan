@@ -91,7 +91,7 @@ function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {
 
 function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   const r = PLAYER.radius;
-  drawPlayerArt(ctx, p, game.weapon(p).id);
+  drawPlayerArt(ctx, p, game.weapon(p).id, game.time);
   if (!p.alive || p.bot === 'target') return;
   // One in the Chamber knife swing: a quick white arc in front.
   const swing = game.time - p.knifeAt;
