@@ -21,11 +21,16 @@ export interface Settings {
   cushion: number;
   /** Ask before leaving a match from the Esc menu. */
   confirmLeave: boolean;
+  /** Volumes, 0..100: everything, game sounds (guns, steps, doors), menu clicks. */
+  masterVolume: number;
+  effectsVolume: number;
+  uiVolume: number;
   /** On-screen claw-grip sticks and buttons for phones and iPads (touch.ts). Off by default. */
   touchControls: boolean;
 }
+export type VolumeKey = 'masterVolume' | 'effectsVolume' | 'uiVolume';
 
-const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, touchControls: false, movement: 'screen', aimAssist: 'normal', menuTheme: 'light', cushion: CUSHION.default };
+const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, touchControls: false, movement: 'screen', aimAssist: 'normal', menuTheme: 'light', cushion: CUSHION.default, masterVolume: 80, effectsVolume: 100, uiVolume: 60 };
 export const LOOK_AHEAD_DISTANCE: Record<Settings['lookAhead'], number> = { off: 0, small: 55, normal: 110, far: 180 };
 
 const KEY = 'floorplan-settings';
@@ -41,6 +46,10 @@ function load(): Settings {
     if (saved.movement === 'screen' || saved.movement === 'facing') s.movement = saved.movement;
     if (saved.menuTheme === 'light' || saved.menuTheme === 'dark') s.menuTheme = saved.menuTheme;
     if (typeof saved.cushion === 'number' && saved.cushion >= 0 && saved.cushion <= 100) s.cushion = Math.round(saved.cushion);
+    for (const k of ['masterVolume', 'effectsVolume', 'uiVolume'] as const) {
+      const v = saved[k];
+      if (typeof v === 'number' && v >= 0 && v <= 100) s[k] = Math.round(v);
+    }
     if (saved.aimAssist && saved.aimAssist in ASSIST_LEVELS) s.aimAssist = saved.aimAssist;
     if (saved.lookAhead && saved.lookAhead in LOOK_AHEAD_DISTANCE) s.lookAhead = saved.lookAhead;
   } catch { /* bad data: use defaults */ }

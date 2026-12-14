@@ -143,6 +143,7 @@ All mode tuning (round times, money, prices, the Gun Game ladder) is in `src/sim
 - Grenade and gadget numbers are in `src/sim/gear.ts`.
 - **Recoil** kicks your aim sideways each shot and recovers over a fraction of a second.
 - **Cover.** Grey walls, brown crates and doors block everything. Green counters are **low cover**: they block movement but you can see and shoot over them.
+- **Sound.** Every gun, reload, footstep, door, grenade and hit makes a noise, coming from where it happened (left/right, near/far), dulled through walls and shut doors. Gunfire carries over the whole map; footsteps only a couple of rooms, and walking slowly while steadying your aim is much quieter. The server only sends you noises you're close enough to hear. Volumes are in Settings > Audio.
 
 ## Tuning things (good first edits)
 
@@ -153,6 +154,7 @@ Open the folder in a code editor (VS Code is free: https://code.visualstudio.com
 - **Random houses**: `src/sim/housegen.ts`. The server makes a new house from a random number (the seed) every round and prints the seed. Room sizes, the furniture each room gets (`ROOM_ITEMS`) and the yard are all in there. Windows block walking but not seeing or shooting; tall furniture blocks seeing, low furniture doesn't.
 - **The old hand-made test map**: `src/sim/map.ts` (also where the map format is described).
 - **Controls**: `src/client/input.ts`; default keys in `src/client/keybinds.ts`.
+- **Sounds**: which file each sound uses and which gunshot each gun uses: `src/client/sounds.ts`. How far each sound carries and how loud it is: `CARRY` in `src/client/audio.ts`. The files are in `public/sfx/` (all CC0 from Freesound, listed in `public/sfx/CREDITS.md`).
 - **Home screen** (Play, Loadouts, Keybinds, Settings): `index.html`, `src/client/home.ts`, settings in `src/client/settings.ts`.
 
 ## Project layout
@@ -165,6 +167,7 @@ src/sim/                The game rules, shared by the server and the browser. No
   housegen.ts           Random house generator (rooms, hallway, doors, windows, furniture, yard, spawns)
   trainingmap.ts        The training range map: firing range, hand-made armory, big random house, terminals
   training.ts           Training mode: enemy bots (guard, patrol, hunter, target), their path finding, terminals
+  sound.ts              Sound events: what makes a noise and how far away it can be heard
   weapons.ts tuning.ts map.ts geometry.ts types.ts
 src/client/             The browser side
   main.ts               Connects, sends your input, smooths movement, camera
@@ -172,6 +175,8 @@ src/client/             The browser side
   input.ts              Keyboard / mouse / gamepad / touch -> InputState
   touch.ts              On-screen claw-grip controls for phones and tablets (Settings toggle)
   render.ts             Drawing: map, players, fog of war, HUD, scoreboard
+  audio.ts sounds.ts    Game sound: positional playback (Web Audio) and the list of sound files
+public/sfx/             The sound files (CC0) and their credits
 server/index.ts         The game server: runs the match 60 times a second, sends each player 30 updates a second
 Dockerfile, fly.toml    How Fly.io builds and runs it
 ```
