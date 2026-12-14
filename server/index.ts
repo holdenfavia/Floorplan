@@ -25,7 +25,8 @@ import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons'
 import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
 import { cleanMode, DEFAULT_MODE, MODES, type ModeId } from '../src/sim/modes';
 import { CUSHION } from '../src/sim/tuning';
-import { newSpectateState, updateSpectate, type SpectateState } from '../src/sim/spectate';
+import { DEATH_LINGER, newSpectateState, updateSpectate, type SpectateState } from '../src/sim/spectate';
+import { KillcamRecorder, killcamFrame, newKillcamState, updateKillcam, type KillcamState } from '../src/sim/killcam';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const TICK = 1 / 60; // simulation steps per second: 60
@@ -63,6 +64,7 @@ interface Client {
   minQueue: number; // smallest queue length seen since the last check
   queueTicks: number;
   spectate: SpectateState; // dead: which teammate this player is watching
+  killcam: KillcamState; // dead: the replay of how you went down
 }
 
 /** A group of friends who share a 2-digit code. Each lobby runs its own match. */
@@ -77,6 +79,7 @@ interface Lobby {
   unlimited: boolean; // false: 2 vs 2 (the default), true: the host opened it up to any number of players
   sentMap: MapDef | null; // the house every player in the match has been sent
   training: Training | null; // set for a solo training range "lobby" (nobody else can join it)
+  recorder: KillcamRecorder; // the last few seconds of the match, for killcams
 }
 
 const TRAINING_ACTIONS: TrainingAction[] = ['armory', 'house', 'newhouse', 'clear', 'mix', 'difficulty'];
@@ -129,7 +132,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 
 wss.on('connection', (ws) => {
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(), ack: 0, minQueue: Infinity, queueTicks: 0, spectate: newSpectateState(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(), ack: 0, minQueue: Infinity, queueTicks: 0, spectate: newSpectateState(), killcam: newKillcamState(),
   };
 
   ws.on('message', (data) => {
@@ -143,7 +146,7 @@ wss.on('connection', (ws) => {
       const code = freeCode();
       if (!code) { send(ws, { t: 'error', message: 'Every lobby code is in use right now. Try again in a minute.' }); return; }
       client.name = cleanName(msg.name);
-      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, unlimited: false, mapPick: DEFAULT_PICK, lastEnv: null, training: null };
+      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, unlimited: false, mapPick: DEFAULT_PICK, lastEnv: null, training: null, recorder: new KillcamRecorder() };
       lobbies.set(code, lobby);
       addToLobby(client, lobby);
       console.log(`${client.name} created lobby ${code} (${lobbies.size} lobbies)`);
@@ -292,13 +295,14 @@ function endMatch(lobby: Lobby): void {
 function startTraining(client: Client): void {
   const game = new Game();
   const training = new Training(game);
-  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE, unlimited: false, mapPick: 'house', lastEnv: null };
+  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE, unlimited: false, mapPick: 'house', lastEnv: null, recorder: new KillcamRecorder() };
   lobbies.set(lobby.code, lobby);
   client.lobby = lobby;
   client.team = 0;
   const p = game.addPlayer(client.name, 1, 0, client.loadout, client.gear)!;
   client.playerId = p.id;
   client.spectate = newSpectateState();
+  client.killcam = newKillcamState();
   p.cushion = client.cushion;
   client.inputs = [];
   client.last = emptyInput(p.aim);
@@ -316,6 +320,7 @@ function joinGame(client: Client, game: Game): void {
   if (!MODES[game.mode].ffa) client.team = p.team; // free-for-all teams are just for the match; keep your lobby team
   client.playerId = p.id;
   client.spectate = newSpectateState();
+  client.killcam = newKillcamState();
   p.cushion = client.cushion;
   client.inputs = [];
   client.last = emptyInput(p.aim);
@@ -382,6 +387,11 @@ setInterval(() => {
         const p = c.playerId === null ? undefined : game.players.find((q) => q.id === c.playerId);
         if (!p) continue;
         const input = inputs.get(p.id);
+        // First the killcam (a click skips it), then spectating.
+        if (updateKillcam(game, p, c.killcam, lobby.recorder, !!input?.firePressed)) {
+          if (c.killcam.killer < 0) c.spectate.deadSince = game.time - DEATH_LINGER; // replay's over: straight to a teammate
+          continue;
+        }
         updateSpectate(game, p, c.spectate, input?.firePressed ? 1 : input?.steadyPressed ? -1 : 0);
       }
       if (game.baseMap !== lobby.sentMap) {
@@ -390,8 +400,14 @@ setInterval(() => {
         for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { t: 'map', map: game.baseMap });
       }
       if (sendNow) {
+        lobby.recorder.record(game);
         const training = lobby.training?.view();
-        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { ...snapshotFor(game, c.playerId, c.spectate.watching), training, ack: c.ack });
+        for (const c of lobby.members) {
+          if (c.playerId === null) continue;
+          const p = game.players.find((q) => q.id === c.playerId);
+          const killcam = p ? killcamFrame(game, p, c.killcam, lobby.recorder) : undefined;
+          send(c.ws, { ...snapshotFor(game, c.playerId, c.spectate.watching), training, killcam, ack: c.ack });
+        }
       }
     }
   }

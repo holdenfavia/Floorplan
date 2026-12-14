@@ -216,7 +216,7 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
   ctx.restore();
 }
 
-function weaponName(id: string): string {
+export function weaponName(id: string): string {
   if (id === 'knife') return 'knife';
   if (id === 'melee') return 'melee';
   if (id in WEAPONS) return WEAPONS[id as keyof typeof WEAPONS].name;

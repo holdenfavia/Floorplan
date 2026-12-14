@@ -139,6 +139,17 @@ class GameAudio {
     }
   }
 
+  /** Killcam: sounds from the replay, heard as your killer heard them. Call resetReplay when a replay starts. */
+  replay(list: SoundEvent[], killer: number, now: number): void {
+    for (const e of list) {
+      if (e.id <= this.replaySeen) continue;
+      this.replaySeen = e.id;
+      if (this.running && now - e.time <= 0.25) this.event(e, killer);
+    }
+  }
+  resetReplay(): void { this.replaySeen = -1; }
+  private replaySeen = -1;
+
   /** Sounds your own predicted player just made. */
   predicted(list: SoundEvent[], myId: number): void {
     if (this.running) for (const e of list) this.event(e, myId);

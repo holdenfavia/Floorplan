@@ -1,4 +1,5 @@
 import { GHOST, GHOST_SEES_ALL } from './spectate';
+import { KILLCAM_LENGTH } from './killcam';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
 import { cutHole, wallSpot } from './breach';
 import { blocksSight, objectiveRooms, TEST_MAP, type DoorDef, type MapDef } from './map';
@@ -48,6 +49,8 @@ export interface Player {
   hitFlash: number;
   fallAngle: number; // which way you fell when you went down: away from whatever got you
   diedAt: number; // game time you went down, for the falling animation
+  killedBy: number; // id of the enemy who last took you down (-1: nobody, e.g. your own grenade), for the killcam
+  killedWith: string; // the gun or gear that did it
   gear: Gear; // [grenade, gadget 1, gadget 2]
   nextGear: Gear; // what you picked; you get it the next time you spawn
   gearLeft: number[]; // how many of each you still have this round
@@ -1040,6 +1043,8 @@ export class Game {
     const src = from ?? (attacker && attacker !== p ? attacker : null);
     p.fallAngle = src && (src.x !== p.x || src.y !== p.y) ? Math.atan2(p.y - src.y, p.x - src.x) : p.aim + Math.PI;
     p.diedAt = this.time;
+    p.killedBy = attacker && attacker !== p && attacker.team !== p.team ? attacker.id : -1;
+    p.killedWith = weapon;
     p.action = '';
     this.sound('death', p.x, p.y, p.id);
     this.onKill(p, attacker, weapon);
@@ -1128,8 +1133,11 @@ export class Game {
       this.endMatch(winner, `${TEAM_NAMES[winner]} team wins the match ${this.scores[winner]} : ${this.scores[1 - winner]}`);
       return;
     }
-    this.showBanner(text, ROUND_RESTART_DELAY);
-    this.restartAt = this.time + ROUND_RESTART_DELAY;
+    // A kill just ended it: wait for that player's killcam before the next round.
+    const killcam = this.players.some((p) => !p.alive && p.killedBy >= 0 && this.time - p.diedAt < 0.1);
+    const wait = killcam ? Math.max(ROUND_RESTART_DELAY, KILLCAM_LENGTH + 0.3) : ROUND_RESTART_DELAY;
+    this.showBanner(text, wait);
+    this.restartAt = this.time + wait;
   }
 
   /** Someone won the whole match: show it for a while, then start a fresh match. */
@@ -1577,7 +1585,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     health: PLAYER.maxHealth, alive: true, steady: false, crouch: false, cushion: CUSHION.default,
     loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
-    instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9,
+    instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9, killedBy: -1, killedWith: '',
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
     nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
     respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false,

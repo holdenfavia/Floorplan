@@ -1,4 +1,5 @@
 /** Quick checks for the game modes, run with: npm test */
+import { KILLCAM_LENGTH } from '../src/sim/killcam';
 import { Game, type Player } from '../src/sim/game';
 import { generateHouse } from '../src/sim/housegen';
 import { GUN_GAME_ORDER, MONEY, type ModeId } from '../src/sim/modes';
@@ -97,7 +98,7 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
   ok(a.money === 200 + MONEY.win + MONEY.kill, `winner paid (${a.money})`);
   ok(b.money === 100 + MONEY.loss, `loser paid (revolver, flash, decoy bought; can't afford the alarm) (${b.money})`);
   ok(b.gearLeft[2] === 0, 'unaffordable second gadget left out');
-  run(g, 3.2);
+  run(g, KILLCAM_LENGTH + 0.5); // the next round waits for the killcam
   ok(a.loadout[0] === 'carbine', `winner can afford the carbine next round (${a.loadout})`);
 }
 // Bomb Defuse

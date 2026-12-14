@@ -7,6 +7,7 @@ import type { TrainingView } from './training';
 import type { TrainingAction } from './trainingmap';
 import type { SoundEvent } from './sound';
 import type { InputState, Rect } from './types';
+import type { KillcamFrame } from './killcam';
 import type { Loadout } from './weapons';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
@@ -80,6 +81,7 @@ export interface Snapshot {
   pings: Ping[]; // enemies your team's motion sensors picked up
   roster: RosterEntry[]; // everyone in the match, for the scoreboard
   training?: TrainingView; // training range only: enemies left, clock, terminal labels
+  killcam?: KillcamFrame; // you just got taken down: the replay through your killer's eyes
 }
 
 export type ServerMessage =
