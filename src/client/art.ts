@@ -1885,6 +1885,35 @@ export function drawShotDecals(ctx: Ctx, tracers: Tracer[], round: number): void
   }
 }
 
+const PUFF_TIME = 0.9;
+
+/** Gunfire you can't see: a little puff of gun smoke where the shooter is, instead of the bullet's path.
+ *  Drawn over the fog. One puff per trigger pull (shotgun pellets share one). */
+export function drawGunSmokePuffs(ctx: Ctx, tracers: Tracer[], now: number): void {
+  const seen = new Set<string>();
+  for (const t of tracers) {
+    const age = now - t.time;
+    if (age < 0 || age > PUFF_TIME) continue;
+    const key = `${t.shooter}:${t.shot}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const k = age / PUFF_TIME, fade = 1 - k;
+    const ang = Math.atan2(t.y2 - t.y1, t.x2 - t.x1);
+    // The smoke drifts a little forward, the way the gun was pointing, and spreads as it fades.
+    const cx = t.x1 + Math.cos(ang) * (4 + k * 10), cy = t.y1 + Math.sin(ang) * (4 + k * 10);
+    const seed = (t.shot * 7 + t.shooter * 13) % 6.28;
+    for (let i = 0; i < 4; i++) {
+      const a = seed + i * 1.7, d = 4 + k * 12;
+      const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d, r = 9 + k * 16 + (i % 2) * 3;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(225,225,220,${0.75 * fade})`);
+      g.addColorStop(1, 'rgba(200,200,195,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
 const TRACER_TIME = 0.08;
 const IMPACT_TIME = 0.4;
 
