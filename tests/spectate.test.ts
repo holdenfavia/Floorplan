@@ -1,6 +1,6 @@
 /** Spectating after you die, run with: npm test */
 import { Game, snapshotFor } from '../src/sim/game';
-import { DEATH_LINGER, GHOST, newSpectateState, updateSpectate } from '../src/sim/spectate';
+import { DEATH_LINGER, GHOST, GHOST_SEES_ALL, newSpectateState, updateSpectate } from '../src/sim/spectate';
 const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 function place(p: any, x: number, y: number, aim: number) { p.x = x; p.y = y; p.aim = aim; p.vx = p.vy = 0; }
 function kill(p: any) { p.alive = false; p.respawnAt = -1; }
@@ -44,10 +44,10 @@ ok(snap.players.some((p) => p.id === a1.id), 'your own body is still sent');
 ok(snapshotFor(g, a1.id, b1.id).watching === -1, 'asking to watch an enemy is ignored');
 
 
-// Ghost while a teammate is alive: only what your living team sees.
+// Ghost while a teammate is alive: everything if GHOST_SEES_ALL, else only what your living team sees.
 const gs = snapshotFor(g, a1.id, GHOST);
 ok(gs.watching === GHOST, 'snapshot says you are a ghost');
-ok(gs.players.some((p) => p.id === b1.id) && !gs.players.some((p) => p.id === b2.id), 'ghost sees what the team sees, not B2');
+ok(gs.players.some((p) => p.id === b1.id) && gs.players.some((p) => p.id === b2.id) === GHOST_SEES_ALL, 'ghost sees the right enemies');
 // Just died, not watching anyone yet: still no peeking at the whole map.
 ok(!snapshotFor(g, a1.id, -1).players.some((p) => p.id === b2.id), 'just died: B2 still hidden');
 

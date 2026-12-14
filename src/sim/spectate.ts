@@ -8,8 +8,8 @@ export const DEATH_LINGER = 1.5;
 export const GHOST = -2;
 
 /** Does the ghost see every enemy even while your teammates are still fighting?
- *  false: only what your living teammates see, until your whole team is down (then everything). */
-export const GHOST_SEES_ALL = false;
+ *  true (Holden picked "Always"). false: only what your living teammates see until your whole team is down. */
+export const GHOST_SEES_ALL = true;
 
 /** How fast the ghost floats, in world units per second (players walk at about 150). */
 export const GHOST_SPEED = 420;
