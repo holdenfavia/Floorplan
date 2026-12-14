@@ -299,6 +299,11 @@ function tryHouse(seed: number, opts: HouseOptions): MapDef | null {
   if (rng.chance(0.5)) placeYard('shed', 'wall', 110, 90, rng.chance(0.5) ? northYard : southYard);
   for (let i = rng.int(1, 2); i > 0; i--) placeYard('bins', 'crate', 34, 34, whole);
   for (let i = rng.int(1, 3); i > 0; i--) placeYard('fence', 'low', snap(rng.float(80, 140)), 20, rng.chance(0.5) ? northYard : southYard);
+  // Solid yard cover (stops bullets): stacked crates, oil drums, a wood pile, and a pallet or two.
+  for (let i = rng.int(2, 4); i > 0; i--) placeYard('crates', 'crate', 50, 50, whole);
+  for (let i = rng.int(1, 2); i > 0; i--) placeYard('barrels', 'crate', 50, 50, whole);
+  if (rng.chance(0.6)) { if (rng.chance(0.5)) placeYard('woodpile', 'crate', 100, 34, whole); else placeYard('woodpile', 'crate', 34, 100, whole); }
+  for (let i = rng.int(0, 2); i > 0; i--) placeYard('pallet', 'low', 60, 50, whole);
 
   // --- Make sure everything is reachable; drop furniture that blocks the way ---
   const map: MapDef = {
@@ -389,24 +394,33 @@ const ROOM_ITEMS: Record<RoomType, Item[]> = {
     { name: 'coffee table', kind: 'low', along: 70, depth: 40, at: 'center' },
     { name: 'armchair', kind: 'low', along: 44, depth: 44, at: 'center', chance: 0.6 },
     { name: 'dining table', kind: 'low', along: 110, depth: 70, at: 'center', chance: 0.5 },
+    // Solid things to hide behind (they stop bullets): a brick chimney column, a tall shelf
+    // standing out into the room as a divider, and moving boxes stacked head high.
+    { name: 'chimney', kind: 'wall', along: 40, depth: 40, at: 'center', chance: 0.45 },
+    { name: 'shelf divider', kind: 'crate', along: 100, depth: 26, at: 'center', chance: 0.6 },
+    { name: 'boxes', kind: 'crate', along: 50, depth: 44, at: 'center', chance: 0.7 },
   ],
   kitchen: [
     { name: 'counter', kind: 'low', along: 180, depth: 34, at: 'wall' },
     { name: 'fridge', kind: 'crate', along: 44, depth: 40, at: 'wall' },
     { name: 'counter', kind: 'low', along: 110, depth: 34, at: 'wall', chance: 0.6 },
     { name: 'island', kind: 'low', along: 110, depth: 54, at: 'center', chance: 0.7 },
+    { name: 'pantry', kind: 'crate', along: 50, depth: 44, at: 'wall', chance: 0.6 },
+    { name: 'boxes', kind: 'crate', along: 44, depth: 44, at: 'center', chance: 0.4 },
   ],
   bedroom: [
     { name: 'bed', kind: 'low', along: 90, depth: 120, at: 'wall' },
     { name: 'wardrobe', kind: 'crate', along: 90, depth: 32, at: 'wall' },
     { name: 'dresser', kind: 'low', along: 70, depth: 30, at: 'wall', chance: 0.6 },
     { name: 'desk', kind: 'low', along: 80, depth: 40, at: 'wall', chance: 0.35 },
+    { name: 'boxes', kind: 'crate', along: 50, depth: 44, at: 'center', chance: 0.55 },
   ],
   study: [
     { name: 'desk', kind: 'low', along: 100, depth: 44, at: 'wall' },
     { name: 'bookshelf', kind: 'crate', along: 100, depth: 26, at: 'wall' },
     { name: 'bookshelf', kind: 'crate', along: 80, depth: 26, at: 'wall', chance: 0.6 },
     { name: 'filing cabinet', kind: 'crate', along: 40, depth: 30, at: 'wall', chance: 0.6 },
+    { name: 'boxes', kind: 'crate', along: 44, depth: 44, at: 'center', chance: 0.5 },
   ],
   bathroom: [
     { name: 'bathtub', kind: 'low', along: 110, depth: 50, at: 'wall' },
@@ -415,6 +429,7 @@ const ROOM_ITEMS: Record<RoomType, Item[]> = {
   ],
   hallway: [
     { name: 'side table', kind: 'low', along: 60, depth: 24, at: 'wall', chance: 0.4 },
+    { name: 'boxes', kind: 'crate', along: 44, depth: 36, at: 'wall', chance: 0.35 },
   ],
   concrete: [],
 };

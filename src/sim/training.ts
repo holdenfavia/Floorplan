@@ -1,7 +1,7 @@
 import { resetDoor, respawn, type BotKind, type Director, type Game, type Player } from './game';
-import { pointInRect } from './geometry';
+import { castRay, clamp, pointInRect } from './geometry';
 import { randomSeed } from './housegen';
-import type { MapDef, Room } from './map';
+import { blocksSight, type MapDef, type Room } from './map';
 import { PLAYER } from './tuning';
 import { GEAR } from './gear';
 import type { InputState, Rect } from './types';
@@ -33,6 +33,7 @@ const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard'];
 const DIFFICULTY_NAMES: Record<Difficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 
 
+const CORNER_SHARE = 0.8; // share of house rooms whose enemy holds a corner instead of a random spot
 const TARGET_RESPAWN = 2; // seconds before a paper target pops back up
 const PLAYER_RESPAWN = 3;
 const STATION_REACH = 70;
@@ -140,7 +141,8 @@ export class Training implements Director {
     return { x: r.x - 10, y: r.y - 10, w: r.w + 20, h: r.h + 20 };
   }
 
-  /** One enemy per room of the random house, guarding a door. Hallways get a patroller. */
+  /** One enemy per room of the random house, guarding a door. Hallways get a patroller.
+   *  Most hold a corner or crouch behind something, so you have to clear the room properly. */
   private housePosts(): Post[] {
     const posts: Post[] = [];
     const blockers = this.game.moveBlockers();
@@ -151,13 +153,42 @@ export class Training implements Director {
         const b = horizontal ? { x: room.x + room.w - 50, y: room.y + room.h / 2 } : { x: room.x + room.w / 2, y: room.y + room.h - 50 };
         if (free(a, blockers) && free(b, blockers)) { posts.push({ ...a, angle: 0, patrol: [b] }); continue; }
       }
-      const spot = this.freeSpot(room, blockers);
-      if (!spot) continue;
       const doors = this.game.map.doors.filter((d) => inside({ x: d.x + d.w / 2, y: d.y + d.h / 2 }, grow(room, 24)));
       const look = doors.length ? doors[Math.floor(Math.random() * doors.length)] : { x: room.x + room.w / 2 - 1, y: room.y + room.h / 2, w: 2, h: 0 };
+      const corner = doors.length && Math.random() < CORNER_SHARE ? this.cornerSpot(room, look, blockers) : null;
+      const spot = corner ?? this.freeSpot(room, blockers);
+      if (!spot) continue;
       posts.push({ ...spot, angle: Math.atan2(look.y + look.h / 2 - spot.y, look.x + look.w / 2 - spot.x) });
     }
     return posts;
+  }
+
+  /** A spot off to the side of the door, tucked into a corner or against furniture, that still sees
+   *  just inside the door. Someone walking in has to turn to find the bot (a "corner hold"). */
+  private cornerSpot(room: Room, door: Rect, blockers: Rect[]): Point | null {
+    const sight = this.game.map.blocks.filter((b) => blocksSight(b.kind));
+    const dc = { x: door.x + door.w / 2, y: door.y + door.h / 2 };
+    // Which way is "into the room" from the door: across the door's thin side, towards the room's middle.
+    const across = door.w < door.h ? { x: Math.sign(room.x + room.w / 2 - dc.x) || 1, y: 0 } : { x: 0, y: Math.sign(room.y + room.h / 2 - dc.y) || 1 };
+    const entry = { x: dc.x + across.x * 34, y: dc.y + across.y * 34 };
+    let best: Point | null = null, bestScore = Infinity;
+    for (let y = room.y + 24; y <= room.y + room.h - 24; y += 12) {
+      for (let x = room.x + 24; x <= room.x + room.w - 24; x += 12) {
+        const p = { x, y };
+        if (!free(p, blockers)) continue;
+        const vx = x - dc.x, vy = y - dc.y, dist = Math.hypot(vx, vy);
+        if (dist < 90 || dist > 420) continue;
+        const d = Math.hypot(entry.x - x, entry.y - y);
+        if (castRay(x, y, Math.atan2(entry.y - y, entry.x - x), d, sight) < d - 1) continue; // must see the doorway
+        // Angle away from straight in through the door: about 65 degrees is a good corner hold.
+        const angle = Math.acos(clamp((vx * across.x + vy * across.y) / dist, -1, 1));
+        // Snug against a wall or a piece of furniture is better than standing in the open.
+        const snug = blockers.some((b) => pointInRect(x, y, b, PLAYER.radius + 22));
+        const score = Math.abs(angle - 1.13) * 200 + (snug ? 0 : 60) + Math.abs(dist - 200) * 0.15 + Math.random() * 30;
+        if (score < bestScore) { bestScore = score; best = p; }
+      }
+    }
+    return best;
   }
 
   private freeSpot(room: Room, blockers: Rect[]): Point | null {
