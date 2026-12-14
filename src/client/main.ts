@@ -16,7 +16,8 @@ import { MODE_LIST, MODES } from '../sim/modes';
 import { ENV_LIST, ENVS } from '../sim/environments';
 import { WEAPONS } from '../sim/weapons';
 import { buildSettings } from './home';
-import { controlsHint, isMenuKey, key } from './keybinds';
+import { binds, controlsHint, isMenuKey, key } from './keybinds';
+import { drawScoreboard } from './scoreboard';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
 import { audio, type Surface } from './audio';
 import { pointInRect } from '../sim/geometry';
@@ -419,6 +420,8 @@ $('quit').addEventListener('click', () => {
 });
 endMatchButton.addEventListener('click', () => conn?.send({ t: 'end' }));
 window.addEventListener('keydown', (e) => {
+  // Tab would otherwise move the keyboard focus around the page while you hold it for the scoreboard.
+  if (conn?.inMatch && e.code === binds.scoreboard && !(e.target instanceof HTMLInputElement)) e.preventDefault();
   if (!isMenuKey(e)) return; // Esc, or ` / ~ for iPad keyboards without Esc
   if (e.repeat) return;
   const t = e.target as HTMLElement | null;
@@ -598,7 +601,11 @@ function frame(now: number): void {
       const mates = latestSnap.roster.filter((r) => r.team === me!.team && r.alive && r.id !== me!.id).length;
       drawSpectating(ctx, watched ?? null, mates, GHOST_SEES_ALL || !mates, view.w, view.h);
     }
-    if (!training && settings.showScoreboard) {
+    // Holding Tab (or the gamepad's Back/View button, or the touch SCORE button) shows the full scoreboard.
+    const pad = raw.gamepad();
+    const boardOpen = !training && !menuOpen && (raw.down(binds.scoreboard) || !!pad?.buttons[8]?.pressed || (touchOn && touch.scoreOpen));
+    if (boardOpen) drawScoreboard(ctx, game, latestSnap.roster, conn.myId, view.w, view.h);
+    else if (!training && settings.showScoreboard) {
       // With touch controls the top-right corner holds FIRE and SWAP, so the list sits below them.
       const rx = touchOn ? touch.rightColumnLeft - 12 : view.w - 14, ry = touchOn ? touch.topBarBottom + 10 : 36;
       const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, rx, ry);
