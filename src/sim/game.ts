@@ -614,11 +614,15 @@ export class Game {
     this.showBanner(this.rules.rounds ? `Round ${this.round}${side}` : this.rules.name, 2);
   }
 
-  /** Advances the match by dt seconds. inputs maps player id -> that player's input this tick. */
-  step(inputs: Map<number, InputState>, dt: number): void {
+  /** Advances the match by dt seconds. inputs maps player id -> that player's input this tick.
+   *  Players in `hold` (online, their input hasn't arrived yet) wait this tick instead of guessing. */
+  step(inputs: Map<number, InputState>, dt: number, hold?: ReadonlySet<number>): void {
     this.time += dt;
     const botInputs = this.director?.inputs(this, dt);
-    for (const p of this.players) this.simulatePlayer(p, inputs.get(p.id) ?? botInputs?.get(p.id) ?? emptyInput(p.aim), dt);
+    for (const p of this.players) {
+      if (hold?.has(p.id)) continue;
+      this.simulatePlayer(p, inputs.get(p.id) ?? botInputs?.get(p.id) ?? emptyInput(p.aim), dt);
+    }
     this.separatePlayers();
     this.stepDoors(dt);
     this.stepThrown(dt);
@@ -916,6 +920,12 @@ export class Game {
   predict(p: Player, inp: InputState, dt: number, live: boolean): void {
     this.predicting = live ? 'live' : 'replay';
     try { this.simulatePlayer(p, inp, dt); } finally { this.predicting = ''; }
+  }
+
+  /** Online: one extra tick of a player's own input, used when their inputs arrived late and bunched
+   *  up, so the server catches up to where their browser already shows them. */
+  catchUp(p: Player, inp: InputState, dt: number): void {
+    this.simulatePlayer(p, inp, dt);
   }
 
   private simulatePlayer(p: Player, inp: InputState, dt: number): void {
