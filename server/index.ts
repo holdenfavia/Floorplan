@@ -24,7 +24,8 @@ import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
 import { Training } from '../src/sim/training';
 import { LastStand } from '../src/sim/laststand';
 import type { TrainingAction } from '../src/sim/trainingmap';
-import { emptyInput, type InputState } from '../src/sim/types';
+import type { InputState } from '../src/sim/types';
+import { InputQueue } from '../src/sim/inputqueue';
 import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
 import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
 import { cleanMode, DEFAULT_MODE, MODES, type ModeId } from '../src/sim/modes';
@@ -35,10 +36,6 @@ import { KillcamRecorder, killcamFrame, newKillcamState, updateKillcam, type Kil
 const PORT = Number(process.env.PORT ?? 3000);
 const TICK = 1 / 60; // simulation steps per second: 60
 const SEND_EVERY = 2; // send state every 2nd tick: 30 updates per second
-const MAX_QUEUED_INPUTS = 6;
-/** Inputs wait in a little queue so uneven network timing doesn't make you stutter. If the queue
- *  never empties for a while, it's only adding delay, so we trim it back down to one. */
-const QUEUE_CHECK_TICKS = 30;
 const DIST = join(process.cwd(), 'dist');
 
 /** Lobby size. New lobbies are 2 vs 2; the host can switch to "Unlimited". Unlimited still has a quiet
@@ -63,11 +60,7 @@ interface Client {
   cushion: number; // movement cushion, 0 snappy .. 100 fluid
   lobby: Lobby | null;
   playerId: number | null; // the player this browser controls, once the match has started
-  inputs: InputState[]; // inputs waiting to be used, one per tick
-  last: InputState; // reused when no new input arrived in time
-  ack: number; // seq of the last input used, sent back in snapshots
-  minQueue: number; // smallest queue length seen since the last check
-  queueTicks: number;
+  inputs: InputQueue; // inputs waiting to be used, each exactly once (see inputqueue.ts)
   spectate: SpectateState; // dead: which teammate this player is watching
   killcam: KillcamState; // dead: the replay of how you went down
 }
@@ -147,7 +140,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 
 wss.on('connection', (ws) => {
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(), ack: 0, minQueue: Infinity, queueTicks: 0, spectate: newSpectateState(), killcam: newKillcamState(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: new InputQueue(), spectate: newSpectateState(), killcam: newKillcamState(),
   };
 
   ws.on('message', (data) => {
@@ -156,7 +149,7 @@ wss.on('connection', (ws) => {
     if (!msg || typeof msg !== 'object') return;
 
     if (msg.t === 'input') {
-      if (client.playerId !== null && msg.input) queueInput(client, msg.input);
+      if (client.playerId !== null && msg.input) client.inputs.push(msg.input);
     } else if (msg.t === 'create' && !client.lobby) {
       const code = freeCode();
       if (!code) { send(ws, { t: 'error', message: 'Every lobby code is in use right now. Try again in a minute.' }); return; }
@@ -277,7 +270,7 @@ function leaveLobby(client: Client): void {
   if (lobby.game && client.playerId !== null) lobby.game.removePlayer(client.playerId);
   client.lobby = null;
   client.playerId = null;
-  client.inputs = [];
+  client.inputs.clear();
   if (lobby.members.length === 0) {
     lobbies.delete(lobby.code); // empty: the code is free again
     console.log(`${lobby.training ? 'Training range' : 'Lobby'} ${lobby.code} closed (${lobbies.size} lobbies)`);
@@ -313,7 +306,7 @@ function endMatch(lobby: Lobby): void {
   lobby.sentMap = null;
   for (const m of lobby.members) {
     m.playerId = null;
-    m.inputs = [];
+    m.inputs.clear();
     send(m.ws, { t: 'ended' });
   }
   sendLobby(lobby);
@@ -333,8 +326,7 @@ function startTraining(client: Client): void {
   client.spectate = newSpectateState();
   client.killcam = newKillcamState();
   p.cushion = client.cushion;
-  client.inputs = [];
-  client.last = emptyInput(p.aim);
+  client.inputs.clear();
   send(client.ws, { t: 'started', id: p.id, team: 0, training: true });
   send(client.ws, { t: 'map', map: game.baseMap });
   console.log(`${client.name} opened the training range (${lobbies.size} lobbies)`);
@@ -351,38 +343,9 @@ function joinGame(client: Client, game: Game): void {
   client.spectate = newSpectateState();
   client.killcam = newKillcamState();
   p.cushion = client.cushion;
-  client.inputs = [];
-  client.last = emptyInput(p.aim);
+  client.inputs.clear();
   send(client.ws, { t: 'started', id: p.id, team: p.team });
   send(client.ws, { t: 'map', map: game.baseMap });
-}
-
-function queueInput(client: Client, input: InputState): void {
-  client.inputs.push(input);
-  if (client.inputs.length > MAX_QUEUED_INPUTS) dropOldestInput(client);
-}
-
-/** Falling behind: drop the oldest input but keep any button presses it had. */
-function dropOldestInput(client: Client): void {
-  const dropped = client.inputs.shift()!;
-  const next = client.inputs[0];
-  next.firePressed ||= dropped.firePressed;
-  next.reloadPressed ||= dropped.reloadPressed;
-  next.steadyPressed ||= dropped.steadyPressed;
-  next.swapPressed ||= dropped.swapPressed;
-  next.interactPressed ||= dropped.interactPressed;
-  next.grenadePressed ||= dropped.grenadePressed;
-  next.gadgetPressed ||= dropped.gadgetPressed;
-  next.gadget2Pressed ||= dropped.gadget2Pressed;
-  next.meleePressed ||= dropped.meleePressed;
-}
-
-function trimInputQueue(c: Client): void {
-  c.minQueue = Math.min(c.minQueue, c.inputs.length);
-  if (++c.queueTicks < QUEUE_CHECK_TICKS) return;
-  for (let extra = c.minQueue - 1; extra > 0 && c.inputs.length > 1; extra--) dropOldestInput(c);
-  c.minQueue = Infinity;
-  c.queueTicks = 0;
 }
 
 // --- The game loop ---------------------------------------------------------------
@@ -402,15 +365,21 @@ setInterval(() => {
       const game = lobby.game;
       if (!game) continue;
       const inputs = new Map<number, InputState>();
+      const hold = new Set<number>();
       for (const c of lobby.members) {
         if (c.playerId === null) continue;
-        trimInputQueue(c);
-        const next = c.inputs.shift();
-        if (next) { c.last = next; if (typeof next.seq === 'number') c.ack = next.seq; }
-        else c.last = { ...c.last, firePressed: false, steadyPressed: false, reloadPressed: false, swapPressed: false, interactPressed: false, grenadePressed: false, gadgetPressed: false, gadget2Pressed: false, meleePressed: false };
-        inputs.set(c.playerId, next ?? c.last);
+        const use = c.inputs.take();
+        if (!use.length) { hold.add(c.playerId); continue; } // late: wait for it rather than guess
+        if (use.length === 2) {
+          // Catching up: the older input runs first, and its button presses still count for spectating.
+          const p = game.players.find((q) => q.id === c.playerId);
+          if (p) game.catchUp(p, use[0], TICK);
+          use[1].firePressed ||= use[0].firePressed;
+          use[1].steadyPressed ||= use[0].steadyPressed;
+        }
+        inputs.set(c.playerId, use[use.length - 1]);
       }
-      game.step(inputs, TICK);
+      game.step(inputs, TICK, hold);
       // Dead players click (or tap) to watch the next living teammate, right click for the previous one.
       for (const c of lobby.members) {
         const p = c.playerId === null ? undefined : game.players.find((q) => q.id === c.playerId);
@@ -435,7 +404,7 @@ setInterval(() => {
           if (c.playerId === null) continue;
           const p = game.players.find((q) => q.id === c.playerId);
           const killcam = p ? killcamFrame(game, p, c.killcam, lobby.recorder) : undefined;
-          send(c.ws, { ...snapshotFor(game, c.playerId, c.spectate.watching), training, killcam, ack: c.ack });
+          send(c.ws, { ...snapshotFor(game, c.playerId, c.spectate.watching), training, killcam, ack: c.inputs.ack });
         }
       }
     }
