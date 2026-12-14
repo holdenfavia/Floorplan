@@ -122,6 +122,11 @@ const TYPES: Record<string, string> = {
 const http = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
   if (url.pathname === '/health') { res.end('ok'); return; }
+  // How many people have the game open right now (home screen, lobbies and matches).
+  if (url.pathname === '/online') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ online: onlineCount() }));
+    return;
+  }
   const file = normalize(join(DIST, url.pathname === '/' ? 'index.html' : url.pathname));
   if (!file.startsWith(DIST)) { res.writeHead(403).end(); return; }
   try {
@@ -145,7 +150,27 @@ function send(ws: WebSocket, msg: ServerMessage): void {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 }
 
+// --- Online now: everyone with the game open holds one connection ----------------
+
+function onlineCount(): number {
+  let n = 0;
+  for (const ws of wss.clients) if (ws.readyState === ws.OPEN) n++;
+  return n;
+}
+
+let onlineTimer: ReturnType<typeof setTimeout> | null = null;
+/** Tells every open page how many players are online. Batched so a burst of joins sends one update. */
+function shareOnline(): void {
+  if (onlineTimer) return;
+  onlineTimer = setTimeout(() => {
+    onlineTimer = null;
+    const msg = JSON.stringify({ t: 'online', count: onlineCount() } satisfies ServerMessage);
+    for (const ws of wss.clients) if (ws.readyState === ws.OPEN) ws.send(msg);
+  }, 500);
+}
+
 wss.on('connection', (ws) => {
+  shareOnline();
   const client: Client = {
     ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(), ack: 0, minQueue: Infinity, queueTicks: 0, spectate: newSpectateState(), killcam: newKillcamState(),
   };
@@ -228,7 +253,7 @@ wss.on('connection', (ws) => {
     }
   });
 
-  ws.on('close', () => { if (client.lobby) leaveLobby(client); });
+  ws.on('close', () => { if (client.lobby) leaveLobby(client); shareOnline(); });
 });
 
 function cleanName(name: unknown): string {

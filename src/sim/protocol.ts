@@ -102,5 +102,6 @@ export type ServerMessage =
   | { t: 'started'; id: number; team: number; training?: boolean } // you're in the match (or the training range) now
   | { t: 'left' } // you're back at the menu
   | { t: 'ended' } // the host ended the match: you're back in the lobby
+  | { t: 'online'; count: number } // how many players have the game open right now (sent when it changes)
   | { t: 'map'; map: MapDef } // the house you're playing in; sent on joining a match and when a new round brings a new house
   | Snapshot;

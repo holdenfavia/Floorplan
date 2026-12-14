@@ -51,6 +51,7 @@ const nameInput = $<HTMLInputElement>('name');
 const codeInput = $<HTMLInputElement>('code-input');
 const createButton = $<HTMLButtonElement>('create');
 const menuStatus = $<HTMLParagraphElement>('menu-status');
+const DISCONNECTED = 'Disconnected from the server.';
 
 const lobbyScreen = $<HTMLDivElement>('lobby');
 const lobbyCode = $<HTMLDivElement>('lobby-code');
@@ -333,25 +334,57 @@ function playerName(): string {
   return name;
 }
 
-/** Opens the connection to the server (once), then sends msg. */
-async function connectAndSend(msg: Parameters<Connection['send']>[0]): Promise<void> {
-  menuStatus.textContent = 'Connecting...';
-  if (!conn || !conn.open) {
-    conn = new Connection();
-    wire(conn);
-    try { await conn.ready; } catch {
-      menuStatus.textContent = 'Could not reach the game server. Is it running? (npm run dev)';
-      conn = null;
-      return;
-    }
-    sendKit(picker.value); // the server needs your loadout before the match starts
-    conn.send({ t: 'cushion', cushion: settings.cushion });
-  }
-  conn.send(msg);
+let connecting: Promise<Connection | null> | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Opens the connection to the server, or reuses the open one. Resolves to null if the server can't be reached. */
+function connect(): Promise<Connection | null> {
+  if (conn?.open) return Promise.resolve(conn);
+  if (connecting) return connecting;
+  if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+  const c = new Connection();
+  wire(c);
+  connecting = c.ready.then(
+    () => {
+      conn = c;
+      sendKit(picker.value); // the server needs your loadout before the match starts
+      c.send({ t: 'cushion', cushion: settings.cushion });
+      if (menuStatus.textContent === DISCONNECTED) menuStatus.textContent = '';
+      return c;
+    },
+    () => { showOnline(null); reconnectLater(); return null; },
+  ).finally(() => { connecting = null; });
+  return connecting;
 }
+
+/** Keeps trying in the background, so the online count comes back after a server restart. */
+function reconnectLater(): void {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => { retryTimer = null; void connect(); }, 10_000);
+}
+
+/** Opens the connection to the server if needed, then sends msg. */
+async function connectAndSend(msg: Parameters<Connection['send']>[0]): Promise<void> {
+  if (!conn?.open) menuStatus.textContent = 'Connecting...';
+  const c = await connect();
+  if (!c) {
+    menuStatus.textContent = 'Could not reach the game server. Is it running? (npm run dev)';
+    return;
+  }
+  c.send(msg);
+}
+
+// "Online now" on the home screen: the page connects as soon as it loads, so everyone counts.
+const onlineNow = $<HTMLParagraphElement>('online-now');
+function showOnline(count: number | null): void {
+  onlineNow.hidden = count === null;
+  if (count !== null) onlineNow.lastChild!.textContent = ` ${count} online now`;
+}
+void connect();
 
 function wire(c: Connection): void {
   c.onMap = (map) => game.setMap(map);
+  c.onOnline = (count) => { if (conn === c || connecting) showOnline(count); };
   c.onLobby = (lobby) => {
     if (!c.inMatch) show('lobby');
     menuStatus.textContent = '';
@@ -460,8 +493,10 @@ function wire(c: Connection): void {
   c.onClosed = () => {
     if (conn !== c) return;
     conn = null;
+    showOnline(null);
+    if (c.lobby || c.training) menuStatus.textContent = DISCONNECTED;
     show('menu');
-    menuStatus.textContent = 'Disconnected from the server.';
+    reconnectLater();
   };
 }
 
