@@ -63,6 +63,7 @@ export interface Player {
   // Game modes
   kills: number;
   deaths: number;
+  wins: number; // rounds your team won while you were on it, for the scoreboard
   level: number; // Gun Game: which gun on the ladder you're on (0 = first)
   lives: number; // One in the Chamber: lives left this round
   money: number; // Search and Destroy: money to buy your loadout with
@@ -556,7 +557,7 @@ export class Game {
     this.round = 0;
     this.objective.matchOver = false;
     for (const p of this.players) {
-      p.kills = p.deaths = p.level = 0;
+      p.kills = p.deaths = p.wins = p.level = 0;
       p.money = MONEY.start;
       p.spent = 0;
       p.owned = [];
@@ -1250,7 +1251,10 @@ export class Game {
         p.owned = p.alive ? [...p.loadout] : []; // survivors keep their guns
       }
     }
-    if (winner >= 0) this.scores[winner]++;
+    if (winner >= 0) {
+      this.scores[winner]++;
+      for (const p of this.players) if (p.team === winner) p.wins++;
+    }
     const ws = this.rules.winScore;
     if (winner >= 0 && ws > 0 && this.scores[winner] >= ws) {
       this.endMatch(winner, `${TEAM_NAMES[winner]} team wins the match ${this.scores[winner]} : ${this.scores[1 - winner]}`);
@@ -1724,14 +1728,14 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9, killedBy: -1, killedWith: '',
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
-    nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
+    nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, wins: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
     respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false,
   };
 }
 
 /** Back to full health and ammo at a spawn point, carrying the guns you last picked. */
 export function respawn(p: Player, x: number, y: number, angle: number): void {
-  const keep = { nextRoles: p.nextRoles, kills: p.kills, deaths: p.deaths, level: p.level, lives: p.lives, money: p.money, owned: p.owned };
+  const keep = { nextRoles: p.nextRoles, kills: p.kills, deaths: p.deaths, wins: p.wins, level: p.level, lives: p.lives, money: p.money, owned: p.owned };
   Object.assign(p, newPlayer(p.id, p.name, p.team, p.nextLoadout, p.nextGear), keep);
   p.x = x;
   p.y = y;
@@ -1793,7 +1797,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     sounds,
     pings: game.pings.filter((p) => p.team === team),
     roster: game.players.filter((p) => !p.bot).map((p) => ({
-      id: p.id, name: p.name, team: p.team, alive: p.alive, kills: p.kills, deaths: p.deaths, level: p.level, lives: p.lives,
+      id: p.id, name: p.name, team: p.team, alive: p.alive, kills: p.kills, deaths: p.deaths, wins: p.wins, level: p.level, lives: p.lives,
       // Money is only shown for yourself and teammates.
       money: game.rules.economy && p.team === team ? p.money : -1,
     })),

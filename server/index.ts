@@ -16,6 +16,7 @@ import { Game, snapshotFor } from '../src/sim/game';
 import { randomSeed } from '../src/sim/housegen';
 import { cleanPick, DEFAULT_PICK, generateMap, nextEnv, type MapPick } from '../src/sim/environments';
 import type { EnvId, MapDef } from '../src/sim/map';
+import { uniqueName } from '../src/sim/names';
 import { cleanTime, DEFAULT_TIME, nightRound, type TimePick } from '../src/sim/night';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
 import { Training } from '../src/sim/training';
@@ -161,7 +162,7 @@ wss.on('connection', (ws) => {
         send(ws, { t: 'error', message: lobby.unlimited ? `Lobby ${code} is full.` : `Lobby ${code} is full (2 vs 2). The host can switch it to Unlimited.` });
         return;
       }
-      client.name = cleanName(msg.name);
+      client.name = uniqueName(lobby.members, cleanName(msg.name));
       addToLobby(client, lobby);
       console.log(`${client.name} joined lobby ${code}`);
     } else if (msg.t === 'team' && client.lobby && !client.lobby.game && !MODES[client.lobby.mode].coop) {
