@@ -62,7 +62,7 @@ const HALLWAY: Item[] = [
 
 function tryApartment(seed: number, size: SizeScale): MapDef | null {
   const rng = new Rng(seed);
-  const L = snap(rng.float(1900, 2200) * size.len), D = snap(rng.float(880, 980) * size.depth);
+  const L = snap(Math.max(1240, rng.float(1900, 2200) * size.len)), D = snap(Math.max(720, rng.float(880, 980) * size.depth)); // floor: smallest that still lays out
   const yardX = snap(420 * size.yard), yardY = snap(240 * size.yard);
   const width = L + yardX * 2, height = D + yardY * 2;
   const x0 = yardX, y0 = yardY, x1 = x0 + L, y1 = y0 + D;

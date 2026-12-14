@@ -37,11 +37,11 @@ export function cleanPick(p: unknown): MapPick {
 export type MapSize = 'tiny' | 'small' | 'average' | 'large' | 'gigantic';
 export interface SizeInfo { id: MapSize; name: string; blurb: string; scale: SizeScale }
 export const SIZE_LIST: SizeInfo[] = [
-  { id: 'tiny', name: 'Tiny', blurb: 'A cramped little building. Contact in seconds.', scale: { len: 0.6, depth: 0.8, yard: 0.6 } },
-  { id: 'small', name: 'Small', blurb: 'A bit smaller than usual, with fewer rooms to clear.', scale: { len: 0.8, depth: 0.9, yard: 0.8 } },
-  { id: 'average', name: 'Average', blurb: 'The normal size.', scale: NORMAL_SIZE },
-  { id: 'large', name: 'Large', blurb: 'A longer building with more rooms to clear.', scale: { len: 1.35, depth: 1.15, yard: 1.15 } },
-  { id: 'gigantic', name: 'Gigantic', blurb: 'A huge building with lots of rooms. Good for big lobbies.', scale: { len: 1.8, depth: 1.35, yard: 1.3 } },
+  { id: 'tiny', name: 'Tiny', blurb: 'A cramped little building. Contact in seconds.', scale: { len: 0.5, depth: 0.75, yard: 0.5 } },
+  { id: 'small', name: 'Small', blurb: 'A bit smaller than usual, with fewer rooms to clear.', scale: { len: 0.7, depth: 0.85, yard: 0.7 } },
+  { id: 'average', name: 'Average', blurb: 'The normal size.', scale: { len: 0.88, depth: 0.93, yard: 0.85 } },
+  { id: 'large', name: 'Large', blurb: 'A longer building with more rooms to clear.', scale: { len: 1.15, depth: 1.05, yard: 1 } },
+  { id: 'gigantic', name: 'Gigantic', blurb: 'A huge building with lots of rooms. Good for big lobbies.', scale: { len: 1.55, depth: 1.2, yard: 1.1 } },
 ];
 export const SIZES = Object.fromEntries(SIZE_LIST.map((s) => [s.id, s])) as Record<MapSize, SizeInfo>;
 export const DEFAULT_SIZE: MapSize = 'average';
@@ -62,8 +62,7 @@ const GENERATORS: Record<EnvId, (seed: number, size: SizeScale) => MapDef> = {
 export function generateMap(env: EnvId, seed: number, size: MapSize = DEFAULT_SIZE): MapDef {
   try {
     return GENERATORS[env](seed, SIZES[size].scale);
-  } catch (e) {
-    if (size === DEFAULT_SIZE) throw e;
+  } catch {
     return GENERATORS[env](seed, NORMAL_SIZE); // never leave a lobby without a map
   }
 }

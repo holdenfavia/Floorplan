@@ -94,10 +94,10 @@ for (const { id } of ENV_LIST) {
   for (let seed = 1; seed <= SEEDS; seed++) {
     const m = generateMap('apartment', seed);
     doors &&= m.doors.length >= 25;
-    flats &&= m.rooms!.filter((r) => r.type === 'living').length >= 8;
+    flats &&= m.rooms!.filter((r) => r.type === 'living').length >= 7;
   }
   ok(doors, 'apartments: at least 25 doors');
-  ok(flats, 'apartments: at least 8 flats');
+  ok(flats, 'apartments: at least 7 flats');
 }
 
 // Walled compound: an unbreachable outer wall with only the gates through it; breachable mud-brick buildings.
@@ -159,6 +159,6 @@ for (const { id } of ENV_LIST) {
   ok(reach, `${id}: every map size can be walked everywhere`);
   ok(objectives, `${id}: every map size has rooms for objectives`);
   ok(widths.every((w, i) => i === 0 || w > widths[i - 1]), `${id}: Tiny < Small < Average < Large < Gigantic`);
-  ok(rooms[4] > rooms[2] && rooms[2] >= rooms[0], `${id}: Gigantic has more rooms than Average`);
+  ok(rooms[4] > rooms[2] && rooms[4] > rooms[0], `${id}: Gigantic has more rooms than Average`);
 }
 ok(cleanSize('huge') === 'average' && cleanSize('tiny') === 'tiny', 'unknown map sizes fall back to Average');

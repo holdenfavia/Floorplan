@@ -56,7 +56,7 @@ const STORAGE: Item[] = [
 
 function tryWarehouse(seed: number, size: SizeScale): MapDef | null {
   const rng = new Rng(seed);
-  const L = snap(rng.float(1900, 2200) * size.len), D = snap(rng.float(1120, 1300) * size.depth);
+  const L = snap(Math.max(1140, rng.float(1900, 2200) * size.len)), D = snap(Math.max(900, rng.float(1120, 1300) * size.depth)); // floor: smallest that still lays out
   const yardX = snap(400 * size.yard), yardY = snap(240 * size.yard);
   const width = L + yardX * 2, height = D + yardY * 2;
   const x0 = yardX, y0 = yardY, x1 = x0 + L, y1 = y0 + D;

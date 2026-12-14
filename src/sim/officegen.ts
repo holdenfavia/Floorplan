@@ -69,7 +69,7 @@ const HALLWAY: Item[] = [
 
 function tryOffice(seed: number, size: SizeScale): MapDef | null {
   const rng = new Rng(seed);
-  const L = snap(rng.float(1800, 2100) * size.len), D = snap(rng.float(1200, 1320) * size.depth);
+  const L = snap(Math.max(1200, rng.float(1800, 2100) * size.len)), D = snap(Math.max(960, rng.float(1200, 1320) * size.depth)); // floor: smallest that still lays out
   const width = L + MARGIN * 2, height = D + MARGIN * 2;
   const x0 = MARGIN, y0 = MARGIN, x1 = x0 + L, y1 = y0 + D;
   const house: Rect = { x: x0, y: y0, w: L, h: D };
