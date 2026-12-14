@@ -1,3 +1,4 @@
+import { drawGunTop } from './gunart';
 import { key } from './keybinds';
 import type { Door, Player, Tracer } from '../sim/game';
 import type { Rect } from '../sim/types';
@@ -14,8 +15,6 @@ import { WEAPONS, type WeaponId } from '../sim/weapons';
  *  (bakeMap) and then copied to the screen every frame, which keeps drawing cheap. */
 
 const TEAM_ACCENT = ['#4d8cff', '#ff8c33']; // bright team colours: armbands, rings, names
-const GUN = '#18191b';
-const GUN_LIGHT = '#34363a';
 const LIGHT = { x: 5, y: 7 }; // shadow offset: light comes from the top left
 const BAKE_SCALE = 2; // map texture pixels per world unit (sharp on high-DPI screens)
 // Big maps (the training range) get a slightly softer texture so they fit in memory on phones,
@@ -1404,148 +1403,13 @@ function drawPaperTarget(ctx: Ctx, p: Player) {
 
 /** Where the hands go on each gun: [grip x, front hand x]. Player space, facing +x. */
 const HANDS: Record<WeaponId, [number, number]> = {
-  carbine: [9, 17], marksman: [9, 19], smg: [8, 14], pdw: [8, 15], rifle: [9, 18], lmg: [9, 20],
-  shotgun: [9, 19], slug: [9, 19], doublebarrel: [9, 17], spas12: [9, 19], dmr: [9, 19], pistol: [15, 15], revolver: [16, 16], machinepistol: [15, 15],
+  carbine: [9, 20], marksman: [9, 19], smg: [8, 18], pdw: [7, 16], rifle: [9, 21], lmg: [9, 22],
+  shotgun: [9, 20.5], slug: [9, 21.5], doublebarrel: [9, 19], spas12: [9, 20.5], dmr: [9, 21], pistol: [15, 15], revolver: [16, 16], machinepistol: [15, 15],
 };
 
 /** Guns seen from above, pointing along +x. They end where the game puts the muzzle. */
 function drawGun(ctx: Ctx, id: WeaponId) {
-  const muzzle = PLAYER.radius + (WEAPONS[id].barrelLength ?? 16);
-  const ridges = (from: number, to: number) => {
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    for (let x = from; x < to; x += 2.5) ctx.fillRect(x, 0.5, 1, 3);
-  };
-  switch (id) {
-    case 'marksman':
-      // Long barrel, fixed stock, big scope.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-2, 0, muzzle - 6, 4);
-      ctx.fillRect(muzzle - 8, 1, 8, 2);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(6, -0.5, 13, 5);
-      ctx.fillStyle = '#0c0c0d';
-      ctx.fillRect(8, 0.2, 9, 3.6);
-      ctx.fillStyle = 'rgba(120,170,255,0.6)';
-      ctx.fillRect(18, 1, 1.2, 2);
-      break;
-    case 'dmr':
-      // Long rifle with a smaller scope and a magazine sticking out.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-2, -0.5, muzzle - 5, 5);
-      ctx.fillRect(muzzle - 7, 0.8, 7, 2.4);
-      ctx.fillStyle = '#2a2b2e';
-      ctx.fillRect(9, 4.5, 4, 3);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(7, 0, 9, 4);
-      ctx.fillStyle = 'rgba(120,170,255,0.5)';
-      ctx.fillRect(15.5, 1, 1, 2);
-      break;
-    case 'smg':
-      // Short and boxy, with a long straight magazine.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(0, -1, muzzle - 3, 6);
-      ctx.fillRect(muzzle - 4, 0.5, 4, 3);
-      ctx.fillStyle = '#2a2b2e';
-      ctx.fillRect(10, 5, 3, 6);
-      ridges(3, muzzle - 6);
-      break;
-    case 'pdw':
-      // Compact bullpup with a top rail and a red-dot sight.
-      ctx.fillStyle = GUN;
-      roundRect(ctx, -1, -1.5, muzzle - 2, 7, 2.5);
-      ctx.fill();
-      ctx.fillRect(muzzle - 4, 0.6, 4, 2.8);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(9, 0.3, 5, 3.4);
-      ctx.fillStyle = 'rgba(255,80,60,0.8)';
-      ctx.fillRect(13, 1.5, 1, 1);
-      break;
-    case 'rifle':
-      // Standard rifle: rail, curved magazine.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-1, -0.5, muzzle - 6, 5);
-      ctx.fillRect(muzzle - 7, 0.7, 7, 2.6);
-      ctx.fillStyle = '#2a2b2e';
-      ctx.beginPath(); ctx.moveTo(10, 4.5); ctx.lineTo(14, 4.5); ctx.lineTo(16, 10); ctx.lineTo(12.5, 10.5); ctx.closePath(); ctx.fill();
-      ridges(4, muzzle - 9);
-      break;
-    case 'lmg':
-      // Heavy: thick body, box magazine on the side, folded bipod near the muzzle.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-2, -1.5, muzzle - 8, 7);
-      ctx.fillRect(muzzle - 10, 0.5, 10, 3);
-      ctx.fillStyle = '#3b3d2f';
-      ctx.fillRect(7, -7, 8, 6);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(muzzle - 9, -1.2, 1.2, 6.4);
-      ctx.fillRect(muzzle - 6, -1.2, 1.2, 6.4);
-      ridges(3, 7);
-      break;
-    case 'shotgun':
-      // Long tube with a wooden pump.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-2, 0, muzzle - 2, 4);
-      ctx.fillRect(muzzle - 4, -0.4, 4, 4.8);
-      ctx.fillStyle = '#6b4a2b';
-      ctx.fillRect(16, -0.5, 7, 5);
-      ctx.fillStyle = 'rgba(0,0,0,0.3)';
-      for (let x = 17; x < 23; x += 2) ctx.fillRect(x, -0.5, 0.8, 5);
-      break;
-    case 'slug':
-      // Pump gun with a rifled barrel and a small scope, green furniture.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-2, 0, muzzle - 2, 4);
-      ctx.fillStyle = '#4a5238';
-      ctx.fillRect(16, -0.5, 7, 5);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(6, 0.2, 7, 3.6);
-      ctx.fillStyle = 'rgba(120,170,255,0.5)';
-      ctx.fillRect(12.5, 1.2, 1, 1.6);
-      break;
-    case 'doublebarrel':
-      // Two barrels side by side on a wooden stock.
-      ctx.fillStyle = '#6b4a2b';
-      ctx.fillRect(-2, -0.5, 14, 6);
-      ctx.fillStyle = GUN;
-      ctx.fillRect(11, -1, muzzle - 11, 2.8);
-      ctx.fillRect(11, 2.2, muzzle - 11, 2.8);
-      ctx.fillStyle = 'rgba(255,255,255,0.15)';
-      ctx.fillRect(11, 1.6, muzzle - 11, 0.8);
-      break;
-    case 'spas12':
-      // Chunky black shotgun: folding stock on top, ribbed pump, tube under the barrel.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(1, -1, muzzle - 1, 6);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(-4, -2.5, 8, 1.4);
-      ctx.fillRect(15, -1.5, 8, 7);
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      for (let x = 16; x < 23; x += 1.6) ctx.fillRect(x, -1.5, 0.6, 7);
-      break;
-    case 'pistol':
-    case 'machinepistol':
-      // A handgun held out in front with both hands.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(12, 0, muzzle - 12, 3.6);
-      if (id === 'machinepistol') {
-        ctx.fillStyle = '#2a2b2e';
-        ctx.fillRect(15, 3.6, 2.5, 6);
-      }
-      break;
-    case 'revolver':
-      ctx.fillStyle = GUN;
-      ctx.fillRect(13, 0.4, muzzle - 13, 3);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.beginPath(); ctx.arc(16.5, 1.9, 2.6, 0, Math.PI * 2); ctx.fill();
-      break;
-    default:
-      // Carbine: short barrel, rail on top, stubby suppressor.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-1, -0.5, muzzle - 8, 5);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(muzzle - 10, 0, 10, 4);
-      ridges(4, muzzle - 12);
-  }
+  drawGunTop(ctx, id, PLAYER.radius + (WEAPONS[id].barrelLength ?? 16));
 }
 
 /** A downed player. They topple over away from whatever hit them (p.fallAngle) in about a third
