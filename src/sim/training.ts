@@ -9,7 +9,8 @@ import type { WeaponId } from './weapons';
 import { BotSquad, type Difficulty, type Point } from './bots';
 export type { Difficulty } from './bots';
 export { BOT_LEVELS } from './bots';
-import { buildTrainingRange, TRAINING_SPAWN, type Post, type TrainingAction, type TrainingLayout } from './trainingmap';
+import { LESSONS } from './lessons';
+import { buildTrainingRange, INSTRUCTOR, TRAINING_SPAWN, type Post, type TrainingAction, type TrainingLayout } from './trainingmap';
 
 /**
  * Training mode: one player, the outdoor range, the armory and a big random house.
@@ -37,6 +38,7 @@ const CORNER_SHARE = 0.8; // share of house rooms whose enemy holds a corner ins
 const TARGET_RESPAWN = 2; // seconds before a paper target pops back up
 const PLAYER_RESPAWN = 3;
 const STATION_REACH = 70;
+const INSTRUCTOR_REACH = 80;
 
 const GUNS: Record<Exclude<BotKind, 'target'>, WeaponId[]> = {
   guard: ['carbine', 'rifle', 'shotgun', 'smg'],
@@ -47,7 +49,9 @@ const GUNS: Record<Exclude<BotKind, 'target'>, WeaponId[]> = {
 
 
 export interface StationView { x: number; y: number; title: string; sub: string }
-export interface TrainingView { info: string; stations: StationView[] }
+/** The instructor: where he stands and which lesson he's on (-1 = hasn't started). See lessons.ts. */
+export interface InstructorView { x: number; y: number; lesson: number }
+export interface TrainingView { info: string; stations: StationView[]; instructor?: InstructorView }
 
 export class Training implements Director {
   layout: TrainingLayout;
@@ -55,6 +59,8 @@ export class Training implements Director {
   readonly squad: BotSquad;
   private readonly runs: Partial<Record<Group, { start: number; total: number }>> = {};
   private readonly best: Partial<Record<Group, number>> = {};
+  /** The instructor's current lesson (an index into LESSONS), -1 before you first talk to him. */
+  lesson = -1;
   private readonly downAt = new Map<number, number>(); // human player id -> when they went down
 
   constructor(private readonly game: Game) {
@@ -64,7 +70,7 @@ export class Training implements Director {
     game.round = 1;
     this.squad = new BotSquad(game, this.layout.map);
     for (const t of this.layout.targets) {
-      this.squad.spawn('target', 'range', { x: t.x, y: t.y, angle: 0, patrol: t.patrol }, ['pistol', 'pistol']);
+      this.squad.spawn('target', 'range', { x: t.x, y: t.y, angle: t.angle ?? 0, patrol: t.patrol }, ['pistol', 'pistol']);
     }
   }
 
@@ -220,6 +226,10 @@ export class Training implements Director {
 
   interact(game: Game, p: Player): boolean {
     if (p.bot) return false;
+    if (Math.hypot(INSTRUCTOR.x - p.x, INSTRUCTOR.y - p.y) <= INSTRUCTOR_REACH) {
+      this.lesson = (this.lesson + 1) % LESSONS.length;
+      return true;
+    }
     for (const s of this.layout.stations) {
       if (Math.hypot(s.x - p.x, s.y - p.y) <= STATION_REACH) { this.action(s.action); return true; }
     }
@@ -306,6 +316,7 @@ export class Training implements Director {
     return {
       info,
       stations: this.layout.stations.map((s) => { const [title, sub] = label(s.action); return { x: s.x, y: s.y, title, sub }; }),
+      instructor: { x: INSTRUCTOR.x, y: INSTRUCTOR.y, lesson: this.lesson },
     };
   }
 

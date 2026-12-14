@@ -5,7 +5,7 @@ import type { Door, Player, Tracer } from '../sim/game';
 import type { Attach } from '../sim/attachments';
 import type { Rect } from '../sim/types';
 import type { Hole } from '../sim/breach';
-import type { Block, Ground, Label, MapDef } from '../sim/map';
+import type { Block, Ground, Label, MapDef, Sign } from '../sim/map';
 import type { StationView } from '../sim/training';
 import { PLAYER } from '../sim/tuning';
 import { WEAPONS, type WeaponId } from '../sim/weapons';
@@ -183,6 +183,9 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Hole[] = [], debris: Debris = []
     else drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 20 + i);
   });
 
+  // Shoot houses (training range): a bare dirt floor over whatever the rooms would have had.
+  for (const r of map.plywood ?? []) drawDirtFloor(ctx, r.x, r.y, r.w, r.h, Math.round(r.x + r.y));
+
   // Blown-open walls: scorch and plaster on the floor, under everything that's still standing.
   holes.forEach((h, i) => drawBreachRubble(ctx, h, i));
   // Tables and crates shot to pieces: splinters and planks where they stood.
@@ -196,8 +199,10 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Hole[] = [], debris: Debris = []
   for (const b of map.blocks) if (b.kind !== 'window') drawBlockShadow(ctx, b);
   // Each block's look is seeded by where it was in the map as made (its id), so it doesn't change
   // when another block breaks and the list shifts.
+  const plywood = map.plywood ?? [];
   map.blocks.forEach((b, j) => {
     const i = b.id ?? j;
+    if (plywood.length && inPlywood(plywood, b)) { drawPlywoodBlock(ctx, b, i); return; }
     if (drawPropArt(ctx, b, i) || drawNamedBlock(ctx, b, i)) return;
     if (b.kind === 'window') drawWindow(ctx, b);
     else if (b.kind === 'crate') drawCrate(ctx, b, i);
@@ -207,6 +212,155 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Hole[] = [], debris: Debris = []
   // Trees last: their leaves hang over everything around them.
   map.blocks.forEach((b, j) => { const i = b.id ?? j; if (b.name === 'tree') drawTree(ctx, b, i); else if (b.name === 'palm') drawPalm(ctx, b, i); });
   for (const l of map.labels ?? []) drawGroundLabel(ctx, l);
+  for (const s of map.signs ?? []) drawSign(ctx, s);
+}
+
+/** True if a block's middle is inside a shoot house. */
+function inPlywood(areas: Rect[], b: Rect): boolean {
+  const x = b.x + b.w / 2, y = b.y + b.h / 2;
+  return areas.some((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+}
+
+/** Shoot house floor: packed dirt with boot scuffs and a few stones. */
+function drawDirtFloor(ctx: Ctx, x: number, y: number, w: number, h: number, seed: number) {
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  ctx.fillStyle = '#6e5a3e';
+  ctx.fillRect(x, y, w, h);
+  blotches(ctx, x, y, w, h, Math.max(4, Math.floor((w * h) / 12000)), 'rgba(40,28,15,0.18)', 70, seed);
+  blotches(ctx, x, y, w, h, Math.max(3, Math.floor((w * h) / 18000)), 'rgba(200,170,120,0.08)', 60, seed + 1);
+  const r = rng(seed + 2);
+  // Boot scuffs: short worn arcs, thicker by the doors where everyone turns.
+  ctx.strokeStyle = 'rgba(35,25,14,0.16)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < (w * h) / 3000; i++) {
+    const cx = x + r() * w, cy = y + r() * h, a = r() * Math.PI * 2;
+    ctx.beginPath(); ctx.arc(cx, cy, 6 + r() * 10, a, a + 0.8 + r()); ctx.stroke();
+  }
+  for (let i = 0; i < (w * h) / 220; i++) {
+    ctx.fillStyle = r() < 0.5 ? 'rgba(255,240,210,0.2)' : 'rgba(25,18,10,0.3)';
+    ctx.fillRect(x + r() * w, y + r() * h, 1.5 + r() * 1.5, 1.5 + r() * 1.5);
+  }
+  grain(ctx, x, y, w, h, 0.16, seed + 3);
+  ctx.restore();
+}
+
+/** Everything inside a shoot house is plywood: walls are sheets on a 2x4 frame, furniture is
+ *  plywood boxes, windows are empty frames. */
+function drawPlywoodBlock(ctx: Ctx, b: Block, seed: number) {
+  const horizontal = b.w >= b.h;
+  if (b.kind === 'window') {
+    // An open window frame: two plywood edges with nothing between them.
+    ctx.fillStyle = 'rgba(20,14,8,0.35)';
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.fillStyle = '#b58f5c';
+    if (horizontal) { ctx.fillRect(b.x, b.y, b.w, 3); ctx.fillRect(b.x, b.y + b.h - 3, b.w, 3); ctx.fillRect(b.x, b.y, 4, b.h); ctx.fillRect(b.x + b.w - 4, b.y, 4, b.h); }
+    else { ctx.fillRect(b.x, b.y, 3, b.h); ctx.fillRect(b.x + b.w - 3, b.y, 3, b.h); ctx.fillRect(b.x, b.y, b.w, 4); ctx.fillRect(b.x, b.y + b.h - 4, b.w, 4); }
+    return;
+  }
+  const r = rng(seed * 13 + 5);
+  const wall = b.kind === 'wall';
+  ctx.save();
+  ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();
+  // Fresh sheets are pale; older ones go a little darker and greyer.
+  const tone = 0.86 + r() * 0.16;
+  ctx.fillStyle = `rgb(${Math.round(196 * tone)},${Math.round(160 * tone)},${Math.round(108 * tone)})`;
+  ctx.fillRect(b.x, b.y, b.w, b.h);
+  // Wood grain running along the sheet.
+  ctx.strokeStyle = 'rgba(110,70,30,0.22)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const across = horizontal ? b.h : b.w, along = horizontal ? b.w : b.h;
+  for (let t = 2; t < across; t += 3 + r() * 3) {
+    let p = 0;
+    if (horizontal) { ctx.moveTo(b.x, b.y + t); while (p < along) { p += 20 + r() * 30; ctx.lineTo(b.x + p, b.y + t + (r() - 0.5) * 1.4); } }
+    else { ctx.moveTo(b.x + t, b.y); while (p < along) { p += 20 + r() * 30; ctx.lineTo(b.x + t + (r() - 0.5) * 1.4, b.y + p); } }
+  }
+  ctx.stroke();
+  grain(ctx, b.x, b.y, b.w, b.h, 0.12, seed * 7);
+  // A few knots.
+  ctx.fillStyle = 'rgba(100,60,25,0.35)';
+  for (let i = 0; i < Math.max(1, (b.w * b.h) / 1800); i++) {
+    ctx.beginPath(); ctx.ellipse(b.x + r() * b.w, b.y + r() * b.h, horizontal ? 3 : 1.5, horizontal ? 1.5 : 3, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  if (wall) {
+    // Sheet seams every 4 feet (about 120 units) and a row of nail heads on the studs.
+    ctx.fillStyle = 'rgba(50,30,12,0.55)';
+    const start = Math.ceil((horizontal ? b.x : b.y) / 120) * 120;
+    for (let t = start; t < (horizontal ? b.x + b.w : b.y + b.h); t += 120) {
+      if (horizontal) ctx.fillRect(t, b.y, 1.5, b.h); else ctx.fillRect(b.x, t, b.w, 1.5);
+    }
+    ctx.fillStyle = 'rgba(60,60,60,0.7)';
+    for (let t = Math.ceil((horizontal ? b.x : b.y) / 40) * 40; t < (horizontal ? b.x + b.w : b.y + b.h); t += 40) {
+      if (horizontal) { ctx.fillRect(t - 1, b.y + 2, 2, 2); ctx.fillRect(t - 1, b.y + b.h - 4, 2, 2); }
+      else { ctx.fillRect(b.x + 2, t - 1, 2, 2); ctx.fillRect(b.x + b.w - 4, t - 1, 2, 2); }
+    }
+  } else {
+    // A plywood box: a darker edge band, like the top of a built-up crate.
+    ctx.strokeStyle = 'rgba(90,55,22,0.55)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(b.x + 1.5, b.y + 1.5, b.w - 3, b.h - 3);
+    ctx.fillStyle = 'rgba(60,60,60,0.7)';
+    for (const [cx, cy] of [[b.x + 5, b.y + 5], [b.x + b.w - 5, b.y + 5], [b.x + 5, b.y + b.h - 5], [b.x + b.w - 5, b.y + b.h - 5]]) ctx.fillRect(cx - 1, cy - 1, 2, 2);
+  }
+  ctx.restore();
+  // Edges: lit top/left, shaded bottom/right.
+  ctx.fillStyle = 'rgba(255,240,210,0.3)';
+  ctx.fillRect(b.x, b.y, b.w, 1.5);
+  ctx.fillRect(b.x, b.y, 1.5, b.h);
+  ctx.fillStyle = 'rgba(40,24,8,0.45)';
+  ctx.fillRect(b.x, b.y + b.h - 1.5, b.w, 1.5);
+  ctx.fillRect(b.x + b.w - 1.5, b.y, 1.5, b.h);
+}
+
+const SIGN_ARROWS: Record<Sign['boards'][number]['dir'], string> = { n: '↑', ne: '↗', e: '→', se: '↘', s: '↓', sw: '↙', w: '←', nw: '↖' };
+
+/** A wooden signpost: a post with a board per place, each board pointed the way you go. */
+function drawSign(ctx: Ctx, s: Sign) {
+  ctx.save();
+  ctx.font = '700 13px system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  const bh = 20, gap = 3;
+  const w = Math.max(...s.boards.map((b) => ctx.measureText(b.text).width)) + 44;
+  const top = s.y - 16 - s.boards.length * (bh + gap);
+  // Post (seen from above at an angle: a short pole up to the boards).
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(s.x + 3, s.y + 3, 7, 4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#5a3d22';
+  ctx.fillRect(s.x - 3, top, 6, s.y - top);
+  s.boards.forEach((b, i) => {
+    const y = top + i * (bh + gap);
+    const left = b.dir === 'w' || b.dir === 'nw' || b.dir === 'sw';
+    const right = b.dir === 'e' || b.dir === 'ne' || b.dir === 'se';
+    // Boards that point left hang off the left of the post, the rest off the right; straight up or
+    // down sit centred.
+    const x0 = left ? s.x - w + 8 : right ? s.x - 8 : s.x - w / 2;
+    const tip = 9;
+    ctx.beginPath();
+    if (left) { ctx.moveTo(x0, y + bh / 2); ctx.lineTo(x0 + tip, y); ctx.lineTo(x0 + w, y); ctx.lineTo(x0 + w, y + bh); ctx.lineTo(x0 + tip, y + bh); }
+    else if (right) { ctx.moveTo(x0, y); ctx.lineTo(x0 + w - tip, y); ctx.lineTo(x0 + w, y + bh / 2); ctx.lineTo(x0 + w - tip, y + bh); ctx.lineTo(x0, y + bh); }
+    else ctx.roundRect(x0, y, w, bh, 3);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.save(); ctx.translate(2, 2); ctx.fill(); ctx.restore();
+    ctx.fillStyle = '#8a6238';
+    ctx.fill();
+    ctx.strokeStyle = '#4a311a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,230,190,0.18)';
+    ctx.fillRect(x0 + (left ? tip : 2), y + 2, w - tip - 4, 2);
+    // Painted words with the arrow on the side it points.
+    ctx.fillStyle = '#f4ead6';
+    const arrow = SIGN_ARROWS[b.dir];
+    const label = left ? `${arrow} ${b.text}` : `${b.text} ${arrow}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, x0 + w / 2 + (left ? 3 : right ? -3 : 0), y + bh / 2 + 1);
+  });
+  // Nail head where the boards meet the post.
+  ctx.fillStyle = '#2b2b2b';
+  ctx.beginPath(); ctx.arc(s.x, top + 4, 2, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }
 
 /** Outdoors: a worn concrete yard with slab joints, cracks, oil stains and a pavement apron
@@ -414,6 +568,20 @@ function drawNamedBlock(ctx: Ctx, b: Block, seed: number): boolean {
   const horizontal = b.w >= b.h;
   switch (b.name) {
     case 'tree': return true; // drawn later, on top
+    case 'instructor': return true; // drawn live, facing you (instructor.ts)
+    case 'signpost': return true; // drawn with the sign, after everything else
+    case 'whiteboard': {
+      // A whiteboard on legs, seen from above: a thin white edge in an aluminium frame.
+      ctx.fillStyle = '#9ea3a8';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = '#f2f2ee';
+      ctx.fillRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4);
+      ctx.fillStyle = '#3a6fd8';
+      ctx.fillRect(b.x + 3, b.y + b.h * 0.3, 2, 8);
+      ctx.fillStyle = '#d83a3a';
+      ctx.fillRect(b.x + 3, b.y + b.h * 0.5, 2, 8);
+      return true;
+    }
     case 'bush': {
       const n = Math.max(2, Math.round(Math.max(b.w, b.h) / 22));
       for (const [color, grow, off] of [['rgba(0,0,0,0.25)', 2, 4], ['#2f4f22', 2, 0], ['#3f6a2b', -2, -1]] as [string, number, number][]) {
@@ -874,7 +1042,7 @@ function drawWoodFloor(ctx: Ctx, x: number, y: number, w: number, h: number, see
 }
 
 function drawBlockShadow(ctx: Ctx, b: Block) {
-  if (b.name === 'tree' || b.name === 'bush' || b.name === 'palm') return; // drawn with their own soft shadows
+  if (b.name === 'tree' || b.name === 'bush' || b.name === 'palm' || b.name === 'instructor' || b.name === 'signpost') return; // drawn with their own soft shadows
   // A soft shadow from a few stacked, growing rectangles (canvas blur filters are slow and patchy).
   const off = b.kind === 'low' ? 0.5 : 1;
   const strength = b.kind === 'low' ? 0.1 : 0.14;
@@ -1218,7 +1386,7 @@ function drawCounter(ctx: Ctx, b: Block, seed: number) {
 
 /** Closed: a wooden door filling the gap. Open: the door swung on its hinge by d.angle (as far as
  *  someone held E), with a faint arc showing how far it swung, like on an architect's floor plan. */
-export function drawDoorArt(ctx: Ctx, d: Door): void {
+export function drawDoorArt(ctx: Ctx, d: Door, plywood = false): void {
   const vertical = d.h >= d.w;
   const len = vertical ? d.h : d.w;
   const thick = vertical ? d.w : d.h;
@@ -1263,7 +1431,7 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
   // The door panel.
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.fillRect(3, -panel / 2 + 3, len - 4, panel);
-  ctx.fillStyle = '#7c5431';
+  ctx.fillStyle = plywood ? '#b88f58' : '#7c5431';
   ctx.fillRect(2, -panel / 2, len - 4, panel);
   ctx.fillStyle = 'rgba(255,230,190,0.2)';
   ctx.fillRect(2, -panel / 2, len - 4, 1.2);
