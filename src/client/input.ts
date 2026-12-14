@@ -3,6 +3,7 @@ import { binds, clickFires } from './keybinds';
 import { settings } from './settings';
 import { findAssist, type AssistTarget } from '../sim/aimassist';
 import type { Weapon } from '../sim/weapons';
+import type { TouchControls, TouchButton } from './touch';
 
 /** Tracks raw keyboard, mouse and gamepad state for the whole page. */
 export class RawInput {
@@ -121,7 +122,7 @@ export class LocalController extends PlayerController {
   mouseWorld = { x: 0, y: 0 };
   playerPos = { x: 0, y: 0 };
 
-  constructor(private raw: RawInput, startAngle: number) {
+  constructor(private raw: RawInput, startAngle: number, private touch: TouchControls | null = null) {
     super(startAngle);
   }
 
@@ -135,22 +136,26 @@ export class LocalController extends PlayerController {
     }
     const g = this.raw.gamepad();
     if (g && Math.hypot(g.axes[0] ?? 0, g.axes[1] ?? 0) > DEADZONE) { x = g.axes[0]; y = g.axes[1]; }
+    const t = this.touch?.active ? this.touch.moveVector() : null; // touch stick: always screen directions
+    if (t) { x = t.x; y = t.y; }
     return { x, y };
   }
 
   protected readButtons(): Buttons {
     const g = this.raw.gamepad();
     const btn = (i: number) => !!g && (g.buttons[i]?.value ?? 0) > 0.4;
+    const t = this.touch?.active ? this.touch : null;
+    const tb = (b: TouchButton) => !!t && t.isHeld(b);
     return {
       // Your keys come from the Keybinds screen (keybinds.ts); gamepad buttons are fixed.
-      fire: this.raw.down(binds.fire) || (clickFires() && this.raw.down('Mouse0')) || btn(7), // RT; left click always fires too
-      steady: this.raw.down(binds.steady) || btn(6), // LT
-      reload: this.raw.down(binds.reload) || btn(2), // X / Square
-      swap: this.raw.down(binds.swap) || btn(3), // Y / Triangle
-      melee: this.raw.down(binds.melee) || btn(11), // right stick click
-      interact: this.raw.down(binds.interact) || btn(0), // A / Cross
-      grenade: this.raw.down(binds.grenade) || btn(5), // RB / R1
-      gadget: this.raw.down(binds.gadget) || btn(4), // LB / L1
+      fire: this.raw.down(binds.fire) || (clickFires() && this.raw.down('Mouse0')) || btn(7) || tb('fire'), // RT; left click always fires too
+      steady: this.raw.down(binds.steady) || btn(6) || tb('steady'), // LT
+      reload: this.raw.down(binds.reload) || btn(2) || tb('reload'), // X / Square
+      swap: this.raw.down(binds.swap) || btn(3) || tb('swap'), // Y / Triangle
+      melee: this.raw.down(binds.melee) || btn(11) || tb('melee'), // right stick click
+      interact: this.raw.down(binds.interact) || btn(0) || tb('interact'), // A / Cross
+      grenade: this.raw.down(binds.grenade) || btn(5) || tb('grenade'), // RB / R1
+      gadget: this.raw.down(binds.gadget) || btn(4) || tb('gadget'), // LB / L1
     };
   }
 
@@ -158,6 +163,17 @@ export class LocalController extends PlayerController {
   private lastMouse = { x: 0, y: 0 };
 
   protected updateAim(): number {
+    // Touch: the aim stick points where you aim, instantly. Push it further to look further.
+    // Letting go keeps your aim where it was.
+    if (this.touch?.active) {
+      const a = this.touch.aimVector();
+      if (a) {
+        this.aimAngle = a.angle;
+        return 140 + 260 * a.tilt;
+      }
+      const g = this.raw.gamepad();
+      if (!g || Math.hypot(g.axes[2] ?? 0, g.axes[3] ?? 0) <= 0.3) return this.lastAimDistance; // don't follow a stale mouse
+    }
     // Use the right stick while it's pushed; otherwise follow the mouse.
     const g = this.raw.gamepad();
     if (g && Math.hypot(g.axes[2] ?? 0, g.axes[3] ?? 0) > 0.3) {

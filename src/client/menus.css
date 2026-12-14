@@ -39,8 +39,9 @@
   --orange-team: #ff9b4d;
 }
 
-html, body { margin: 0; height: 100%; background: #141416; overflow: hidden; }
-canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; outline: none; }
+html, body { margin: 0; height: 100%; background: #141416; overflow: hidden; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+/* touch-action: none = fingers on the game never scroll or zoom the page (touch controls, ghost dragging). */
+canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 
 /* ---- Shared pieces: drafting paper, type, buttons, inputs ---- */
 .home, .screen {
@@ -54,6 +55,8 @@ canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; outline
 .home[hidden], .screen[hidden] { display: none; }
 .screen {
   position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center;
+  /* Short screens (a phone held sideways): scroll instead of cutting off the top and bottom. */
+  place-content: safe center; overflow-y: auto; box-sizing: border-box; padding-block: 16px;
 }
 .screen h1, .home h1, .screen h2, .home h2, .screen h3, .home h3 { font-family: var(--head); font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; }
 .screen h2 { margin: 0; font-size: 34px; line-height: 1.1; }

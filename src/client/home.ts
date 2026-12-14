@@ -108,7 +108,7 @@ export function buildKeybinds(root: HTMLElement): void {
 export function buildSettings(root: HTMLElement, onChange: () => void = () => {}): void {
   const refresh: (() => void)[] = [];
 
-  function toggle(key: 'showHint' | 'showScoreboard' | 'confirmLeave', label: string, help: string): HTMLElement {
+  function toggle(key: 'showHint' | 'showScoreboard' | 'confirmLeave' | 'touchControls', label: string, help: string): HTMLElement {
     const row = el('label', 'setting');
     const box = el('input');
     box.type = 'checkbox';
@@ -195,7 +195,8 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
       toggle('showScoreboard', 'Scoreboard and kill feed', 'Who is alive, and who shot who, at the top right.'),
       choice('lookAhead', (Object.keys(LOOK_AHEAD_DISTANCE) as Settings['lookAhead'][]).map((v) => [v, v[0].toUpperCase() + v.slice(1)]),
         'Camera look-ahead', 'How far the camera leans toward where you aim. Off keeps you in the centre.')),
-    section('gameplay', 'Gameplay', 'Aim assist, movement cushion, leaving a match',
+    section('gameplay', 'Gameplay', 'Touch controls, aim assist, movement cushion, leaving a match',
+      toggle('touchControls', 'Touch controls', 'For phones and iPads. Hold the device sideways in a claw grip: thumbs on the move and aim sticks, index fingers on FIRE and STEADY in the top corners.'),
       choice('aimAssist', [['off', 'Off'], ['low', 'Low'], ['normal', 'Normal'], ['strong', 'Strong']],
         'Aim assist', 'Your aim locks onto enemies you can see near your crosshair. Each gun locks differently.'),
       slider('Movement cushion', 'How quickly you speed up and stop. Snappy: instant starts and stops, so your aim settles sooner. Fluid: smooth and gliding. Works mid-match.'),

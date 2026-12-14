@@ -17,6 +17,7 @@ import { WEAPONS } from '../sim/weapons';
 import { buildSettings } from './home';
 import { controlsHint, isMenuKey, key } from './keybinds';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
+import { TouchControls } from './touch';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
  *  server says you can see. Your own player is predicted (see predict.ts) so moving and shooting
@@ -158,7 +159,14 @@ $('pause-settings').addEventListener('click', openSheet);
 $('sheet-done').addEventListener('click', closeSheet);
 
 const raw = new RawInput(canvas);
-const controller = new LocalController(raw, 0);
+const touch = new TouchControls(canvas);
+const controller = new LocalController(raw, 0, touch);
+/** The II button on the touch controls: same as pressing Esc in a match. */
+function togglePause(): void {
+  pauseScreen.hidden = !pauseScreen.hidden;
+  if (pauseScreen.hidden) canvas.focus();
+}
+touch.onMenu = () => { if (conn?.inMatch && sheet.hidden && loadoutScreen.hidden) togglePause(); };
 const game = new Game(); // a local copy, filled from the server's snapshots, used for drawing
 let conn: Connection | null = null;
 let view: View = { x: 0, y: 0, w: 1, h: 1, scale: 1, camX: 0, camY: 0 };
@@ -173,7 +181,7 @@ const touchDrag = { id: -1, x: 0, y: 0, moved: 0 };
 canvas.addEventListener('pointerdown', (e) => {
   // A quick mouse click can also come and go between two input reads.
   if (e.pointerType === 'mouse') { if (e.button === 0) spectateDir = 1; if (e.button === 2) spectateDir = -1; return; }
-  if (e.pointerType !== 'touch') return;
+  if (e.pointerType !== 'touch' || settings.touchControls) return; // touch controls: FIRE = next, STEADY = back, left stick floats
   Object.assign(touchDrag, { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 });
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -377,10 +385,7 @@ window.addEventListener('keydown', (e) => {
   if (pickerBox.isConnected && pickerBox.offsetParent !== null && picker.back()) return; // close the gun grid first
   if (!loadoutScreen.hidden) { closeLoadout(); return; }
   if (!sheet.hidden) { closeSheet(); return; }
-  if (conn?.inMatch) {
-    pauseScreen.hidden = !pauseScreen.hidden;
-    if (pauseScreen.hidden) canvas.focus();
-  }
+  if (conn?.inMatch) togglePause();
 });
 
 function layout(): void {
@@ -389,6 +394,7 @@ function layout(): void {
   canvas.height = Math.floor(window.innerHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   view = { ...view, w: window.innerWidth, h: window.innerHeight, scale: window.innerHeight / WORLD_HEIGHT_ON_SCREEN };
+  touch.layout(window.innerWidth, window.innerHeight);
 }
 
 /** Copies the server's view of the world into our local Game, smoothing other players' movement.
@@ -462,7 +468,9 @@ function frame(now: number): void {
   }
 
   if (conn && me) {
-    if (!pauseScreen.hidden || !loadoutScreen.hidden || !sheet.hidden) { raw.keys.clear(); raw.mouseButtons.clear(); } // don't walk while a menu is open
+    const menuOpen = !pauseScreen.hidden || !loadoutScreen.hidden || !sheet.hidden;
+    if (menuOpen) { raw.keys.clear(); raw.mouseButtons.clear(); } // don't walk while a menu is open
+    if (touch.enabled === menuOpen) { touch.enabled = !menuOpen; touch.release(); }
     // Send input at a steady 60 per second.
     controller.mouseWorld = screenToWorld(view, raw.mouseX, raw.mouseY);
     controller.playerPos = ghost ? { ...ghost } : { x: me.x, y: me.y };
@@ -530,15 +538,18 @@ function frame(now: number): void {
       if (difficulty) $('training-difficulty').textContent = difficulty.title;
     }
     const spectating = !!watched || !!ghost;
-    drawView(ctx, game, eyes, view, spectating ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
+    const touchOn = settings.touchControls;
+    drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
     if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
     if (spectating) {
       const mates = latestSnap.roster.filter((r) => r.team === me!.team && r.alive && r.id !== me!.id).length;
       drawSpectating(ctx, watched ?? null, mates, GHOST_SEES_ALL || !mates, view.w, view.h);
     }
     if (!training && settings.showScoreboard) {
-      const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 36);
-      drawKillFeed(ctx, game.kills, game.time, view.w - 14, 46 + rows * 20, MODES[game.mode].ffa ? me.team : undefined);
+      // With touch controls the top-right corner holds FIRE and SWAP, so the list sits below them.
+      const rx = touchOn ? touch.rightColumnLeft - 12 : view.w - 14, ry = touchOn ? touch.topBarBottom + 10 : 36;
+      const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, rx, ry);
+      drawKillFeed(ctx, game.kills, game.time, rx, ry + 10 + rows * 20, MODES[game.mode].ffa ? me.team : undefined);
     }
     if (game.time < game.bannerUntil) {
       ctx.font = '600 36px system-ui, sans-serif';
@@ -549,8 +560,28 @@ function frame(now: number): void {
       ctx.fillText(game.banner, view.w / 2, view.h * 0.28);
       ctx.shadowBlur = 0;
     }
-  }
+    if (touchOn && !menuOpen) {
+      touch.draw(ctx);
+      if (view.h > view.w) drawRotateHint();
+    }
+  } else if (touch.enabled) { touch.enabled = false; touch.release(); }
   requestAnimationFrame(frame);
+}
+
+/** Claw grip only works sideways, so ask portrait players to turn the device. */
+function drawRotateHint(): void {
+  ctx.fillStyle = 'rgba(10,10,12,0.96)';
+  ctx.fillRect(0, 0, view.w, view.h);
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 20px system-ui, sans-serif';
+  ctx.fillText('Turn your device sideways', view.w / 2, view.h / 2 - 14);
+  ctx.font = '15px system-ui, sans-serif';
+  ctx.fillStyle = '#a9adb3';
+  ctx.fillText('Hold it with both hands: thumbs on the sticks,', view.w / 2, view.h / 2 + 16);
+  ctx.fillText('index fingers on the top buttons.', view.w / 2, view.h / 2 + 36);
+  ctx.textBaseline = 'alphabetic';
 }
 
 window.addEventListener('resize', layout);

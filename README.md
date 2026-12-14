@@ -79,6 +79,8 @@ The server goes to sleep when nobody is playing, so a small game like this costs
 
 These are the default keys. Change any of them on the home screen's **Keybinds** tab (or Esc → **Keybinds** during a match); they're saved in your browser.
 
+**Phone and iPad (claw grip):** turn on **Settings → Gameplay → Touch controls** (off by default). Hold the device sideways with both hands. Thumbs: the left stick moves, the right stick aims (push it further to look further; let go and your aim stays put). Index fingers in the top corners: FIRE (right) and STEADY (left), with SWAP and RELOAD just below them. DOOR, MELEE, NADE and GADGET sit by your right thumb. The II button at the top opens the menu.
+
 Click the game once so it gets your keyboard. For a gamepad, press any button on it after the page loads so the browser notices it.
 
 ## How a match works
@@ -166,7 +168,8 @@ src/sim/                The game rules, shared by the server and the browser. No
 src/client/             The browser side
   main.ts               Connects, sends your input, smooths movement, camera
   net.ts                The WebSocket connection
-  input.ts              Keyboard / mouse / gamepad -> InputState
+  input.ts              Keyboard / mouse / gamepad / touch -> InputState
+  touch.ts              On-screen claw-grip controls for phones and tablets (Settings toggle)
   render.ts             Drawing: map, players, fog of war, HUD, scoreboard
 server/index.ts         The game server: runs the match 60 times a second, sends each player 30 updates a second
 Dockerfile, fly.toml    How Fly.io builds and runs it
