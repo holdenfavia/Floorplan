@@ -25,10 +25,12 @@ export interface Settings {
   masterVolume: number;
   effectsVolume: number;
   uiVolume: number;
+  /** On-screen claw-grip sticks and buttons for phones and iPads (touch.ts). Off by default. */
+  touchControls: boolean;
 }
 export type VolumeKey = 'masterVolume' | 'effectsVolume' | 'uiVolume';
 
-const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, movement: 'screen', aimAssist: 'normal', menuTheme: 'light', cushion: CUSHION.default, masterVolume: 80, effectsVolume: 100, uiVolume: 60 };
+const DEFAULTS: Settings = { showHint: true, lookAhead: 'normal', showScoreboard: true, confirmLeave: false, touchControls: false, movement: 'screen', aimAssist: 'normal', menuTheme: 'light', cushion: CUSHION.default, masterVolume: 80, effectsVolume: 100, uiVolume: 60 };
 export const LOOK_AHEAD_DISTANCE: Record<Settings['lookAhead'], number> = { off: 0, small: 55, normal: 110, far: 180 };
 
 const KEY = 'floorplan-settings';
@@ -40,6 +42,7 @@ function load(): Settings {
     if (typeof saved.showHint === 'boolean') s.showHint = saved.showHint;
     if (typeof saved.showScoreboard === 'boolean') s.showScoreboard = saved.showScoreboard;
     if (typeof saved.confirmLeave === 'boolean') s.confirmLeave = saved.confirmLeave;
+    if (typeof saved.touchControls === 'boolean') s.touchControls = saved.touchControls;
     if (saved.movement === 'screen' || saved.movement === 'facing') s.movement = saved.movement;
     if (saved.menuTheme === 'light' || saved.menuTheme === 'dark') s.menuTheme = saved.menuTheme;
     if (typeof saved.cushion === 'number' && saved.cushion >= 0 && saved.cushion <= 100) s.cushion = Math.round(saved.cushion);

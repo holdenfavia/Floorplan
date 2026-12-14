@@ -5,9 +5,9 @@ export type GrenadeId = 'frag' | 'flash' | 'smoke';
 export type GadgetId = 'breach' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm';
 export type GearId = GrenadeId | GadgetId;
 
-/** What you carry in the two throwable slots: [grenade, gadget]. */
-export type Gear = [GrenadeId, GadgetId];
-export const DEFAULT_GEAR: Gear = ['flash', 'breach'];
+/** What you carry in the three throwable slots: [grenade, gadget 1, gadget 2]. The two gadgets are different. */
+export type Gear = [GrenadeId, GadgetId, GadgetId];
+export const DEFAULT_GEAR: Gear = ['flash', 'breach', 'doorcam'];
 
 export interface GearInfo {
   id: GearId;
@@ -19,15 +19,15 @@ export interface GearInfo {
 }
 
 export const GEAR_LIST: GearInfo[] = [
-  { id: 'frag', name: 'Frag grenade', slot: 'grenade', count: 1, blurb: 'Bounces, then explodes after 2.5s. Kills up close; walls stop the blast. Hurts teammates too.' },
-  { id: 'flash', name: 'Flashbang', slot: 'grenade', count: 2, blurb: 'Pops after 1.5s. Anyone who can see it is blinded for up to 3s. Look away to shrug it off.' },
-  { id: 'smoke', name: 'Smoke grenade', slot: 'grenade', count: 2, blurb: 'A thick cloud for 14s. Nobody can see into, out of or through it. Bullets still go through.' },
-  { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 1, role: 'attack', blurb: 'Stick it on a door (stand next to one). After 2.5s it blows the door off and stuns whoever is behind it.' },
-  { id: 'sensor', name: 'Motion sensor', slot: 'gadget', count: 2, role: 'defend', blurb: 'Throw it down. Every 1.5s it marks enemies near it for your team. Enemies can shoot it.' },
-  { id: 'decoy', name: 'Decoy', slot: 'gadget', count: 1, role: 'attack', blurb: 'Throw it down. It fakes bursts of gunfire for 8s so enemies look the wrong way.' },
-  { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 2, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s it marks every enemy it can see on the other side.' },
-  { id: 'barricade', name: 'Barricade', slot: 'gadget', count: 2, role: 'defend', blurb: 'Board up a door (stand next to one). Nobody can open it; only a breaching charge gets through.' },
-  { id: 'alarm', name: 'Trip alarm', slot: 'gadget', count: 2, role: 'defend', blurb: 'Throw it down. When an enemy walks past it, it marks them for your team for 3s. Enemies can shoot it.' },
+  { id: 'frag', name: 'Frag grenade', slot: 'grenade', count: 2, blurb: 'Bounces, then explodes after 2.5s. Kills up close; walls stop the blast. Hurts teammates too.' },
+  { id: 'flash', name: 'Flashbang', slot: 'grenade', count: 4, blurb: 'Pops after 1.5s. Anyone who can see it is blinded for up to 3s. Look away to shrug it off.' },
+  { id: 'smoke', name: 'Smoke grenade', slot: 'grenade', count: 4, blurb: 'A thick cloud for 14s. Nobody can see into, out of or through it. Bullets still go through.' },
+  { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 2, role: 'attack', blurb: 'Stick it on a door or an inside wall (stand next to one). After 2.5s it blows the door off or a hole through the wall, and stuns whoever is behind it. Outside brick walls are too thick.' },
+  { id: 'sensor', name: 'Motion sensor', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. Every 1.5s it marks enemies near it for your team. Enemies can shoot it.' },
+  { id: 'decoy', name: 'Decoy', slot: 'gadget', count: 2, role: 'attack', blurb: 'Throw it down. It fakes bursts of gunfire for 8s so enemies look the wrong way.' },
+  { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 4, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s it marks every enemy it can see on the other side.' },
+  { id: 'barricade', name: 'Barricade', slot: 'gadget', count: 4, role: 'defend', blurb: 'Board up a door (stand next to one). Nobody can open it; only a breaching charge gets through.' },
+  { id: 'alarm', name: 'Trip alarm', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. When an enemy walks past it, it marks them for your team for 3s. Enemies can shoot it.' },
 ];
 
 export const GEAR = Object.fromEntries(GEAR_LIST.map((g) => [g.id, g])) as Record<GearId, GearInfo>;
@@ -36,25 +36,36 @@ export const GADGETS = GEAR_LIST.filter((g) => g.slot === 'gadget');
 export const ATTACK_GADGETS = GADGETS.filter((g) => g.role === 'attack');
 export const DEFEND_GADGETS = GADGETS.filter((g) => g.role === 'defend');
 
-/** In attack/defend modes you pick one gadget for each side: [when attacking, when defending]. */
-export type RoleGadgets = [GadgetId, GadgetId];
-export const DEFAULT_ROLE_GADGETS: RoleGadgets = ['breach', 'barricade'];
+/** In attack/defend modes you pick two gadgets for each side: [attacking 1, attacking 2, defending 1, defending 2]. */
+export type RoleGadgets = [GadgetId, GadgetId, GadgetId, GadgetId];
+export const DEFAULT_ROLE_GADGETS: RoleGadgets = ['breach', 'doorcam', 'barricade', 'alarm'];
 
-export function cleanRoleGadgets(attack: unknown, defend: unknown): RoleGadgets {
-  const a = GEAR[attack as GearId], d = GEAR[defend as GearId];
+/** Two different gadgets from `pool`: keeps the picks that are valid, fills the rest with fallbacks. */
+function cleanPair(pool: GearInfo[], first: unknown, second: unknown, fallback: [GadgetId, GadgetId]): [GadgetId, GadgetId] {
+  const valid = (v: unknown): GadgetId | null => (pool.some((g) => g.id === v) ? (v as GadgetId) : null);
+  const a = valid(first) ?? fallback[0];
+  let b = valid(second);
+  if (!b || b === a) b = [fallback[1], fallback[0], ...pool.map((g) => g.id as GadgetId)].find((id) => id !== a)!;
+  return [a, b];
+}
+
+export function cleanRoleGadgets(roles: unknown): RoleGadgets {
+  const r = Array.isArray(roles) ? roles : [];
+  // Old saves had one gadget per side: [attack, defend].
+  const [a1, a2, d1, d2] = r.length === 2 ? [r[0], undefined, r[1], undefined] : r;
   return [
-    a && a.role === 'attack' ? (a.id as GadgetId) : DEFAULT_ROLE_GADGETS[0],
-    d && d.role === 'defend' ? (d.id as GadgetId) : DEFAULT_ROLE_GADGETS[1],
+    ...cleanPair(ATTACK_GADGETS, a1, a2, [DEFAULT_ROLE_GADGETS[0], DEFAULT_ROLE_GADGETS[1]]),
+    ...cleanPair(DEFEND_GADGETS, d1, d2, [DEFAULT_ROLE_GADGETS[2], DEFAULT_ROLE_GADGETS[3]]),
   ];
 }
 
-/** Turns anything (e.g. a message from a browser) into valid gear. */
-export function cleanGear(grenade: unknown, gadget: unknown): Gear {
-  const a = GEAR[grenade as GearId];
-  const b = GEAR[gadget as GearId];
+/** Turns anything (e.g. a message from a browser, or an old save with one gadget) into valid gear. */
+export function cleanGear(gear: unknown): Gear {
+  const g = Array.isArray(gear) ? gear : [];
+  const a = GEAR[g[0] as GearId];
   return [
     a && a.slot === 'grenade' ? (a.id as GrenadeId) : DEFAULT_GEAR[0],
-    b && b.slot === 'gadget' ? (b.id as GadgetId) : DEFAULT_GEAR[1],
+    ...cleanPair(GADGETS, g[1], g[2], [DEFAULT_GEAR[1], DEFAULT_GEAR[2]]),
   ];
 }
 

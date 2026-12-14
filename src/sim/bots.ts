@@ -1,8 +1,8 @@
 import { type BotKind, type Game, type Player } from './game';
-import { angleDiff, clamp, TAU } from './geometry';
+import { angleDiff, castRay, clamp, TAU } from './geometry';
 import type { MapDef } from './map';
-import { PLAYER } from './tuning';
-import { emptyInput, type InputState } from './types';
+import { MELEE, PLAYER } from './tuning';
+import { emptyInput, type InputState, type Rect } from './types';
 import { WEAPONS, type Loadout } from './weapons';
 import type { Post } from './trainingmap';
 
@@ -14,6 +14,10 @@ import type { Post } from './trainingmap';
  *   patrol  - walks a route. Stops and shoots when it sees you.
  *   hunter  - wanders near its spot, and when it hears a gunshot it walks over to look (opening doors).
  *             With seek on (Last Stand) it heads straight for the nearest player instead of wandering.
+ *
+ * In a fight, most bots (the "careful" ones) use cover like a person would: they move to the edge of a
+ * wall, doorway or crate where one side-step hides them, shoot from there, and step back out of sight
+ * to reload or after taking a hit. A few stay bold and just stand and shoot.
  */
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -41,6 +45,9 @@ export function inBotRange(p: { x: number; y: number }, other: { x: number; y: n
   return Math.abs(other.x - p.x) <= BOT_RANGE_X && Math.abs(other.y - p.y) <= BOT_RANGE_Y;
 }
 const WALK = 0.5; // bots walk at half speed (a careful pace)
+const CAREFUL = 0.8; // share of bots that use cover in a fight
+const COVER_RANGE = { guard: 140, other: 240 }; // how far a bot will move to reach cover
+const MIN_FIGHT_DISTANCE = 140; // cover closer than this to you doesn't count
 
 export const NAMES: Record<BotKind, string> = { target: '', guard: 'Guard', patrol: 'Patrol', hunter: 'Hunter' };
 
@@ -70,8 +77,13 @@ interface Brain {
   stuck: number;
   lastPos: Point;
   doorWait: number;
-  doorHold: number; // seconds left holding E on a door it is swinging open
   diedAt: number;
+  careful: boolean; // uses cover in a fight
+  cover: Point | null; // the spot it's heading for / holding in a fight
+  coverMode: 'peek' | 'hide' | null; // peek: shoot from the edge of cover. hide: fully out of sight
+  coverPath: Point[];
+  nextCover: number; // when to look for better cover again
+  hideUntil: number; // got hurt: stay hidden until then
 }
 
 /** A set of bots and their brains, on one map. */
@@ -80,13 +92,17 @@ export class BotSquad {
   difficulty: Difficulty = 'normal';
   nav: NavGrid;
 
+  private navVersion: number;
+
   constructor(private readonly game: Game, map: MapDef) {
     this.nav = new NavGrid(map);
+    this.navVersion = game.mapVersion;
   }
 
   /** Call when the map changes, so paths follow the new walls. */
   setMap(map: MapDef): void {
     this.nav = new NavGrid(map);
+    this.navVersion = this.game.mapVersion;
   }
 
   spawn(kind: BotKind, group: string, post: Post, loadout: Loadout, seek = false): Player {
@@ -97,7 +113,8 @@ export class BotSquad {
       aim: post.angle, seenFor: 0, lastSeen: null, lastSeenAt: -99, alertAngle: null, alertUntil: 0,
       goal: null, path: [], nextWander: this.game.time + 2 + Math.random() * 3,
       trigger: 0, errorSign: Math.random() < 0.5 ? -1 : 1, scanPhase: Math.random() * TAU,
-      stuck: 0, lastPos: { x: post.x, y: post.y }, doorWait: 0, doorHold: 0, diedAt: -1, seek,
+      stuck: 0, lastPos: { x: post.x, y: post.y }, doorWait: 0, diedAt: -1, seek,
+      careful: Math.random() < CAREFUL, cover: null, coverMode: null, coverPath: [], nextCover: 0, hideUntil: 0,
     });
     return p;
   }
@@ -110,6 +127,8 @@ export class BotSquad {
 
   /** Inputs for every living bot this tick. `humans` are the players they hunt. */
   inputs(game: Game, dt: number, humans: Player[]): Map<number, InputState> {
+    // A wall got blown open (or the house changed): find paths through the new holes.
+    if (game.mapVersion !== this.navVersion) { this.nav = new NavGrid(game.map); this.navVersion = game.mapVersion; }
     const out = new Map<number, InputState>();
     for (const p of game.players) {
       const b = this.brains.get(p.id);
@@ -138,6 +157,8 @@ export class BotSquad {
     // Shot by someone it can't see: spin round to look.
     b.alertAngle = Math.atan2(from.y - victim.y, from.x - victim.x);
     b.alertUntil = game.time + 3;
+    // Hurt and not badly outmatched: duck out of sight for a moment before peeking again.
+    if (b.careful && victim.health < 70 && Math.random() < 0.6) { b.hideUntil = game.time + 1 + Math.random(); b.nextCover = 0; }
     if (b.kind === 'hunter') { b.goal = { x: from.x, y: from.y }; b.path = this.nav.path(victim, b.goal); }
   }
 
@@ -156,8 +177,6 @@ export class BotSquad {
     const inp = emptyInput(b.aim);
     b.trigger = Math.max(0, b.trigger - dt);
     b.doorWait = Math.max(0, b.doorWait - dt);
-    b.doorHold = Math.max(0, b.doorHold - dt);
-    if (b.doorHold > 0) inp.interactHeld = true;
 
     // Who can it see right now? (Uses the same vision cone and walls as players.)
     let target: Player | null = null;
@@ -180,11 +199,20 @@ export class BotSquad {
       want = exact + error;
       b.aim = turnToward(b.aim, want, lvl.turnSpeed * dt);
       const w = WEAPONS[p.loadout[p.weaponIndex]];
-      if (b.seenFor >= lvl.reaction && Math.abs(angleDiff(b.aim, want)) < 0.1 && b.trigger <= 0) {
+      // Right up close: hit you with the gun instead (as long as it's facing you).
+      if (best < PLAYER.radius * 2 + MELEE.reach - 4 && b.seenFor >= lvl.reaction && Math.abs(angleDiff(b.aim, exact)) < 0.6 && p.meleeLeft <= 0) {
+        inp.meleePressed = true;
+      } else if (b.seenFor >= lvl.reaction && Math.abs(angleDiff(b.aim, want)) < 0.1 && b.trigger <= 0) {
         inp.firePressed = true;
         inp.fireHeld = true;
         b.trigger = (w.burstCount ?? 1) > 1 ? w.fireInterval + lvl.pause : Math.max(w.fireInterval, 0.12) + lvl.pause;
       }
+      // Careful bots shoot from the edge of cover, and step back out of sight to reload.
+      if (b.careful) {
+        this.takeCover(game, p, b, target);
+        this.follow(game, p, b, b.coverPath, inp, dt, 0.6);
+      }
+      b.lastPos = { x: p.x, y: p.y };
       inp.aimAngle = b.aim;
       inp.aimDistance = best;
       return inp;
@@ -193,17 +221,30 @@ export class BotSquad {
 
     const w = WEAPONS[p.loadout[p.weaponIndex]];
     if (p.ammo[p.weaponIndex] < w.magazineSize / 2 && p.reloadLeft <= 0) inp.reloadPressed = true;
+    const reloading = p.reloadLeft > 0 || inp.reloadPressed;
 
     // Just lost sight of you: keep the gun on where you were for a moment.
+    let coverMove = false;
     if (b.lastSeen && game.time - b.lastSeenAt < 2.5) {
       want = Math.atan2(b.lastSeen.y - p.y, b.lastSeen.x - p.x);
-      if (b.kind === 'hunter' && game.time - b.lastSeenAt > 0.8 && !b.goal) {
+      if (b.careful) {
+        // Reload out of sight, then go back to the edge of cover to peek where you were.
+        this.takeCover(game, p, b, b.lastSeen, reloading);
+        coverMove = b.coverPath.length > 0;
+        if (coverMove) this.follow(game, p, b, b.coverPath, inp, dt, 0.6);
+      }
+      if (!coverMove && !reloading && b.kind === 'hunter' && game.time - b.lastSeenAt > 0.8 && !b.goal) {
         b.goal = { ...b.lastSeen };
         b.path = this.nav.path(p, b.goal);
       }
     } else if (b.alertAngle !== null && game.time < b.alertUntil) {
       want = b.alertAngle; // got shot: look that way
     } else {
+      if (b.coverMode) {
+        // The fight's over: keep watching the way you were last seen from wherever it took cover.
+        if (b.lastSeen) b.facing = Math.atan2(b.lastSeen.y - p.y, b.lastSeen.x - p.x);
+        b.cover = null; b.coverMode = null; b.coverPath = [];
+      }
       b.alertAngle = null;
       if (b.kind === 'patrol' && b.route.length) {
         const goal = b.route[b.routeIndex % b.route.length];
@@ -227,7 +268,7 @@ export class BotSquad {
     }
 
     // Walk along the path, facing where it's going.
-    if (b.goal) {
+    if (b.goal && !coverMove) {
       while (b.path.length && Math.hypot(b.path[0].x - p.x, b.path[0].y - p.y) < 14) b.path.shift();
       if (!b.path.length) {
         if (b.kind !== 'patrol') { b.facing = b.aim; }
@@ -249,19 +290,100 @@ export class BotSquad {
     return inp;
   }
 
-  /** Bots open closed doors in their way (holding E like a player until it swings wide open). */
-  private openDoorsAhead(game: Game, p: Player, b: Brain, inp: InputState): void {
+  // --- Cover -------------------------------------------------------------------------
+
+  /** Picks (or keeps) a spot to fight from. `threat` is the player, or where they were last seen. */
+  private takeCover(game: Game, p: Player, b: Brain, threat: Point, reloading = p.reloadLeft > 0): void {
+    const mode = reloading || p.ammo[p.weaponIndex] <= 0 || game.time < b.hideUntil ? 'hide' : 'peek';
+    if (mode === b.coverMode && game.time < b.nextCover) return;
+    const changed = mode !== b.coverMode;
+    b.coverMode = mode;
+    b.nextCover = game.time + 1.2 + Math.random() * 0.6;
+    const blockers = game.sightBlockers();
+    if (!changed && b.cover && this.coverWorks(b.cover, threat, mode, blockers)) return;
+    // Already standing somewhere that works: stay put.
+    if (this.coverWorks(p, threat, mode, blockers) && (mode === 'hide' || this.sideStepHides(p, threat, blockers))) {
+      b.cover = null; b.coverPath = [];
+      return;
+    }
+    const spot = this.findCover(p, threat, mode, b.kind === 'guard' ? COVER_RANGE.guard : COVER_RANGE.other, blockers);
+    b.cover = spot?.at ?? null;
+    b.coverPath = spot?.path ?? [];
+  }
+
+  /** peek: can see the threat from here. hide: the threat can't see any part of you here. */
+  private coverWorks(q: Point, threat: Point, mode: 'peek' | 'hide', blockers: Rect[]): boolean {
+    if (mode === 'peek') return Math.hypot(q.x - threat.x, q.y - threat.y) >= MIN_FIGHT_DISTANCE && sees(threat, q, blockers);
+    const d = Math.hypot(q.x - threat.x, q.y - threat.y) || 1;
+    const sx = (-(q.y - threat.y) / d) * PLAYER.radius, sy = ((q.x - threat.x) / d) * PLAYER.radius;
+    return !sees(threat, q, blockers) && !sees(threat, { x: q.x + sx, y: q.y + sy }, blockers) && !sees(threat, { x: q.x - sx, y: q.y - sy }, blockers);
+  }
+
+  /** Is there a hidden spot one side-step away? That's what makes a spot "the edge of cover". */
+  private sideStepHides(q: Point, threat: Point, blockers: Rect[]): boolean {
+    const d = Math.hypot(q.x - threat.x, q.y - threat.y) || 1;
+    const ux = -(q.y - threat.y) / d, uy = (q.x - threat.x) / d;
+    for (const s of [1, -1]) {
+      const h = { x: q.x + ux * s * 36, y: q.y + uy * s * 36 };
+      if (this.nav.open(h) && this.nav.straight(q, h) && !sees(threat, h, blockers)) return true;
+    }
+    return false;
+  }
+
+  /** The best nearby spot of the wanted kind that the bot can walk to, or null. */
+  private findCover(from: Point, threat: Point, mode: 'peek' | 'hide', range: number, blockers: Rect[]): { at: Point; path: Point[] } | null {
+    const step = 30;
+    // Only walls and crates near enough to matter (keeps the many sight checks below cheap).
+    const reach = range + Math.hypot(from.x - threat.x, from.y - threat.y) + 40;
+    const near = blockers.filter((r) => r.x < from.x + reach && r.x + r.w > from.x - reach && r.y < from.y + reach && r.y + r.h > from.y - reach);
+    blockers = near;
+    const found: { at: Point; score: number }[] = [];
+    for (let dy = -range; dy <= range; dy += step) {
+      for (let dx = -range; dx <= range; dx += step) {
+        const dist = Math.hypot(dx, dy);
+        if (dist > range) continue;
+        const q = this.nav.center({ x: from.x + dx, y: from.y + dy });
+        if (!this.nav.roomy(q) || !this.coverWorks(q, threat, mode, blockers)) continue;
+        if (mode === 'peek' && !this.sideStepHides(q, threat, blockers)) continue;
+        const toThreat = Math.hypot(q.x - threat.x, q.y - threat.y);
+        // Close by is best. Peeking: not too close to you either. Hiding: not right in your face.
+        const score = dist + (mode === 'peek' ? Math.max(0, 260 - toThreat) * 0.6 : Math.max(0, 200 - toThreat)) + Math.random() * 25;
+        found.push({ at: q, score });
+      }
+    }
+    found.sort((a, b) => a.score - b.score);
+    for (const f of found.slice(0, 6)) {
+      const path = this.nav.path(from, f.at);
+      if (!path.length && Math.hypot(f.at.x - from.x, f.at.y - from.y) > 14) continue;
+      let len = 0, at = from;
+      for (const q of path) { len += Math.hypot(q.x - at.x, q.y - at.y); at = q; }
+      if (len <= range * 1.6) return { at: f.at, path };
+    }
+    return null;
+  }
+
+  /** Walks along `path` (removing points as they're reached), opening doors and giving up if stuck. */
+  private follow(game: Game, p: Player, b: Brain, path: Point[], inp: InputState, dt: number, speed: number): void {
+    while (path.length && Math.hypot(path[0].x - p.x, path[0].y - p.y) < 12) path.shift();
+    if (!path.length) return;
+    walkToward(inp, p, path[0], speed);
+    this.openDoorsAhead(game, p, b, inp, path);
+    const moved = Math.hypot(p.x - b.lastPos.x, p.y - b.lastPos.y);
+    b.stuck = moved < 0.3 ? b.stuck + dt : 0;
+    if (b.stuck > 1.2) { b.stuck = 0; path.length = 0; b.nextCover = 0; }
+  }
+
+  /** Bots open closed doors in their way (tapping E like a player). */
+  private openDoorsAhead(game: Game, p: Player, b: Brain, inp: InputState, path = b.path): void {
     if (b.doorWait > 0) return;
     for (const d of game.doors) {
-      if (d.open) continue;
+      if (d.open || d.target !== 0 || d.locked) continue;
       const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
       if (Math.hypot(cx - p.x, cy - p.y) > 55) continue;
-      const toward = b.path.slice(0, 4).some((q) => Math.hypot(q.x - cx, q.y - cy) < 50);
+      const toward = path.slice(0, 4).some((q) => Math.hypot(q.x - cx, q.y - cy) < 50);
       if (!toward) continue;
       inp.interactPressed = true;
-      inp.interactHeld = true;
-      b.doorHold = 0.95;
-      b.doorWait = 1.4;
+      b.doorWait = 1;
       return;
     }
   }
@@ -275,6 +397,12 @@ function walkToward(inp: InputState, p: Point, goal: Point, speed: number): void
   const s = Math.min(speed, d / 30); // slow down when arriving
   inp.moveX = (dx / d) * s;
   inp.moveY = (dy / d) * s;
+}
+
+/** Could someone standing at `a` see point `q` (walls, crates and doors in the way; ignores vision cones)? */
+function sees(a: Point, q: Point, blockers: Rect[]): boolean {
+  const d = Math.hypot(q.x - a.x, q.y - a.y);
+  return castRay(a.x, a.y, Math.atan2(q.y - a.y, q.x - a.x), d, blockers) >= d - 0.5;
 }
 
 function turnToward(from: number, to: number, maxStep: number): number {
@@ -316,6 +444,19 @@ export class NavGrid {
 
   open(p: Point): boolean {
     return !this.blocked[this.index(p)];
+  }
+
+  /** The middle of the grid cell p is in. */
+  center(p: Point): Point {
+    const i = this.index(p);
+    return { x: (i % this.cols + 0.5) * this.cell, y: (Math.floor(i / this.cols) + 0.5) * this.cell };
+  }
+
+  /** Open, and so are the cells around it, so a bot can stand here without scraping a wall. */
+  roomy(p: Point): boolean {
+    const i = this.index(p), cx = i % this.cols;
+    if (this.blocked[i] || cx === 0 || cx === this.cols - 1) return false;
+    return !this.blocked[i - 1] && !this.blocked[i + 1] && !this.blocked[i - this.cols] && !this.blocked[i + this.cols];
   }
 
   /** The nearest open cell to i (bots standing right against a wall can be in a "blocked" cell). */
@@ -372,7 +513,7 @@ export class NavGrid {
   }
 
   /** Can a bot walk straight from a to b? Checks the grid every half cell. */
-  private straight(a: Point, b: Point): boolean {
+  straight(a: Point, b: Point): boolean {
     const d = Math.hypot(b.x - a.x, b.y - a.y);
     const n = Math.ceil(d / (this.cell / 2));
     for (let k = 1; k < n; k++) {

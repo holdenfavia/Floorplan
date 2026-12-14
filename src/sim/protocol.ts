@@ -1,11 +1,12 @@
 import type { Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
 import type { Gear, RoleGadgets } from './gear';
+import type { MapPick } from './environments';
 import type { ModeId } from './modes';
 import type { MapDef } from './map';
 import type { TrainingView } from './training';
 import type { TrainingAction } from './trainingmap';
 import type { SoundEvent } from './sound';
-import type { InputState } from './types';
+import type { InputState, Rect } from './types';
 import type { Loadout } from './weapons';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
@@ -16,6 +17,8 @@ export type ClientMessage =
   | { t: 'team'; team: number } // switch to the other team while in the lobby
   | { t: 'start' } // host only: start the match
   | { t: 'mode'; mode: ModeId } // host only, in the lobby: pick the game mode
+  | { t: 'map'; pick: MapPick } // host only, in the lobby: pick the kind of map (or random)
+  | { t: 'size'; unlimited: boolean } // host only, in the lobby: 2 vs 2 (default) or Unlimited players
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
   | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets } // your guns and grenade/gadget(s); in a match they apply from your next spawn
   | { t: 'cushion'; cushion: number } // your movement cushion setting, 0 snappy .. 100 fluid
@@ -35,6 +38,8 @@ export interface LobbyInfo {
   members: LobbyMember[];
   playing: boolean; // a match is running in this lobby
   mode: ModeId; // the game mode the host picked
+  mapPick: MapPick; // the kind of map the host picked
+  unlimited: boolean; // false: 2 vs 2, true: the host switched the lobby to Unlimited players
 }
 
 export interface RosterEntry {
@@ -53,6 +58,7 @@ export interface KillEvent { killer: string; killerTeam: number; victim: string;
 export interface Snapshot {
   t: 'state';
   you: number;
+  watching: number; // you're dead and spectating this teammate (their view, fog and all), or -1
   ack?: number; // the last of your inputs (by seq) the server has used: your browser replays the ones after it
   time: number;
   round: number;
@@ -61,6 +67,7 @@ export interface Snapshot {
   bannerUntil: number;
   doors: number[]; // how far each door has swung, in radians (0 = shut)
   broken: boolean[]; // blown off by a breaching charge?
+  breaches: Rect[]; // holes blown through inside walls this round, in order
   locked: boolean[]; // barricaded?
   mode: ModeId;
   objective: Objective; // bomb sites, the bomb, the hostage, the round clock...

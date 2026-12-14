@@ -2,7 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <title>Floorplan</title>
     <meta name="claude:search" content="Floorplan, a slow top-down shooter prototype played online in the browser. Players create a lobby with a 2-digit code that friends enter to join; up to four players, two teams, clear a small two-room building with doors and cover, using vision cones that walls block and guns that kill in one or two hits. Drawn in a grounded style: a concrete yard, a wooden-floored building, crates, counters and top-down operators in helmets." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2326282b'/%3E%3Ccircle cx='5' cy='11' r='2' fill='%234d8cff'/%3E%3Ccircle cx='11' cy='5' r='2' fill='%23ff8c33'/%3E%3C/svg%3E" />
@@ -53,7 +55,7 @@
         </form>
         <section class="tab" data-tab="loadouts" hidden>
           <h2>Preferred loadouts</h2>
-          <p class="note">Keep up to three. The one you pick here is what you take into every lobby.</p>
+          <p class="note">Keep three. The one you pick on the left is what you take into every lobby. Click a gun or gadget to swap it.</p>
           <div id="home-loadout"></div>
         </section>
         <section class="tab" data-tab="settings" hidden>
@@ -71,6 +73,12 @@
       <p class="slot-label">Game mode</p>
       <div class="modes" id="modes"></div>
       <p id="mode-blurb"></p>
+      <p class="slot-label">Map</p>
+      <div class="modes" id="maps"></div>
+      <p id="map-blurb"></p>
+      <p class="slot-label">Players</p>
+      <div class="modes" id="sizes"></div>
+      <p id="size-blurb"></p>
       <div class="teams">
         <div class="team team-0"><h3>Blue</h3><ul id="team-0"></ul></div>
         <div class="team team-1"><h3>Orange</h3><ul id="team-1"></ul></div>
@@ -112,7 +120,7 @@
       </div>
     </div>
 
-    <!-- Loadout: main gun, pistol, grenade, gadget. Opens from the menu, the lobby and the Esc menu -->
+    <!-- Loadout: main gun, pistol, grenade, two gadgets. Opens from the menu, the lobby and the Esc menu -->
     <div id="loadout-screen" class="screen" hidden>
       <h2>Loadout</h2>
       <p class="note">Saved in this browser. Changes during a match apply when you next spawn.</p>

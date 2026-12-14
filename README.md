@@ -75,9 +75,12 @@ The server goes to sleep when nobody is playing, so a small game like this costs
 | Switch gun | Q | Y / Triangle |
 | Open / close door | E | A / Cross |
 | Throw grenade | G | RB / R1 |
-| Use gadget | F | LB / L1 |
+| Use gadget 1 | F | LB / L1 |
+| Use gadget 2 | T | B / Circle |
 
 These are the default keys. Change any of them on the home screen's **Keybinds** tab (or Esc → **Keybinds** during a match); they're saved in your browser.
+
+**Phone and iPad (claw grip):** turn on **Settings → Gameplay → Touch controls** (off by default). Hold the device sideways with both hands. Thumbs: the left stick moves, the right stick aims (push it further to look further; let go and your aim stays put). Index fingers in the top corners: FIRE (right) and STEADY (left), with SWAP and RELOAD just below them. DOOR, MELEE, NADE, GADGET 1 and GADGET 2 sit by your right thumb. The II button at the top opens the menu.
 
 Click the game once so it gets your keyboard. For a gamepad, press any button on it after the page loads so the browser notices it.
 
@@ -121,7 +124,7 @@ The host picks a mode in the lobby (and can end a match from the Esc menu to go 
 - **One in the Chamber**: a pistol with one bullet that always kills; a kill gives you another. Out of bullets, left click knifes. 3 lives each.
 - **Last Stand** (co-op): everyone starts in the house and holds it against waves of bots (the training range bots, in `src/sim/bots.ts`) coming in from the yard. Each wave has more bots, better guns and sharper aim. Clear a wave and everyone gets back up. If you're all down at once, you're overrun and it starts again from wave 1.
 
-In Bomb Defuse and Hostage Rescue attackers and defenders get different gadgets: attackers pick from the breaching charge, decoy and **door camera** (slide it under a door to mark enemies on the other side for 8s); defenders pick from the motion sensor, **barricade** (boards up a door so only a breaching charge gets through) and **trip alarm** (marks enemies who walk past it).
+In Bomb Defuse and Hostage Rescue attackers and defenders get different gadgets (two each): attackers pick two from the breaching charge, decoy and **door camera** (slide it under a door to mark enemies on the other side for 8s); defenders pick two from the motion sensor, **barricade** (boards up a door so only a breaching charge gets through) and **trip alarm** (marks enemies who walk past it).
 
 All mode tuning (round times, money, prices, the Gun Game ladder) is in `src/sim/modes.ts`.
 
@@ -131,12 +134,12 @@ All mode tuning (round times, money, prices, the Gun Game ladder) is in `src/sim
 - **Vision.** You only see inside your vision cone (plus a small circle right around you). Walls, crates and closed doors block vision. Enemies you can't see aren't shown (the server doesn't even send them). Gunfire tracers are always visible, so shooting gives away your position.
 - **Accuracy settles.** Moving, turning and shooting make you unsteady; stand still for a moment and your aim settles. The circle at your crosshair shows where your next bullet can land.
 - **Lethal guns.** Everyone has 100 health.
-  - **Loadout**: pick a main gun, a pistol, a grenade and a gadget on the Loadout screen. Open it from the home screen's **Loadouts** tab, the lobby or the Esc menu. You can keep three preferred loadouts; the one you pick is what you take into every lobby. They're saved in your browser; during a match it applies when you next spawn. Q swaps guns.
+  - **Loadout**: pick a main gun, a pistol, a grenade and two different gadgets on the Loadout screen. Open it from the home screen's **Loadouts** tab, the lobby or the Esc menu. You can keep three preferred loadouts; the one you pick is what you take into every lobby. They're saved in your browser; during a match it applies when you next spawn. Q swaps guns.
   - **Main guns**: Carbine, Marksman rifle, SMG, Burst PDW, Assault rifle, LMG, DMR, Pump shotgun, Slug shotgun, Double barrel, SPAS-12.
   - **Pistols**: Service pistol, Revolver, Machine pistol.
   - Every gun's numbers (damage, magazine, reload, accuracy, recoil, pellets, bursts, how much it slows you) are in `src/sim/weapons.ts`.
 - **Grenades** (G, thrown to your crosshair, they bounce off walls and fly over low cover and windows): **Frag** explodes after 2.5s (walls stop the blast, it hurts teammates too). **Flashbang** blinds anyone who can see it; look away to shrug it off. **Smoke** makes a cloud nobody can see through for 14s (bullets still go through).
-- **Gadgets** (F): **Breaching charge** sticks to the door you're next to and blows it off after 2.5s, hurting and stunning whoever is behind it. **Motion sensor** marks enemies near it for your team every 1.5s (enemies can shoot it). **Decoy** fakes bursts of gunfire for 8s.
+- **Gadgets** (F for the first, T for the second; you carry two different ones): **Breaching charge** sticks to the door or inside wall you're next to and after 2.5s blows the door off or a walk-through hole in the wall, hurting and stunning whoever is behind it (inside walls are paler drywall; outside brick walls can't be breached). **Motion sensor** marks enemies near it for your team every 1.5s (enemies can shoot it). **Decoy** fakes bursts of gunfire for 8s.
 - Grenade and gadget numbers are in `src/sim/gear.ts`.
 - **Recoil** kicks your aim sideways each shot and recovers over a fraction of a second.
 - **Cover.** Grey walls, brown crates and doors block everything. Green counters are **low cover**: they block movement but you can see and shoot over them.
@@ -169,7 +172,8 @@ src/sim/                The game rules, shared by the server and the browser. No
 src/client/             The browser side
   main.ts               Connects, sends your input, smooths movement, camera
   net.ts                The WebSocket connection
-  input.ts              Keyboard / mouse / gamepad -> InputState
+  input.ts              Keyboard / mouse / gamepad / touch -> InputState
+  touch.ts              On-screen claw-grip controls for phones and tablets (Settings toggle)
   render.ts             Drawing: map, players, fog of war, HUD, scoreboard
   audio.ts sounds.ts    Game sound: positional playback (Web Audio) and the list of sound files
 public/sfx/             The sound files (CC0) and their credits

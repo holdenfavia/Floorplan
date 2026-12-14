@@ -1,5 +1,8 @@
+import { drawGunTop } from './gunart';
+import { drawEnvGround, drawFloorStyle, drawPalm, drawPropArt, floorStyle } from './propart';
 import { key } from './keybinds';
 import type { Door, Player, Tracer } from '../sim/game';
+import type { Rect } from '../sim/types';
 import type { Block, Ground, Label, MapDef } from '../sim/map';
 import type { StationView } from '../sim/training';
 import { PLAYER } from '../sim/tuning';
@@ -13,12 +16,6 @@ import { WEAPONS, type WeaponId } from '../sim/weapons';
  *  (bakeMap) and then copied to the screen every frame, which keeps drawing cheap. */
 
 const TEAM_ACCENT = ['#4d8cff', '#ff8c33']; // bright team colours: armbands, rings, names
-const TEAM_VEST = ['#34465f', '#6b5438']; // plate carrier: navy for Blue, coyote brown for Orange
-const TEAM_HELMET = ['#2c3a4c', '#5a4a33'];
-const SLEEVE = '#3a3d38';
-const GLOVE = '#1d1e1c';
-const GUN = '#18191b';
-const GUN_LIGHT = '#34363a';
 const LIGHT = { x: 5, y: 7 }; // shadow offset: light comes from the top left
 const BAKE_SCALE = 2; // map texture pixels per world unit (sharp on high-DPI screens)
 // Big maps (the training range) get a slightly softer texture so they fit in memory on phones,
@@ -110,54 +107,87 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
 
 // ---------------------------------------------------------------- the baked map
 
-interface Tile { x: number; y: number; w: number; h: number; canvas: HTMLCanvasElement } // x..h in world units
-let baked: { map: MapDef; tiles: Tile[] } | null = null;
+interface Tile { x: number; y: number; w: number; h: number; scale: number; canvas: HTMLCanvasElement } // x..h in world units
+let baked: { base: MapDef; map: MapDef; holes: Rect[]; tiles: Tile[] } | null = null;
 
-/** Draws the floors, walls, crates and counters (everything except doors). */
-export function drawMapArt(ctx: Ctx, map: MapDef): void {
-  if (!baked || baked.map !== map) baked = { map, tiles: bakeMap(map) };
+/** Draws the floors, walls, crates and counters (everything except doors).
+ *  base is the map as it was made; map is the same with breached holes cut out of its walls, and `holes` lists them.
+ *  When a hole is added, only the tiles around it are redrawn. */
+export function drawMapArt(ctx: Ctx, base: MapDef, map: MapDef = base, holes: Rect[] = []): void {
+  if (!baked || baked.base !== base || holes.length < baked.holes.length || !sameStart(baked.holes, holes)) {
+    baked = { base, map, holes: [...holes], tiles: bakeMap(map, holes) };
+  } else if (holes.length > baked.holes.length || baked.map !== map) {
+    const fresh = holes.slice(baked.holes.length);
+    baked.map = map;
+    baked.holes = [...holes];
+    for (const t of baked.tiles) {
+      if (!fresh.some((h) => h.x - 60 < t.x + t.w && t.x < h.x + h.w + 60 && h.y - 60 < t.y + t.h && t.y < h.y + h.h + 60)) continue;
+      paintTile(t, map, holes);
+    }
+  }
   for (const t of baked.tiles) ctx.drawImage(t.canvas, t.x, t.y, t.w, t.h);
 }
 
-function bakeMap(map: MapDef): Tile[] {
+const sameStart = (a: Rect[], b: Rect[]) => a.every((h, i) => b[i] && h.x === b[i].x && h.y === b[i].y && h.w === b[i].w && h.h === b[i].h);
+
+function bakeMap(map: MapDef, holes: Rect[]): Tile[] {
   const scale = Math.min(BAKE_SCALE, Math.sqrt(BAKE_BUDGET / (map.width * map.height)));
   const step = BAKE_TILE / scale; // tile size in world units
   const tiles: Tile[] = [];
   for (let y = 0; y < map.height; y += step) {
     for (let x = 0; x < map.width; x += step) {
       const w = Math.min(step, map.width - x), h = Math.min(step, map.height - y);
-      const [canvas, ctx] = makeCanvas(w * scale, h * scale);
-      ctx.scale(scale, scale);
-      ctx.translate(-x, -y);
-      paintMap(ctx, map);
-      tiles.push({ x, y, w, h, canvas });
+      const [canvas] = makeCanvas(w * scale, h * scale);
+      const t = { x, y, w, h, scale, canvas };
+      paintTile(t, map, holes);
+      tiles.push(t);
     }
   }
   return tiles;
 }
 
-function paintMap(ctx: Ctx, map: MapDef): void {
+function paintTile(t: Tile, map: MapDef, holes: Rect[]): void {
+  const ctx = t.canvas.getContext('2d')!;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, t.canvas.width, t.canvas.height);
+  ctx.scale(t.scale, t.scale);
+  ctx.translate(-t.x, -t.y);
+  paintMap(ctx, map, holes);
+}
+
+function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = []): void {
   if (map.outdoor === 'grass') drawGrassland(ctx, map);
-  else drawYard(ctx, map);
-  for (const r of map.indoor) drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 11);
-  // Generated houses: kitchens and bathrooms get tiles, other rooms their own boards.
+  else if (!drawEnvGround(ctx, map)) drawYard(ctx, map);
+  for (const r of map.indoor) {
+    if (map.env === 'warehouse') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 11);
+    else drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 11);
+  }
+  // Generated maps: kitchens and bathrooms get tiles, other rooms their own boards;
+  // banks, offices, warehouses and apartments have their own floors too (propart.ts).
   map.rooms?.forEach((r, i) => {
-    if (r.type === 'concrete') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 60 + i);
+    const style = floorStyle(map, r);
+    if (style) drawFloorStyle(ctx, style, r.x, r.y, r.w, r.h, 20 + i);
+    else if (r.type === 'concrete' || r.type === 'warehouse' || r.type === 'storeroom') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 60 + i);
+    else if (r.type === 'lobby') drawTileFloor(ctx, r.x, r.y, r.w, r.h, 40, 40 + i);
+    else if (r.type === 'breakroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, 30, 40 + i);
     else if (r.type === 'kitchen' || r.type === 'bathroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, r.type === 'bathroom' ? 22 : 34, 40 + i);
     else drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 20 + i);
   });
 
+  // Blown-open walls: scorch and plaster on the floor, under everything that's still standing.
+  holes.forEach((h, i) => drawBreachRubble(ctx, h, i));
+
   // Shadows first, so every block sits on top of every shadow.
   for (const b of map.blocks) if (b.kind !== 'window') drawBlockShadow(ctx, b);
   map.blocks.forEach((b, i) => {
-    if (drawNamedBlock(ctx, b, i)) return;
+    if (drawPropArt(ctx, b, i) || drawNamedBlock(ctx, b, i)) return;
     if (b.kind === 'window') drawWindow(ctx, b);
     else if (b.kind === 'crate') drawCrate(ctx, b, i);
     else if (b.kind === 'low') drawCounter(ctx, b, i);
     else drawWall(ctx, b, i);
   });
   // Trees last: their leaves hang over everything around them.
-  map.blocks.forEach((b, i) => { if (b.name === 'tree') drawTree(ctx, b, i); });
+  map.blocks.forEach((b, i) => { if (b.name === 'tree') drawTree(ctx, b, i); else if (b.name === 'palm') drawPalm(ctx, b, i); });
   for (const l of map.labels ?? []) drawGroundLabel(ctx, l);
 }
 
@@ -563,6 +593,94 @@ function drawNamedBlock(ctx: Ctx, b: Block, seed: number): boolean {
       if (b.name === 'safe') { ctx.fillStyle = '#9a9d9f'; ctx.beginPath(); ctx.arc(b.x + b.w / 2, b.y + b.h / 2, 6, 0, Math.PI * 2); ctx.fill(); }
       return true;
     }
+    case 'boxes': {
+      // Cardboard moving boxes, a few stacked, each with a strip of tape across the top.
+      const cells: [number, number, number, number][] = b.w >= 44 && b.h >= 44
+        ? [[0, 0, 0.55, 0.55], [0.5, 0.05, 0.5, 0.5], [0.05, 0.5, 0.5, 0.5], [0.48, 0.48, 0.52, 0.52]]
+        : [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]];
+      for (const [fx, fy, fw, fh] of cells) {
+        const cx = b.x + b.w * fx, cy = b.y + b.h * fy, cw = b.w * fw, ch = b.h * fh;
+        const tone = 0.88 + r() * 0.2;
+        ctx.fillStyle = `rgb(${Math.round(176 * tone)},${Math.round(136 * tone)},${Math.round(88 * tone)})`;
+        ctx.fillRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1);
+        ctx.strokeStyle = 'rgba(70,45,20,0.6)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1);
+        ctx.fillStyle = 'rgba(225,205,160,0.8)'; // tape
+        if (cw >= ch) ctx.fillRect(cx + 1, cy + ch / 2 - 2, cw - 2, 4); else ctx.fillRect(cx + cw / 2 - 2, cy + 1, 4, ch - 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.15)';
+        ctx.fillRect(cx + 1, cy + 1, cw - 2, 1.5);
+      }
+      return true;
+    }
+    case 'chimney': {
+      // A brick column: rows of bricks with a dark flue in the middle.
+      ctx.fillStyle = '#7a3a2c';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(210,190,170,0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let y = b.y + 6, row = 0; y < b.y + b.h; y += 6, row++) {
+        ctx.moveTo(b.x, y); ctx.lineTo(b.x + b.w, y);
+        for (let x = b.x + (row % 2 ? 6 : 12); x < b.x + b.w; x += 12) { ctx.moveTo(x, y - 6); ctx.lineTo(x, y); }
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#1d1714';
+      ctx.fillRect(b.x + b.w * 0.3, b.y + b.h * 0.3, b.w * 0.4, b.h * 0.4);
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      return true;
+    }
+    case 'shelf divider': {
+      // A tall open shelf seen from above: a wooden frame with rows of book spines.
+      ctx.fillStyle = '#5c4027';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      const along = horizontal ? b.w : b.h;
+      const colors = ['#8c2b23', '#2f4f7a', '#c9b27a', '#3e5a38', '#6b3f6b', '#d8d2c4'];
+      for (let t = 3; t < along - 3;) {
+        const bw = 3 + r() * 4;
+        ctx.fillStyle = colors[Math.floor(r() * colors.length)];
+        if (horizontal) ctx.fillRect(b.x + t, b.y + 4, Math.min(bw, along - 3 - t), b.h - 8);
+        else ctx.fillRect(b.x + 4, b.y + t, b.w - 8, Math.min(bw, along - 3 - t));
+        t += bw + 0.6;
+      }
+      ctx.strokeStyle = '#3a2716';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(b.x + 1.5, b.y + 1.5, b.w - 3, b.h - 3);
+      return true;
+    }
+    case 'pantry': {
+      // A tall kitchen cupboard: two painted doors with handles.
+      ctx.fillStyle = '#d6d1c4';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      ctx.beginPath();
+      if (horizontal) { ctx.moveTo(b.x + b.w / 2, b.y); ctx.lineTo(b.x + b.w / 2, b.y + b.h); } else { ctx.moveTo(b.x, b.y + b.h / 2); ctx.lineTo(b.x + b.w, b.y + b.h / 2); }
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillRect(b.x, b.y, b.w, 2);
+      return true;
+    }
+    case 'woodpile': {
+      // Split logs stacked in a row: round ends with growth rings.
+      ctx.fillStyle = '#4a3420';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      const rad = Math.min(b.w, b.h) / 4;
+      for (let t = rad; t < Math.max(b.w, b.h) - rad / 2; t += rad * 1.7) {
+        for (const f of [0.27, 0.73]) {
+          const cx = horizontal ? b.x + t : b.x + b.w * f, cy = horizontal ? b.y + b.h * f : b.y + t;
+          ctx.fillStyle = '#b08a5a';
+          ctx.beginPath(); ctx.arc(cx, cy, rad * 0.95, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = 'rgba(80,50,25,0.7)'; ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.beginPath(); ctx.arc(cx, cy, rad * 0.45, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      return true;
+    }
     case 'barrels': {
       const rad = Math.min(b.w, b.h) / 4;
       for (const [fx, fy] of [[0.27, 0.27], [0.73, 0.27], [0.27, 0.73], [0.73, 0.73]]) {
@@ -738,7 +856,7 @@ function drawWoodFloor(ctx: Ctx, x: number, y: number, w: number, h: number, see
 }
 
 function drawBlockShadow(ctx: Ctx, b: Block) {
-  if (b.name === 'tree' || b.name === 'bush') return; // drawn with their own soft shadows
+  if (b.name === 'tree' || b.name === 'bush' || b.name === 'palm') return; // drawn with their own soft shadows
   // A soft shadow from a few stacked, growing rectangles (canvas blur filters are slow and patchy).
   const off = b.kind === 'low' ? 0.5 : 1;
   const strength = b.kind === 'low' ? 0.1 : 0.14;
@@ -753,6 +871,7 @@ function drawBlockShadow(ctx: Ctx, b: Block) {
 
 /** Walls: poured concrete seen from above, with a bevelled top edge. */
 function drawWall(ctx: Ctx, b: Block, seed: number) {
+  if (b.breakable) { drawDrywall(ctx, b, seed); return; }
   ctx.fillStyle = '#7d7f80';
   ctx.fillRect(b.x, b.y, b.w, b.h);
   ctx.save();
@@ -776,6 +895,70 @@ function drawWall(ctx: Ctx, b: Block, seed: number) {
   if (b.w > b.h) { ctx.moveTo(b.x, b.y + b.h / 2); ctx.lineTo(b.x + b.w, b.y + b.h / 2); }
   else { ctx.moveTo(b.x + b.w / 2, b.y); ctx.lineTo(b.x + b.w / 2, b.y + b.h); }
   ctx.stroke();
+}
+
+/** Inside walls a breaching charge can blow through: paler plaster on studs, no block-wall cap line. */
+function drawDrywall(ctx: Ctx, b: Block, seed: number) {
+  ctx.fillStyle = '#9b9892';
+  ctx.fillRect(b.x, b.y, b.w, b.h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(b.x, b.y, b.w, b.h);
+  ctx.clip();
+  grain(ctx, b.x, b.y, b.w, b.h, 0.14, seed * 17);
+  // Studs every 40 units, seen from above as faint ticks across the wall.
+  ctx.strokeStyle = 'rgba(70,60,45,0.22)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (b.w > b.h) for (let x = Math.ceil(b.x / 40) * 40; x < b.x + b.w; x += 40) { ctx.moveTo(x, b.y + 3); ctx.lineTo(x, b.y + b.h - 3); }
+  else for (let y = Math.ceil(b.y / 40) * 40; y < b.y + b.h; y += 40) { ctx.moveTo(b.x + 3, y); ctx.lineTo(b.x + b.w - 3, y); }
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.fillRect(b.x, b.y, b.w, 1.5);
+  ctx.fillRect(b.x, b.y, 1.5, b.h);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(b.x, b.y + b.h - 1.5, b.w, 1.5);
+  ctx.fillRect(b.x + b.w - 1.5, b.y, 1.5, b.h);
+}
+
+/** A wall blown open: scorch on the floor, broken plaster chunks and splintered stud ends on both sides. */
+function drawBreachRubble(ctx: Ctx, h: Rect, seed: number) {
+  const r = rng(9001 + seed * 131 + Math.round(h.x + h.y));
+  const vertical = h.h > h.w; // the hole runs along a vertical wall
+  const cx = h.x + h.w / 2, cy = h.y + h.h / 2;
+  const along = vertical ? h.h : h.w;
+  // Scorch mark.
+  const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, along * 0.75);
+  g.addColorStop(0, 'rgba(20,16,12,0.55)');
+  g.addColorStop(1, 'rgba(20,16,12,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(cx, cy, along * 0.75, 0, Math.PI * 2); ctx.fill();
+  // Plaster dust and chunks thrown out both ways.
+  for (let i = 0; i < 46; i++) {
+    const u = (r() - 0.5) * along * 1.1; // along the wall
+    const side = r() < 0.5 ? -1 : 1;
+    const v = side * (4 + Math.pow(r(), 1.6) * 46); // away from the wall
+    const x = vertical ? cx + v : cx + u, y = vertical ? cy + u : cy + v;
+    const s = 1.5 + r() * (i < 14 ? 6 : 3);
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(80,72,60,0.8)' : r() < 0.5 ? 'rgba(196,190,178,0.9)' : 'rgba(160,154,144,0.9)';
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(r() * Math.PI);
+    ctx.fillRect(-s / 2, -s / 2, s, s * (0.6 + r() * 0.8));
+    ctx.restore();
+  }
+  // Ragged plaster edges where the wall was torn.
+  ctx.fillStyle = '#8a867f';
+  for (const end of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const u = end * (along / 2 - r() * 7);
+      const v = (r() - 0.5) * 14;
+      const s = 3 + r() * 4;
+      const x = vertical ? cx + v : cx + u, y = vertical ? cy + u : cy + v;
+      ctx.fillRect(x - s / 2, y - s / 2, s, s);
+    }
+  }
 }
 
 /** Crates: wooden boxes with a frame, planks and a diagonal brace. Long ones become a row of crates. */
@@ -946,59 +1129,265 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
 
 // ---------------------------------------------------------------- players
 
-/** A top-down operator: helmet, shoulders in a plate carrier, arms holding the gun.
- *  `weapon` is the gun in their hands. */
-export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId): void {
+/** How each team's operators look. Blue is a SWAT entry team (navy uniform, black armour, high-cut
+ *  helmet with a face visor, blue shoulder guards). Orange is light recon (ball cap and headset,
+ *  chest rig, rolled sleeves with bare forearms, rifle sling). */
+interface Kit {
+  sleeve: string; skin: string | null; glove: string; vest: string; head: 'swat' | 'cap'; hat: string; outline: number;
+}
+const KITS: Kit[] = [
+  { sleeve: '#26303f', skin: null, glove: '#121314', vest: '#1c1f24', head: 'swat', hat: '#1b1e22', outline: 1 },
+  { sleeve: '#5a5f4e', skin: '#b98a68', glove: '#2b2a27', vest: '#6e5f45', head: 'cap', hat: '#6a5a40', outline: 0 },
+];
+const OUTLINE = '#0b0c0d';
+
+/** Per-player animation memory on this screen: how far they've walked (for the step cycle)
+ *  and when they last fired (for the recoil kick). */
+const anim = new Map<number, { x: number; y: number; dist: number; shots: number; kickAt: number; now: number; crouch: number; crouchAt: number; crouched: boolean }>();
+const CROUCH_TIME = 0.22; // seconds to duck down or stand back up
+const STRIDE = 34; // units walked per full step cycle (left + right foot)
+const KICK_TIME = 0.13;
+const MELEE_TIME = 0.34; // a whole melee strike, wind-up to recovery
+
+function animFor(p: Player, now: number) {
+  let a = anim.get(p.id);
+  if (!a) { a = { x: p.x, y: p.y, dist: 0, shots: p.shots, kickAt: -9, now, crouch: p.crouch ? 1 : 0, crouchAt: -9, crouched: !!p.crouch }; anim.set(p.id, a); }
+  if (now !== a.now) {
+    const d = Math.hypot(p.x - a.x, p.y - a.y);
+    if (d < 60) a.dist += d; // a bigger jump is a respawn, not a step
+    a.x = p.x; a.y = p.y;
+    if (p.shots > a.shots) a.kickAt = now;
+    a.shots = p.shots;
+    // Crouch: ease down / up, and remember when it changed for the little dip.
+    if (!!p.crouch !== a.crouched) { a.crouched = !!p.crouch; a.crouchAt = now; }
+    const step = Math.max(0, Math.min(0.1, now - a.now)) / CROUCH_TIME;
+    a.crouch = p.crouch ? Math.min(1, a.crouch + step) : Math.max(0, a.crouch - step);
+    a.now = now;
+  }
+  if (p.shots < a.shots) a.shots = p.shots; // reset on respawn
+  return a;
+}
+
+/** Elbow position for an arm from shoulder (sx, sy) to hand (hx, hy); bend = which side the elbow goes. */
+function elbow(sx: number, sy: number, hx: number, hy: number, l1: number, l2: number, bend: number): [number, number] {
+  const dx = hx - sx, dy = hy - sy;
+  const d = Math.max(0.01, Math.min(Math.hypot(dx, dy), l1 + l2 - 0.01));
+  const ang = Math.atan2(dy, dx);
+  const A = Math.acos(Math.max(-1, Math.min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d))));
+  return [sx + Math.cos(ang + bend * A) * l1, sy + Math.sin(ang + bend * A) * l1];
+}
+
+/** A two-jointed arm (upper arm, forearm, glove). Player space, facing +x. */
+function arm(ctx: Ctx, kit: Kit, sx: number, sy: number, hx: number, hy: number, bend: number) {
+  const [ex, ey] = elbow(sx, sy, hx, hy, 7.5, 8.5, bend);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (kit.outline) {
+    ctx.strokeStyle = OUTLINE; ctx.lineWidth = 5.2 + kit.outline * 2;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+  }
+  ctx.strokeStyle = kit.sleeve; ctx.lineWidth = 5.2;
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+  ctx.strokeStyle = kit.skin ?? kit.sleeve; ctx.lineWidth = kit.skin ? 4 : 4.6;
+  ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+  if (kit.skin) { // rolled-up sleeve at the elbow
+    ctx.strokeStyle = kit.sleeve; ctx.lineWidth = 5.6;
+    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex + (hx - ex) * 0.15, ey + (hy - ey) * 0.15); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.moveTo(sx, sy - 1); ctx.lineTo(ex, ey - 1); ctx.stroke();
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  ctx.fillStyle = kit.glove;
+  ctx.beginPath(); ctx.arc(hx, hy, 2.6, 0, Math.PI * 2); ctx.fill();
+}
+
+/** A top-down operator, animated: shoulders sway while walking, chest breathes,
+ *  the gun kicks back on each shot, the support hand swaps the magazine on reloads, the gun
+ *  comes up from low on a weapon swap, and the head drops onto the stock when steadying.
+ *  `weapon` is the gun in their hands, `now` the game time. */
+export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): void {
   const r = PLAYER.radius;
   const team = p.team % TEAM_ACCENT.length;
   if (p.bot === 'target') { drawPaperTarget(ctx, p); return; }
-  if (!p.alive) { drawBody(ctx, p, team); return; }
+  if (!p.alive) { drawBody(ctx, p, team, now); return; }
+  const kit = KITS[team];
   const a = p.aim + p.recoil;
+  const st = animFor(p, now);
+  const w = WEAPONS[weapon];
+  // Crouch (C): eased 0 standing .. 1 crouched. Ducking down dips a little past the resting size and
+  // springs back; standing up pops slightly tall before settling.
+  const c = st.crouch * st.crouch * (3 - 2 * st.crouch);
+  const since = (now - st.crouchAt) / 0.3;
+  const bob = since >= 0 && since < 1 ? Math.sin(since * Math.PI) * (1 - since) * (st.crouched ? -0.08 : 0.05) : 0;
+  const size = 1 - 0.2 * c + bob;
 
-  // Team ring on the ground and a soft shadow.
+  // Team ring on the ground and a soft shadow. Both pull in tight while crouched.
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.beginPath(); ctx.ellipse(p.x + 3, p.y + 4, r + 2, r + 2, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(p.x + 3 - c, p.y + 4 - c, r + 2 - 3 * c, r + 2 - 3 * c, 0, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = TEAM_ACCENT[team];
   ctx.globalAlpha = 0.55;
   ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(p.x, p.y, r + 3, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash(c > 0.5 ? [4, 3] : []); // dashed ring = crouched
+  ctx.beginPath(); ctx.arc(p.x, p.y, r + 3 - 2 * c, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  // Ducking down kicks up a quick puff ring of dust around you.
+  if (st.crouched && since >= 0 && since < 1) {
+    ctx.globalAlpha = 0.35 * (1 - since);
+    ctx.strokeStyle = 'rgb(220,210,190)';
+    ctx.lineWidth = 3 * (1 - since);
+    ctx.beginPath(); ctx.arc(p.x, p.y, r + 2 + 12 * since, 0, Math.PI * 2); ctx.stroke();
+  }
   ctx.globalAlpha = 1;
+
+  // Animation inputs.
+  const speed = Math.min(1, Math.hypot(p.vx, p.vy) / PLAYER.moveSpeed);
+  const phase = (st.dist / STRIDE) * Math.PI * 2;
+  const stride = Math.sin(phase) * Math.min(1, speed * 1.6);
+  const kick = Math.max(0, 1 - (now - st.kickAt) / KICK_TIME);
+  const breath = 0.5 + 0.5 * Math.sin(now * 2.4 + p.id);
+  const steady = p.steady;
+  const sway = (team === 1 ? 0.08 : 0.045) * stride;
+  const reloading = p.reloadLeft > 0 && p.reloadTotal > 0;
+  const reloadT = reloading ? 1 - p.reloadLeft / p.reloadTotal : 0;
+  const equipT = p.equipLeft > 0 ? 1 - p.equipLeft / Math.max(w.equipTime, 0.01) : 1;
+  const raise = 1 - (1 - equipT) * (1 - equipT); // gun comes up fast, then settles
+  // Melee (V): wind up, drive the gun forward stock-first, then bring it back to aim.
+  const mt = (now - p.knifeAt) / MELEE_TIME;
+  const strike = mt < 0 || mt >= 1 ? 0 : mt < 0.22 ? -0.45 * (mt / 0.22) : mt < 0.42 ? -0.45 + 1.45 * ((mt - 0.22) / 0.2) : 1 - (mt - 0.42) / 0.58;
 
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(a);
-  drawGun(ctx, weapon);
-  // Arms: right hand on the grip, left hand forward on the handguard (both on the grip for pistols).
+  if (c > 0.01) {
+    // Crouched: knee down on one side and a boot folded under you, poking out behind.
+    ctx.globalAlpha = c;
+    ctx.fillStyle = '#23251f';
+    ctx.beginPath(); ctx.ellipse(-r * (0.55 + 0.45 * c), -r * 0.45, r * 0.4, r * 0.26, -0.3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-r * (0.45 + 0.4 * c), r * 0.55, r * 0.36, r * 0.24, 0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  ctx.scale(size, size); // hunched down: smaller from above
+
+  ctx.save();
+  ctx.rotate(sway + (steady ? 0.1 : 0) - strike * 0.32); // shoulders twist into a strike
+  ctx.translate(-kick * 1.3, 0);
+  ctx.scale(1, 1 + breath * 0.025);
+
+  // Torso and kit.
+  if (kit.outline) {
+    roundRect(ctx, -7 - kit.outline, -12.5 - kit.outline, 13 + kit.outline * 2, 25 + kit.outline * 2, 6.5 + kit.outline);
+    ctx.fillStyle = OUTLINE; ctx.fill();
+  }
+  roundRect(ctx, -7, -12.5, 13, 25, 6.5);
+  ctx.fillStyle = kit.sleeve; ctx.fill();
+  if (kit.head === 'swat') {
+    roundRect(ctx, -6.5, -10, 12.5, 20, 3);
+    ctx.fillStyle = kit.vest; ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    ctx.fillRect(-2, -9, 6, 18);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; // mag pouches on the front
+    ctx.fillRect(2, -7, 2.8, 3.6); ctx.fillRect(2, -2, 2.8, 3.6); ctx.fillRect(2, 3, 2.8, 3.6);
+    ctx.fillStyle = TEAM_ACCENT[team]; // shoulder guards and a back panel
+    roundRect(ctx, -4, -13, 8, 4.2, 2); ctx.fill();
+    roundRect(ctx, -4, 8.8, 8, 4.2, 2); ctx.fill();
+    roundRect(ctx, -7.4, -5, 2.6, 10, 1); ctx.fill();
+  } else {
+    roundRect(ctx, -3.5, -8.5, 9, 17, 2.5);
+    ctx.fillStyle = kit.vest; ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    for (const yy of [-7, -2.5, 2]) ctx.fillRect(1.5, yy, 3.2, 3.6);
+    ctx.fillStyle = TEAM_ACCENT[team]; // armbands
+    ctx.fillRect(-5.5, -12.5, 4, 2.5); ctx.fillRect(-5.5, 10, 4, 2.5);
+    ctx.strokeStyle = '#1e1f1b'; ctx.lineWidth = 1.3; // rifle sling across the chest
+    ctx.beginPath(); ctx.moveTo(-6, -10.5); ctx.lineTo(5, 10); ctx.stroke();
+  }
+
+  // The gun, with its pose for recoil, reloads and weapon swaps.
   const [grip, front] = HANDS[weapon] ?? HANDS.carbine;
-  limb(ctx, -1, 11, grip, 2.5);
-  limb(ctx, -1, -11, front, grip === front ? 0.5 : -1);
-  // Torso: shoulders and plate carrier.
-  roundRect(ctx, -8, -r + 1, 15, (r - 1) * 2, 7);
-  ctx.fillStyle = SLEEVE;
-  ctx.fill();
-  roundRect(ctx, -6.5, -9, 12, 18, 3);
-  ctx.fillStyle = TEAM_VEST[team];
-  ctx.fill();
-  // Pouches on the carrier.
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.fillRect(1.5, -7, 3, 4); ctx.fillRect(1.5, -2, 3, 4); ctx.fillRect(1.5, 3, 3, 4);
-  // Team armbands on both shoulders.
-  ctx.fillStyle = TEAM_ACCENT[team];
-  ctx.fillRect(-3, -r + 1, 5, 3);
-  ctx.fillRect(-3, r - 4, 5, 3);
-  // Helmet with a highlight and a team stripe.
-  ctx.fillStyle = TEAM_HELMET[team];
-  ctx.beginPath(); ctx.arc(-0.5, 0, 7.2, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.beginPath(); ctx.arc(-2, -2, 3.5, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = TEAM_ACCENT[team];
-  ctx.fillRect(-6, -1, 5, 2);
-  // Night-vision mount at the front of the helmet.
-  ctx.fillStyle = '#111';
-  ctx.fillRect(5, -1.5, 2.5, 3);
+  const pistol = grip === front;
+  let gx = steady ? 1 : 0, gr = 0;
+  const gy = 0;
+  gx -= kick * 2.4;
+  if (reloading) {
+    const tilt = Math.min(1, reloadT * 6, (1 - reloadT) * 6); // tilt in, hold, tilt back
+    gr -= 0.4 * tilt; gx -= 3 * tilt;
+  }
+  gr += (1 - raise) * 1.0; gx -= (1 - raise) * 7; // swapping: gun swings up from low on the right
+  if (strike) { gx += strike * (pistol ? 12 : 9); gr += strike * (pistol ? 0.45 : 0.8); } // the stock (or pistol butt) leads
+  ctx.save();
+  ctx.translate(gx, gy); ctx.rotate(gr);
+  drawGun(ctx, weapon);
+  ctx.restore();
+  const G = (lx: number, ly: number): [number, number] =>
+    [gx + lx * Math.cos(gr) - ly * Math.sin(gr), gy + lx * Math.sin(gr) + ly * Math.cos(gr)];
+  const gripHand = G(grip, 2.5);
+  let frontHand = G(front, pistol ? 0.5 : -1);
+  let mag: [number, number] | null = null;
+  if (reloading) {
+    // Support hand: to the gun, down to a pouch for a fresh mag (or shell), and back.
+    const well = G(pistol ? grip : Math.min(grip + 4, front - 2), -3);
+    const pouch: [number, number] = [2, -6.5];
+    const shells = w.reloadStyle === 'shells';
+    const t = shells ? (reloadT * 2) % 1 : reloadT;
+    const lerp = (p0: [number, number], p1: [number, number], k: number): [number, number] =>
+      [p0[0] + (p1[0] - p0[0]) * k, p0[1] + (p1[1] - p0[1]) * k];
+    if (t < 0.25) frontHand = lerp(frontHand, well, t / 0.25);
+    else if (t < 0.5) { frontHand = lerp(well, pouch, (t - 0.25) / 0.25); }
+    else if (t < 0.8) { frontHand = lerp(pouch, well, (t - 0.5) / 0.3); mag = frontHand; }
+    else frontHand = lerp(well, G(front, -1), (t - 0.8) / 0.2);
+  }
+  if (raise < 0.6) frontHand = [3, -7]; // off-hand waits at the chest while the gun comes up
+  arm(ctx, kit, 3, 9.5, gripHand[0], gripHand[1], 1);
+  arm(ctx, kit, 3, -9.5, frontHand[0], frontHand[1], -1);
+  if (mag) {
+    ctx.fillStyle = '#2a2b2e';
+    ctx.fillRect(mag[0] - 1.5, mag[1] - 5.5, 3, 5.5);
+    ctx.fillStyle = kit.glove;
+    ctx.beginPath(); ctx.arc(mag[0], mag[1], 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Head: drops onto the stock when steadying; recon turns their head into the aim.
+  ctx.save();
+  ctx.translate(steady ? 2 : 0.5, steady ? 1.5 : 0);
+  if (team === 1) ctx.rotate((steady ? 0.2 : 0) - sway);
+  if (kit.head === 'swat') {
+    ctx.fillStyle = OUTLINE;
+    ctx.beginPath(); ctx.arc(0, 0, 6.8 + kit.outline, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = kit.hat;
+    ctx.beginPath(); ctx.arc(0, 0, 6.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.13)';
+    ctx.beginPath(); ctx.arc(-1.3, -1.6, 3.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#34373b'; // ear cups
+    roundRect(ctx, -2.5, -8.2, 5, 3, 1.2); ctx.fill();
+    roundRect(ctx, -2.5, 5.2, 5, 3, 1.2); ctx.fill();
+    ctx.fillStyle = TEAM_ACCENT[team]; // team stripe
+    roundRect(ctx, -5.5, -1.1, 6, 2.2, 1); ctx.fill();
+    ctx.strokeStyle = 'rgba(170,200,230,0.55)'; // face visor
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0, 0, 6.6, -0.9, 0.9); ctx.stroke();
+  } else {
+    ctx.fillStyle = '#4b3a2b'; // hair showing at the back
+    ctx.beginPath(); ctx.arc(-0.6, 0, 6.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = kit.hat;
+    ctx.beginPath(); ctx.arc(0, 0, 5.9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath(); ctx.arc(-1.5, -1.6, 2.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1f2224'; // brim
+    ctx.beginPath(); ctx.ellipse(5.2, 0, 4.4, 4.8, 0, -Math.PI / 2, Math.PI / 2); ctx.fill();
+    ctx.fillStyle = '#1a1a1a'; // headset
+    roundRect(ctx, -2.5, -8, 4.5, 3, 1.2); ctx.fill();
+    roundRect(ctx, -2.5, 5, 4.5, 3, 1.2); ctx.fill();
+    ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(-0.3, 0, 6.6, -Math.PI * 0.6, Math.PI * 0.6, true); ctx.stroke();
+    ctx.fillStyle = TEAM_ACCENT[team];
+    ctx.beginPath(); ctx.arc(-0.5, 0, 1.3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  if (team === 1) { // light catching the side that faces the gun
+    ctx.strokeStyle = 'rgba(255,236,200,0.3)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(-0.5, 0, 12.5, -1.1, 1.1); ctx.stroke();
+  }
+  ctx.restore();
+
   if (p.hitFlash > 0) {
     ctx.globalAlpha = Math.min(1, p.hitFlash * 6) * 0.7;
     ctx.fillStyle = '#ffe9e6';
@@ -1042,186 +1431,65 @@ function drawPaperTarget(ctx: Ctx, p: Player) {
   ctx.restore();
 }
 
-/** One arm from the shoulder to a hand at (hx, hy). Draws in player space (facing +x). */
-function limb(ctx: Ctx, sx: number, sy: number, hx: number, hy: number) {
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = SLEEVE;
-  ctx.lineWidth = 5.5;
-  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(hx, hy); ctx.stroke();
-  ctx.lineCap = 'butt';
-  ctx.fillStyle = GLOVE;
-  ctx.beginPath(); ctx.arc(hx, hy, 2.8, 0, Math.PI * 2); ctx.fill();
-}
-
 /** Where the hands go on each gun: [grip x, front hand x]. Player space, facing +x. */
 const HANDS: Record<WeaponId, [number, number]> = {
-  carbine: [9, 17], marksman: [9, 19], smg: [8, 14], pdw: [8, 15], rifle: [9, 18], lmg: [9, 20],
-  shotgun: [9, 19], slug: [9, 19], doublebarrel: [9, 17], spas12: [9, 19], dmr: [9, 19], pistol: [15, 15], revolver: [16, 16], machinepistol: [15, 15],
+  carbine: [9, 20], marksman: [9, 19], smg: [8, 18], pdw: [7, 16], rifle: [9, 21], lmg: [9, 22],
+  shotgun: [9, 20.5], slug: [9, 21.5], doublebarrel: [9, 19], spas12: [9, 20.5], dmr: [9, 21], pistol: [15, 15], revolver: [16, 16], machinepistol: [15, 15],
 };
 
 /** Guns seen from above, pointing along +x. They end where the game puts the muzzle. */
 function drawGun(ctx: Ctx, id: WeaponId) {
-  const muzzle = PLAYER.radius + (WEAPONS[id].barrelLength ?? 16);
-  const ridges = (from: number, to: number) => {
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    for (let x = from; x < to; x += 2.5) ctx.fillRect(x, 0.5, 1, 3);
-  };
-  switch (id) {
-    case 'marksman':
-      // Long barrel, fixed stock, big scope.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-2, 0, muzzle - 6, 4);
-      ctx.fillRect(muzzle - 8, 1, 8, 2);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(6, -0.5, 13, 5);
-      ctx.fillStyle = '#0c0c0d';
-      ctx.fillRect(8, 0.2, 9, 3.6);
-      ctx.fillStyle = 'rgba(120,170,255,0.6)';
-      ctx.fillRect(18, 1, 1.2, 2);
-      break;
-    case 'dmr':
-      // Long rifle with a smaller scope and a magazine sticking out.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-2, -0.5, muzzle - 5, 5);
-      ctx.fillRect(muzzle - 7, 0.8, 7, 2.4);
-      ctx.fillStyle = '#2a2b2e';
-      ctx.fillRect(9, 4.5, 4, 3);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(7, 0, 9, 4);
-      ctx.fillStyle = 'rgba(120,170,255,0.5)';
-      ctx.fillRect(15.5, 1, 1, 2);
-      break;
-    case 'smg':
-      // Short and boxy, with a long straight magazine.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(0, -1, muzzle - 3, 6);
-      ctx.fillRect(muzzle - 4, 0.5, 4, 3);
-      ctx.fillStyle = '#2a2b2e';
-      ctx.fillRect(10, 5, 3, 6);
-      ridges(3, muzzle - 6);
-      break;
-    case 'pdw':
-      // Compact bullpup with a top rail and a red-dot sight.
-      ctx.fillStyle = GUN;
-      roundRect(ctx, -1, -1.5, muzzle - 2, 7, 2.5);
-      ctx.fill();
-      ctx.fillRect(muzzle - 4, 0.6, 4, 2.8);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(9, 0.3, 5, 3.4);
-      ctx.fillStyle = 'rgba(255,80,60,0.8)';
-      ctx.fillRect(13, 1.5, 1, 1);
-      break;
-    case 'rifle':
-      // Standard rifle: rail, curved magazine.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-1, -0.5, muzzle - 6, 5);
-      ctx.fillRect(muzzle - 7, 0.7, 7, 2.6);
-      ctx.fillStyle = '#2a2b2e';
-      ctx.beginPath(); ctx.moveTo(10, 4.5); ctx.lineTo(14, 4.5); ctx.lineTo(16, 10); ctx.lineTo(12.5, 10.5); ctx.closePath(); ctx.fill();
-      ridges(4, muzzle - 9);
-      break;
-    case 'lmg':
-      // Heavy: thick body, box magazine on the side, folded bipod near the muzzle.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-2, -1.5, muzzle - 8, 7);
-      ctx.fillRect(muzzle - 10, 0.5, 10, 3);
-      ctx.fillStyle = '#3b3d2f';
-      ctx.fillRect(7, -7, 8, 6);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(muzzle - 9, -1.2, 1.2, 6.4);
-      ctx.fillRect(muzzle - 6, -1.2, 1.2, 6.4);
-      ridges(3, 7);
-      break;
-    case 'shotgun':
-      // Long tube with a wooden pump.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-2, 0, muzzle - 2, 4);
-      ctx.fillRect(muzzle - 4, -0.4, 4, 4.8);
-      ctx.fillStyle = '#6b4a2b';
-      ctx.fillRect(16, -0.5, 7, 5);
-      ctx.fillStyle = 'rgba(0,0,0,0.3)';
-      for (let x = 17; x < 23; x += 2) ctx.fillRect(x, -0.5, 0.8, 5);
-      break;
-    case 'slug':
-      // Pump gun with a rifled barrel and a small scope, green furniture.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-2, 0, muzzle - 2, 4);
-      ctx.fillStyle = '#4a5238';
-      ctx.fillRect(16, -0.5, 7, 5);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(6, 0.2, 7, 3.6);
-      ctx.fillStyle = 'rgba(120,170,255,0.5)';
-      ctx.fillRect(12.5, 1.2, 1, 1.6);
-      break;
-    case 'doublebarrel':
-      // Two barrels side by side on a wooden stock.
-      ctx.fillStyle = '#6b4a2b';
-      ctx.fillRect(-2, -0.5, 14, 6);
-      ctx.fillStyle = GUN;
-      ctx.fillRect(11, -1, muzzle - 11, 2.8);
-      ctx.fillRect(11, 2.2, muzzle - 11, 2.8);
-      ctx.fillStyle = 'rgba(255,255,255,0.15)';
-      ctx.fillRect(11, 1.6, muzzle - 11, 0.8);
-      break;
-    case 'spas12':
-      // Chunky black shotgun: folding stock on top, ribbed pump, tube under the barrel.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(1, -1, muzzle - 1, 6);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(-4, -2.5, 8, 1.4);
-      ctx.fillRect(15, -1.5, 8, 7);
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      for (let x = 16; x < 23; x += 1.6) ctx.fillRect(x, -1.5, 0.6, 7);
-      break;
-    case 'pistol':
-    case 'machinepistol':
-      // A handgun held out in front with both hands.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(12, 0, muzzle - 12, 3.6);
-      if (id === 'machinepistol') {
-        ctx.fillStyle = '#2a2b2e';
-        ctx.fillRect(15, 3.6, 2.5, 6);
-      }
-      break;
-    case 'revolver':
-      ctx.fillStyle = GUN;
-      ctx.fillRect(13, 0.4, muzzle - 13, 3);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.beginPath(); ctx.arc(16.5, 1.9, 2.6, 0, Math.PI * 2); ctx.fill();
-      break;
-    default:
-      // Carbine: short barrel, rail on top, stubby suppressor.
-      ctx.fillStyle = GUN;
-      ctx.fillRect(-1, -0.5, muzzle - 8, 5);
-      ctx.fillStyle = GUN_LIGHT;
-      ctx.fillRect(muzzle - 10, 0, 10, 4);
-      ridges(4, muzzle - 12);
-  }
+  drawGunTop(ctx, id, PLAYER.radius + (WEAPONS[id].barrelLength ?? 16));
 }
 
-/** A downed player: slumped body and a pool of blood that grows for a moment. */
-function drawBody(ctx: Ctx, p: Player, team: number) {
+/** A downed player. They topple over away from whatever hit them (p.fallAngle) in about a third
+ *  of a second, the gun flies out of their hands, and a pool of blood spreads under them. */
+const FALL_TIME = 0.35;
+function drawBody(ctx: Ctx, p: Player, team: number, now: number) {
   const r = rng(p.id * 97 + 13);
+  const since = Math.max(0, now - (p.diedAt ?? -9));
+  const t = Math.min(1, since / FALL_TIME);
+  const e = 1 - (1 - t) * (1 - t) * (1 - t); // fast at first, settling at the end
+  const fall = p.fallAngle ?? p.aim + Math.PI;
+  const twist = (r() - 0.5) * 0.7; // nobody lands perfectly straight
+  const slide = 9 * e; // knocked back a little
   ctx.save();
-  ctx.translate(p.x, p.y);
-  ctx.fillStyle = 'rgba(95,10,8,0.75)';
-  ctx.beginPath();
-  ctx.ellipse(r() * 6 - 3, r() * 6 - 3, 17 + r() * 4, 13 + r() * 4, r() * Math.PI, 0, Math.PI * 2);
+  ctx.translate(p.x + Math.cos(fall) * slide, p.y + Math.sin(fall) * slide);
+  // Blood spreads once they're down.
+  const pool = Math.min(1, Math.max(0, (since - 0.2) / 1.2));
+  if (pool > 0) {
+    ctx.fillStyle = 'rgba(95,10,8,0.75)';
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(fall) * 4, Math.sin(fall) * 4, (8 + r() * 4) * (0.4 + 0.6 * pool) + 9 * pool, (7 + r() * 4) * (0.4 + 0.6 * pool) + 6 * pool, fall, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Turn from where they were facing to lying along the fall line, head furthest from the shooter.
+  let from = p.aim - fall;
+  from = Math.atan2(Math.sin(from), Math.cos(from));
+  ctx.rotate(fall + twist * e + from * (1 - e) * 0.3);
+  const stretch = 0.75 + 0.25 * e; // upright shoulders flatten out into a body lying down
+  roundRect(ctx, -10 * stretch, -12, 20 * stretch, 24, 8);
+  ctx.fillStyle = KITS[team].sleeve;
   ctx.fill();
-  ctx.rotate(p.aim + 2.6);
-  roundRect(ctx, -10, -12, 20, 24, 8);
-  ctx.fillStyle = SLEEVE;
+  roundRect(ctx, -7 * stretch, -8, 13 * stretch, 16, 3);
+  ctx.fillStyle = KITS[team].vest;
   ctx.fill();
-  roundRect(ctx, -7, -8, 13, 16, 3);
-  ctx.fillStyle = TEAM_VEST[team];
-  ctx.fill();
-  ctx.fillStyle = TEAM_HELMET[team];
-  ctx.beginPath(); ctx.arc(10, 2, 6.5, 0, Math.PI * 2); ctx.fill();
-  limb(ctx, -2, 11, -14, 18);
-  ctx.translate(-6, -22);
-  ctx.rotate(0.5);
-  drawGun(ctx, p.loadout?.[0] ?? 'carbine');
+  // Arms flung out to the sides and back.
+  arm(ctx, KITS[team], -2, 10, -4 - 9 * e, 12 + 11 * e, 1);
+  arm(ctx, KITS[team], -2, -10, 2 - 8 * e, -12 - 12 * e, -1);
+  ctx.fillStyle = KITS[team].hat;
+  ctx.beginPath(); ctx.arc(10 * e, 2 * e, 6.5, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
+  // The gun lands a little to one side of the body.
+  ctx.save();
+  const side = r() < 0.5 ? -1 : 1;
+  const gx = Math.cos(fall + side * 1.2) * 22 * e, gy = Math.sin(fall + side * 1.2) * 22 * e;
+  ctx.translate(p.x + gx, p.y + gy);
+  ctx.rotate(p.aim + (r() - 0.5) * 2 * e + side * 1.5 * e);
+  ctx.translate(-14, -2);
+  drawGun(ctx, p.loadout?.[p.weaponIndex] ?? p.loadout?.[0] ?? 'carbine');
+  ctx.restore();
+  if (t < 1) return;
   ctx.fillStyle = 'rgba(255,255,255,0.5)';
   ctx.font = '12px system-ui, sans-serif';
   ctx.textAlign = 'center';

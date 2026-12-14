@@ -4,12 +4,20 @@ import type { Rect } from './types';
  *  low: waist-high cover, blocks movement only (you can see and shoot over it).
  *  window: glass in an outside wall, blocks movement only (you can see and shoot through it). */
 export type BlockKind = 'wall' | 'crate' | 'low' | 'window';
-/** name says what the block is ("bed", "fridge", "car"...) so the renderer can draw it nicely. */
-export interface Block extends Rect { kind: BlockKind; name?: string }
+/** name says what the block is ("bed", "fridge", "car"...) so the renderer can draw it nicely.
+ *  breakable: a thin inside wall that a breaching charge can blow a hole through (see breach.ts). */
+export interface Block extends Rect { kind: BlockKind; name?: string; breakable?: boolean }
 export interface DoorDef extends Rect { startsOpen: boolean }
 export interface Spawn { x: number; y: number; angle: number }
 
-export type RoomType = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' | 'hallway' | 'concrete';
+export type RoomType = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' | 'hallway' | 'concrete'
+  // Bank, office, warehouse and apartment rooms:
+  | 'lobby' | 'vault' | 'office' | 'meeting' | 'cubicles' | 'breakroom' | 'warehouse' | 'catwalk' | 'stairwell'
+  // Walled compound: the open yard inside the wall, a storeroom, and rugs (drawn over room floors).
+  | 'courtyard' | 'storeroom' | 'rug';
+
+/** Which kind of place a map is. Each has its own generator (see environments.ts). */
+export type EnvId = 'house' | 'bank' | 'office' | 'warehouse' | 'apartment' | 'compound';
 /** The floor area of one room, inside its walls. */
 export interface Room extends Rect { type: RoomType }
 
@@ -21,6 +29,7 @@ export interface Label { x: number; y: number; text: string; size?: number }
 
 export interface MapDef {
   seed?: number; // generated maps: the same seed always makes the same house
+  env?: EnvId; // generated maps: house, bank, office... (decides floors and outside ground)
   width: number;
   height: number;
   indoor: Rect[]; // drawn with a different floor colour
@@ -28,9 +37,17 @@ export interface MapDef {
   blocks: Block[];
   doors: DoorDef[];
   spawns: Spawn[]; // one per team
-  outdoor?: 'yard' | 'grass'; // what the ground outside looks like (default: concrete yard)
+  outdoor?: 'yard' | 'grass' | 'street' | 'ledge' | 'sand'; // what the ground outside looks like (default: concrete yard)
   ground?: Ground[]; // training range: grass, paths, gravel...
+  entries?: { x: number; y: number }[]; // where Last Stand bots come in (default: anywhere round the map's edge)
   labels?: Label[];
+}
+
+/** Rooms that game modes can use for bomb sites, the hostage and defenders: not hallways or stairwells,
+ *  and not a room a team spawns in. */
+export function objectiveRooms(map: MapDef): Room[] {
+  const spawnIn = (r: Room) => map.spawns.some((s) => s.x >= r.x && s.x <= r.x + r.w && s.y >= r.y && s.y <= r.y + r.h);
+  return (map.rooms ?? []).filter((r) => r.type !== 'hallway' && r.type !== 'stairwell' && r.type !== 'catwalk' && r.type !== 'courtyard' && r.type !== 'rug' && !spawnIn(r));
 }
 
 /** True if this kind of block stops vision and bullets. */

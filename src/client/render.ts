@@ -1,12 +1,12 @@
-import type { Game, Player } from '../sim/game';
+import type { Door, Game, Player } from '../sim/game';
 import type { RosterEntry } from '../sim/protocol';
 import type { TrainingView } from '../sim/training';
-import { PLAYER, TEAM_NAMES } from '../sim/tuning';
+import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects, drawStationLabel } from './art';
 import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
 import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
-import { GUN_GAME_ORDER, MODES } from '../sim/modes';
+import { GUN_GAME_ORDER, MODES, shownTeam } from '../sim/modes';
 
 export interface View { x: number; y: number; w: number; h: number; scale: number; camX: number; camY: number }
 
@@ -40,7 +40,9 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   drawMap(ctx, game);
   drawTracers(ctx, game);
   // The server only sends players this viewer can see, so draw them all.
-  for (const p of game.players) drawPlayer(ctx, game, p);
+  // Free-for-all: you wear Blue and everyone else Orange.
+  const ffa = MODES[game.mode].ffa;
+  for (const p of game.players) drawPlayer(ctx, game, ffa ? { ...p, team: shownTeam(p.team, viewer.team, true) } : p);
   drawThrownItems(ctx, game, viewer);
   if (viewer.alive) drawFog(ctx, game, viewer, v);
   // Smoke, explosions and sensor pings show through the fog.
@@ -61,10 +63,28 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
 }
 
 function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
-  drawMapArt(ctx, game.map);
+  drawMapArt(ctx, game.baseMap, game.map, game.breaches);
   drawShotDecals(ctx, game.tracers, game.round);
-  for (const d of game.doors) drawDoorArt(ctx, d);
+  const now = performance.now(), dt = Math.min((now - lastDoorFrame) / 1000, 0.1);
+  lastDoorFrame = now;
+  for (const d of game.doors) {
+    const a = shownDoorAngle(d, dt);
+    drawDoorArt(ctx, a === d.angle ? d : { ...d, angle: a, open: a !== 0 });
+  }
   drawObjectiveFloor(ctx, game);
+}
+
+/** Doors arrive from the server in steps (30 updates a second). Draw them swinging smoothly
+ *  toward where the server says they are, a little faster than they really swing so they keep up. */
+const shownDoors = new WeakMap<Door, number>();
+let lastDoorFrame = 0;
+function shownDoorAngle(d: Door, dt: number): number {
+  const prev = shownDoors.get(d);
+  const step = ((DOOR.swingDegPerSec * 1.3) * Math.PI / 180) * dt;
+  const diff = prev === undefined || d.broken ? 0 : d.angle - prev;
+  const a = Math.abs(diff) <= step ? d.angle : prev! + Math.sign(diff) * step;
+  shownDoors.set(d, a);
+  return a;
 }
 
 function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {
@@ -73,7 +93,7 @@ function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {
 
 function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   const r = PLAYER.radius;
-  drawPlayerArt(ctx, p, game.weapon(p).id);
+  drawPlayerArt(ctx, p, game.weapon(p).id, game.time);
   if (!p.alive || p.bot === 'target') return;
   // One in the Chamber knife swing: a quick white arc in front.
   const swing = game.time - p.knifeAt;
@@ -168,7 +188,7 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
 
   const mode = MODES[game.mode];
   const lines = training ? [p.name] : [
-    `${p.name}  ·  ${mode.coop ? 'Co-op' : `${TEAM_NAMES[p.team]} team`}`,
+    `${p.name}  ·  ${mode.coop ? 'Co-op' : mode.ffa ? 'Free-for-all' : `${TEAM_NAMES[p.team]} team`}`,
     mode.rounds ? `Round ${game.round}` : `Kills ${p.kills}  ·  Deaths ${p.deaths}`,
   ];
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -210,7 +230,14 @@ export function drawRoster(ctx: CanvasRenderingContext2D, game: Game, roster: Ro
   ctx.shadowColor = 'black';
   ctx.shadowBlur = 4;
   let row = 0;
-  for (const team of [0, 1]) {
+  if (MODES[game.mode].ffa) {
+    // Free-for-all: one list, leader first. You in Blue, everyone else in Orange.
+    const sorted = [...roster].sort((a, b) => b.level - a.level || b.kills - a.kills);
+    for (const r of sorted) {
+      ctx.fillStyle = r.alive ? TEAM_COLORS[r.id === you ? 0 : 1] : 'rgba(255,255,255,0.35)';
+      ctx.fillText(`${r.id === you ? '> ' : ''}${r.name}${r.alive ? '' : '  (down)'}${extra(r)}`, x, y + row++ * 20);
+    }
+  } else for (const team of [0, 1]) {
     for (const r of roster.filter((e) => e.team === team)) {
       ctx.fillStyle = r.alive ? TEAM_COLORS[team] : 'rgba(255,255,255,0.35)';
       ctx.fillText(`${r.id === you ? '> ' : ''}${r.name}${r.alive ? '' : '  (down)'}${extra(r)}`, x, y + row++ * 20);
@@ -230,4 +257,49 @@ function circle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, 
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/** Dead and spectating: a pill above the weapon strip saying whose eyes you're seeing through,
+ *  or that you're a ghost. mates = living teammates you could watch. */
+export function drawSpectating(ctx: CanvasRenderingContext2D, watched: Player | null, mates: number, seesAll: boolean, w: number, h: number): void {
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const click = touch ? 'Tap' : 'Click';
+  const title = watched ? `SPECTATING  ${watched.name}` : `GHOST  ·  ${seesAll ? 'seeing everything' : 'seeing what your team sees'}`;
+  const sub = watched
+    ? `${click}: ${mates > 1 ? 'next teammate' : 'ghost'}${touch ? '' : '  ·  Right click: back'}`
+    : `${touch ? 'Drag' : 'WASD'} to float through walls${mates ? `  ·  ${click}: watch a teammate` : ''}`;
+  ctx.save();
+  ctx.font = '600 16px system-ui, sans-serif';
+  const tw = ctx.measureText(title).width;
+  ctx.font = '12px system-ui, sans-serif';
+  const bw = Math.max(tw, ctx.measureText(sub).width) + 36, bh = 50;
+  const x = w / 2 - bw / 2, y = h - 90 - bh;
+  ctx.fillStyle = 'rgba(12,14,18,0.6)';
+  ctx.beginPath(); ctx.roundRect(x, y, bw, bh, 6); ctx.fill();
+  ctx.fillStyle = watched ? TEAM_COLORS[watched.team] ?? '#fff' : 'rgba(220,230,255,0.8)';
+  ctx.fillRect(x, y + 6, 3, bh - 12);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.font = '600 16px system-ui, sans-serif';
+  ctx.fillText(title, w / 2, y + 16);
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.font = '12px system-ui, sans-serif';
+  ctx.fillText(sub, w / 2, y + 36);
+  ctx.restore();
+}
+
+/** The ghost: a faint glowing wisp at the middle of the screen. Only you can see it. */
+export function drawGhost(ctx: CanvasRenderingContext2D, at: { x: number; y: number }): void {
+  ctx.save();
+  const g = ctx.createRadialGradient(at.x, at.y, 2, at.x, at.y, 22);
+  g.addColorStop(0, 'rgba(230,240,255,0.55)');
+  g.addColorStop(1, 'rgba(230,240,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(at.x, at.y, 22, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(230,240,255,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.arc(at.x, at.y, 14, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
 }

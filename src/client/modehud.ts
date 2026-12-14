@@ -218,13 +218,16 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
 
 function weaponName(id: string): string {
   if (id === 'knife') return 'knife';
+  if (id === 'melee') return 'melee';
   if (id in WEAPONS) return WEAPONS[id as keyof typeof WEAPONS].name;
   if (id in GEAR) return GEAR[id as GearId].name;
   return '';
 }
 
 /** Recent kills, under the roster: "Alex [Carbine] Sam". Returns nothing. */
-export function drawKillFeed(ctx: Ctx, kills: KillEvent[], now: number, x: number, y: number): void {
+export function drawKillFeed(ctx: Ctx, kills: KillEvent[], now: number, x: number, y: number, ffaMyTeam?: number): void {
+  // Free-for-all: you in Blue, everyone else in Orange.
+  const color = (team: number) => TEAM_COLORS[ffaMyTeam === undefined ? team : team === ffaMyTeam ? 0 : 1] ?? '#ccc';
   ctx.save();
   ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
@@ -236,10 +239,10 @@ export function drawKillFeed(ctx: Ctx, kills: KillEvent[], now: number, x: numbe
     ctx.globalAlpha = Math.min(1, (6 - (now - k.time)) / 1.5);
     let cx = x;
     const part = (text: string, color: string) => { ctx.fillStyle = color; ctx.fillText(text, cx, y + i * 18); cx -= ctx.measureText(text).width; };
-    part(k.victim, TEAM_COLORS[k.victimTeam] ?? '#ccc');
+    part(k.victim, color(k.victimTeam));
     const w = weaponName(k.weapon);
     part(w ? `  [${w}]  ` : '  ✕  ', 'rgba(255,255,255,0.7)');
-    if (k.killer) part(k.killer, TEAM_COLORS[k.killerTeam] ?? '#ccc');
+    if (k.killer) part(k.killer, color(k.killerTeam));
   });
   ctx.restore();
 }

@@ -19,6 +19,7 @@ export interface ModeInfo {
   winScore: number; // round wins needed to win the match (0 = keep playing forever)
   roundTime: number; // seconds per round (0 = no clock)
   coop?: boolean; // everyone on one team against bots
+  ffa?: boolean; // free-for-all: no teams, everyone else is an enemy
 }
 
 export const MODE_LIST: ModeInfo[] = [
@@ -39,8 +40,8 @@ export const MODE_LIST: ModeInfo[] = [
     goal: 'Rescue or guard the hostage', rounds: true, respawn: false, roles: true, economy: false, gear: true, ownGuns: true, winScore: 4, roundTime: 180,
   },
   {
-    id: 'gungame', name: 'Gun Game', blurb: 'Every kill moves you to the next gun. First to get a kill with all 14 wins. Respawns on.',
-    goal: 'Get a kill with every gun', rounds: false, respawn: true, roles: false, economy: false, gear: false, ownGuns: false, winScore: 0, roundTime: 0,
+    id: 'gungame', name: 'Gun Game', blurb: 'Free-for-all, everyone is an enemy. Every kill moves you to the next gun. First to get a kill with all 14 wins.',
+    goal: 'Get a kill with every gun', rounds: false, respawn: true, roles: false, economy: false, gear: false, ownGuns: false, winScore: 0, roundTime: 0, ffa: true,
   },
   {
     id: 'chamber', name: 'One in the Chamber', blurb: 'A pistol with one bullet that always kills. A kill earns another. 3 lives each. Out of bullets? Click to knife.',
@@ -54,6 +55,16 @@ export const MODE_LIST: ModeInfo[] = [
 
 export const MODES = Object.fromEntries(MODE_LIST.map((m) => [m.id, m])) as Record<ModeId, ModeInfo>;
 export const DEFAULT_MODE: ModeId = 'elimination';
+
+/** Free-for-all modes give every player their own "team" number from here up (Blue and Orange are 0 and 1),
+ *  so every "is this an enemy?" check treats everyone else as an enemy. */
+export const FFA_TEAM_BASE = 2;
+
+/** Which colour to draw someone in: 0 Blue, 1 Orange. In free-for-all you're Blue and everyone else is Orange. */
+export function shownTeam(team: number, myTeam: number, ffa: boolean | undefined): number {
+  if (ffa) return team === myTeam ? 0 : 1;
+  return team >= 0 ? team % 2 : team;
+}
 
 export function cleanMode(id: unknown): ModeId {
   return MODES[id as ModeId] ? (id as ModeId) : DEFAULT_MODE;

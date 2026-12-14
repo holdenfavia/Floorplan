@@ -24,7 +24,7 @@ export type SoundKind =
   | 'impact' // a bullet hit a wall
   | 'hit' // a bullet hit someone (src = who got hit)
   | 'death' // someone went down (src = who)
-  | 'knife'; // knife swing
+  | 'knife'; // knife or melee swing
 
 export interface SoundEvent {
   id: number; // counts up through the match, so the browser plays each one once
@@ -50,7 +50,7 @@ export const HEAR_RANGE: Record<SoundKind, number> = {
 
 /** Kinds your own browser plays the instant you act (it predicts your gun and feet), so the server's
  *  copy of your own ones is skipped. */
-export const PREDICTED_SOUNDS: ReadonlySet<SoundKind> = new Set<SoundKind>(['shot', 'dry', 'reload', 'magin', 'shell', 'pump', 'swap', 'step']);
+export const PREDICTED_SOUNDS: ReadonlySet<SoundKind> = new Set<SoundKind>(['shot', 'dry', 'reload', 'magin', 'shell', 'pump', 'swap', 'step', 'knife']);
 
 /** How far you walk between footsteps. */
 export const STRIDE = 44;

@@ -2,14 +2,15 @@
 import { Game, type Player } from '../src/sim/game';
 import { generateHouse } from '../src/sim/housegen';
 import { GUN_GAME_ORDER, MONEY, type ModeId } from '../src/sim/modes';
+import { snapshotFor } from '../src/sim/game';
 import { LastStand } from '../src/sim/laststand';
 import { emptyInput } from '../src/sim/types';
 const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 function run(g: Game, secs: number, inputs = new Map()) { for (let i = 0; i < secs * 60; i++) g.step(inputs, 1 / 60); }
 function setup(mode: ModeId, seed = 12345) {
   const g = new Game(generateHouse(seed), mode);
-  const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['frag', 'sensor'], ['doorcam', 'alarm'])!;
-  const b = g.addPlayer('B', 2, 1, ['marksman', 'revolver'], ['flash', 'decoy'], ['breach', 'barricade'])!;
+  const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['frag', 'sensor', 'alarm'], ['doorcam', 'decoy', 'alarm', 'sensor'])!;
+  const b = g.addPlayer('B', 2, 1, ['marksman', 'revolver'], ['flash', 'decoy', 'alarm'], ['breach', 'doorcam', 'barricade', 'alarm'])!;
   return { g, a, b };
 }
 /** Puts a right next to b, aiming at them, and pulls the trigger once. */
@@ -36,6 +37,35 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
   run(g, 7.5);
   ok(!g.objective.matchOver && a.level === 0, 'a new match starts afterwards');
 }
+// Gun Game is free-for-all
+{
+  const g = new Game(generateHouse(777), 'gungame');
+  const ps = ['A', 'B', 'C', 'D', 'E', 'F'].map((n) => g.addPlayer(n, 2, 0, ['carbine', 'pistol'])!);
+  ok(ps.every((p) => p) && new Set(ps.map((p) => p.team)).size === ps.length, 'gun game: six players, everyone on a team of their own (no 2-per-team cap)');
+  const [a, b, c] = ps;
+  for (const p of ps) p.protectedUntil = 0;
+  kill(g, a, b);
+  ok(!b.alive && a.level === 1 && a.kills === 1, 'gun game: shooting someone who would have been a teammate counts as a kill');
+  const snap = snapshotFor(g, b.id);
+  ok(snap.watching === -1, 'gun game: dead players have nobody to spectate (they just wait to respawn)');
+  c.x = a.x; c.y = a.y + 2000; // far away and out of sight
+  ok(!snapshotFor(g, b.id).players.some((p) => p.id === c.id && !g.canSee(b, c)), 'gun game: while dead you do not see through anyone else\'s eyes');
+  run(g, 3.2);
+  const others = ps.filter((p) => p !== b && p.alive);
+  const nearest = Math.min(...others.map((o) => Math.hypot(o.x - b.x, o.y - b.y)));
+  ok(b.alive && nearest > 120, `gun game: respawn lands away from everyone (nearest ${Math.round(nearest)})`);
+}
+// Team modes still cap at 2 a side unless allowed more, and big teams don't stack on one spot
+{
+  const g = new Game(generateHouse(778), 'elimination');
+  ok(!!g.addPlayer('A', 2, 0) && !!g.addPlayer('B', 2, 0) && !g.addPlayer('C', 2, 0), '2 vs 2: a third player on one team is refused');
+  const big = new Game(generateHouse(779), 'elimination');
+  const team = [0, 1, 2, 3, 4, 5, 6].map((i) => big.addPlayer(`P${i}`, 16, 0)!);
+  big.addPlayer('X', 16, 1);
+  big.startRound();
+  const spots = new Set(team.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`));
+  ok(spots.size === team.length, 'unlimited: seven teammates all start in different spots');
+}
 // One in the Chamber
 {
   const { g, a, b } = setup('chamber');
@@ -61,11 +91,12 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
 {
   const { g, a, b } = setup('snd');
   ok(a.loadout.length === 1 && a.loadout[0] === 'pistol', `start money ${MONEY.start} can't buy a carbine: pistol only (${a.loadout})`);
-  ok(a.money === MONEY.start - 600, `paid for a frag and a sensor, not twice (${a.money})`);
+  ok(a.money === MONEY.start - 800, `paid for a frag, a sensor and an alarm, not twice (${a.money})`);
   kill(g, a, b);
   ok(g.scores[0] === 1, 'elimination wins the round');
-  ok(a.money === 400 + MONEY.win + MONEY.kill, `winner paid (${a.money})`);
-  ok(b.money === 100 + MONEY.loss, `loser paid (revolver, flash, decoy bought) (${b.money})`);
+  ok(a.money === 200 + MONEY.win + MONEY.kill, `winner paid (${a.money})`);
+  ok(b.money === 100 + MONEY.loss, `loser paid (revolver, flash, decoy bought; can't afford the alarm) (${b.money})`);
+  ok(b.gearLeft[2] === 0, 'unaffordable second gadget left out');
   run(g, 3.2);
   ok(a.loadout[0] === 'carbine', `winner can afford the carbine next round (${a.loadout})`);
 }
@@ -74,7 +105,8 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
   const { g, a, b } = setup('bomb');
   const o = g.objective;
   ok(o.sites.length === 2 && o.attackers === 0, 'two bomb sites, Blue attacks round 1');
-  ok(b.gear[1] === 'barricade' && a.gear[1] === 'doorcam', 'attacker and defender get their own gadgets');
+  ok(b.gear[1] === 'barricade' && b.gear[2] === 'alarm' && a.gear[1] === 'doorcam' && a.gear[2] === 'decoy', 'attacker and defender get their own two gadgets');
+  ok(a.gearLeft[1] === 4 && a.gearLeft[2] === 2, `double gadget counts (${a.gearLeft})`);
   const s = o.sites[0];
   a.x = s.x + s.w / 2; a.y = s.y + s.h / 2;
   const e = emptyInput(0); e.interactPressed = e.interactHeld = true;
@@ -126,7 +158,7 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
 {
   const { g, b } = setup('elimination');
   const d = g.doors[0];
-  b.gear = ['flash', 'barricade']; b.gearLeft = [1, 2];
+  b.gear = ['flash', 'barricade', 'alarm']; b.gearLeft = [1, 2, 2];
   b.x = d.x + d.w / 2 + (d.h >= d.w ? 40 : 0); b.y = d.y + d.h / 2 + (d.h >= d.w ? 0 : 40);
   d.open = true;
   const f = emptyInput(0); f.gadgetPressed = true;
@@ -178,4 +210,12 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
   ok(g.objective.matchOver && g.banner.includes('Overrun'), 'everyone down: overrun');
   run(g, 8.2);
   ok(ls.wave === 1 && a.alive && c.alive && !g.objective.matchOver, 'starts again from wave 1');
+}
+
+// Bodies fall away from the shooter
+{
+  const { g, a, b } = setup('elimination');
+  run(g, 0.1);
+  kill(g, a, b); // a stands to the west of b and shoots east
+  ok(!b.alive && Math.abs(b.fallAngle) < 0.01 && b.diedAt > 0, 'shot from the west, the body falls east');
 }

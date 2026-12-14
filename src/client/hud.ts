@@ -22,12 +22,30 @@ const EMPTY = '#ff5a4f';
 export function drawWeaponHud(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): void {
   if (!p.alive) return;
   drawStrip(ctx, game, p, vw, vh);
+  if (p.crouch) drawCrouchTag(ctx, vw, vh);
+}
+
+/** A small "CROUCHED" tag just above the strip, so you know you're ducked down. */
+function drawCrouchTag(ctx: Ctx, vw: number, vh: number): void {
+  const s = Math.min(1, Math.max(0.6, (vw - 520) / 610));
+  ctx.save();
+  ctx.translate(vw / 2, vh - 14 - 40 * s - 8 * s);
+  ctx.scale(s, s);
+  roundRect(ctx, -52, -22, 104, 18, 4);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `600 11px ${FONT}`;
+  ctx.fillStyle = TEXT;
+  ctx.fillText(`CROUCHED · ${key('crouch')}`, 0, -13);
+  ctx.restore();
 }
 
 /** One slim strip along the bottom centre. Health on the left, ammo in the middle,
  *  both guns as small icons on the right. */
 function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): void {
-  const W = 590, H = 40;
+  const W = 652, H = 40;
   // Shrink on narrow (phone) screens so the bottom corners stay free.
   const s = Math.min(1, Math.max(0.6, (vw - 520) / (W + 20)));
   const w = game.weapon(p);
@@ -100,7 +118,7 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
     ctx.globalAlpha = 1;
   });
 
-  // Grenade and gadget: icon, how many are left, and the key that uses them (not in modes without gear).
+  // Grenade and the two gadgets: icon, how many are left, and the key that uses them (not in modes without gear).
   if (MODES[game.mode].gear) {
     ctx.fillStyle = 'rgba(255,255,255,0.15)';
     ctx.fillRect(left + 456, 8, 1, H - 16);
@@ -116,19 +134,19 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
     ctx.fillText(`${left_}`, x + 27, H / 2 + 1);
     ctx.font = `600 9px ${FONT}`;
     ctx.fillStyle = TEXT_DIM;
-    ctx.fillText(key(i === 0 ? 'grenade' : 'gadget', true), x + 40, H / 2 + 1);
+    ctx.fillText(key(i === 0 ? 'grenade' : i === 1 ? 'gadget' : 'gadget2', true), x + 40, H / 2 + 1);
     ctx.globalAlpha = 1;
   });
   ctx.restore();
 }
 
 /** Small silhouettes for the grenade and gadget slots, in a 22 x 20 box. */
-function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: number): void {
+export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: number, color = TEXT, cut = 'rgba(12,14,18,0.8)'): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(w / 22, h / 20);
-  ctx.fillStyle = TEXT;
-  ctx.strokeStyle = TEXT;
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   if (id === 'frag') {
@@ -140,13 +158,13 @@ function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: 
     ctx.rect(5, 4, 12, 16);
     ctx.rect(8, 1, 6, 3);
     ctx.fill();
-    ctx.fillStyle = 'rgba(12,14,18,0.8)';
+    ctx.fillStyle = cut;
     if (id === 'flash') { for (const yy of [8, 12, 16]) ctx.fillRect(5, yy, 12, 1.2); }
     else ctx.fillRect(5, 10, 12, 3);
   } else if (id === 'breach') {
     ctx.rect(3, 5, 16, 11);
     ctx.fill();
-    ctx.fillStyle = 'rgba(12,14,18,0.8)';
+    ctx.fillStyle = cut;
     ctx.fillRect(6, 8, 6, 4);
     ctx.beginPath(); ctx.moveTo(15, 5); ctx.quadraticCurveTo(18, 0, 21, 2); ctx.stroke(); // wire
   } else if (id === 'sensor') {
@@ -156,7 +174,7 @@ function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: 
   } else if (id === 'doorcam') {
     ctx.rect(4, 6, 14, 10);
     ctx.fill();
-    ctx.fillStyle = 'rgba(12,14,18,0.8)';
+    ctx.fillStyle = cut;
     ctx.beginPath(); ctx.arc(11, 11, 3, 0, Math.PI * 2); ctx.fill();
   } else if (id === 'barricade') {
     ctx.rect(2, 4, 18, 4);
@@ -239,11 +257,11 @@ function drawSpecIcon(ctx: Ctx, g: IconSpec): void {
 }
 
 /** Side-on gun silhouettes for the slots, drawn from simple shapes. */
-function drawGunIcon(ctx: Ctx, weapon: WeaponId, x: number, y: number, w: number, h: number): void {
+export function drawGunIcon(ctx: Ctx, weapon: WeaponId, x: number, y: number, w: number, h: number, color = TEXT): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(w / 100, h / 26);
-  ctx.fillStyle = TEXT;
+  ctx.fillStyle = color;
   const spec = ICONS[weapon];
   if (spec) { drawSpecIcon(ctx, spec); ctx.restore(); return; }
   ctx.beginPath();

@@ -36,9 +36,9 @@ export function buildKeybinds(root: HTMLElement): void {
   const reset = el('button', 'quiet', 'Reset keys');
   reset.type = 'button';
   reset.addEventListener('click', () => { stop(); resetBinds(); });
-  const help = el('p', 'note', 'Click a key, then press the new key or mouse button. Esc cancels. ' +
-    'If the key is already used, the two actions swap. Esc always opens the menu.');
-  const pad = el('p', 'note', 'Gamepad: left stick move · right stick aim · RT fire · LT steady · X reload · Y swap · A door / use · RB grenade · LB gadget');
+  const help = el('p', 'note', 'Click a key, then press the new key or mouse button. Esc or ` cancels. ' +
+    'If the key is already used, the two actions swap. Esc (or ` / ~ on iPad) always opens the menu.');
+  const pad = el('p', 'note', 'Gamepad: left stick move · right stick aim · RT fire · LT steady · X reload · Y swap · A door / use · RB grenade · LB gadget 1 · B gadget 2');
   // Movement style sits with the movement keys. It's stored with the other settings (settings.ts).
   const moveRow = el('div', 'setting');
   const moveText = el('span');
@@ -108,7 +108,7 @@ export function buildKeybinds(root: HTMLElement): void {
 export function buildSettings(root: HTMLElement, onChange: () => void = () => {}): void {
   const refresh: (() => void)[] = [];
 
-  function toggle(key: 'showHint' | 'showScoreboard' | 'confirmLeave', label: string, help: string): HTMLElement {
+  function toggle(key: 'showHint' | 'showScoreboard' | 'confirmLeave' | 'touchControls', label: string, help: string): HTMLElement {
     const row = el('label', 'setting');
     const box = el('input');
     box.type = 'checkbox';
@@ -196,7 +196,8 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
       toggle('showScoreboard', 'Scoreboard and kill feed', 'Who is alive, and who shot who, at the top right.'),
       choice('lookAhead', (Object.keys(LOOK_AHEAD_DISTANCE) as Settings['lookAhead'][]).map((v) => [v, v[0].toUpperCase() + v.slice(1)]),
         'Camera look-ahead', 'How far the camera leans toward where you aim. Off keeps you in the centre.')),
-    section('gameplay', 'Gameplay', 'Aim assist, movement cushion, leaving a match',
+    section('gameplay', 'Gameplay', 'Touch controls, aim assist, movement cushion, leaving a match',
+      toggle('touchControls', 'Touch controls', 'For phones and iPads. Hold the device sideways in a claw grip: thumbs on the move and aim sticks, index fingers on FIRE and STEADY in the top corners.'),
       choice('aimAssist', [['off', 'Off'], ['low', 'Low'], ['normal', 'Normal'], ['strong', 'Strong']],
         'Aim assist', 'Your aim locks onto enemies you can see near your crosshair. Each gun locks differently.'),
       slider('Movement cushion', 'How quickly you speed up and stop. Snappy: instant starts and stops, so your aim settles sooner. Fluid: smooth and gliding. Works mid-match.'),

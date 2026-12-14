@@ -4,6 +4,7 @@ export const PLAYER = {
   maxHealth: 100,
   moveSpeed: 130, // units per second: slow and deliberate
   steadyMoveMultiplier: 0.45, // speed multiplier while steadying your aim
+  crouchMoveMultiplier: 0.5, // speed multiplier while crouching (C)
   acceleration: 900, // used by bots; players pick their own with the Movement cushion setting
   maxTurnSpeedDeg: 0, // 0 = your gun points exactly where you aim, instantly. e.g. 400 makes fast turns take time
   fovDeg: 100,
@@ -14,11 +15,29 @@ export const PLAYER = {
   doorReach: 70,
 };
 
-/** Doors: hold E to swing one, let go to leave it at that angle. */
+/** Doors: tap E to open one (it swings away from you) or close it. */
 export const DOOR = {
-  swingDegPerSec: 110, // a full swing takes a bit under a second
+  swingDegPerSec: 300, // a full swing takes about a third of a second
   maxSwingDeg: 90,
   thickness: 6, // the door slab, for blocking
+};
+
+/** Melee (V): a quick rifle-butt or pistol-whip strike at whoever is right in front of you. */
+export const MELEE = {
+  reach: 30, // how far past your own body it reaches (players are 28 wide)
+  arcDeg: 120, // how wide the strike sweeps in front of you
+  damage: 55, // two hits from the front
+  backDamage: 100, // hitting someone from behind takes them down in one
+  cooldown: 0.8, // seconds between strikes
+  busyTime: 0.35, // seconds your hands are busy afterwards: no shooting
+};
+
+/** Crouching (C) behind low cover (counters, sofas, sandbags...). Tucked in close to it, you're
+ *  hidden from anyone on the other side and their bullets hit the cover. Your own shots hit it too,
+ *  so stand up to shoot back. Walls and crates are tall: crouching changes nothing there. */
+export const COVER = {
+  reach: 38, // how close your middle must be to the cover for it to hide you (players are 14 across from the middle)
+  lookOver: 70, // anyone closer than this looks right over the cover and sees you anyway
 };
 
 export const ROUND_RESTART_DELAY = 3; // seconds
