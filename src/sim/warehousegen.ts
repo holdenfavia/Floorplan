@@ -3,6 +3,7 @@ import type { Rect } from './types';
 import {
   DOOR, PASS, Rng, WALL, Openings, finishBuilding, interior, overlaps, sideEdge, snap, splitEven, withRetries,
   type Item, type Placer, type PlanRoom,
+  NORMAL_SIZE, type SizeScale,
 } from './genkit';
 
 /**
@@ -26,8 +27,8 @@ import {
 const CAT = 84; // catwalk width
 const STAIRS = 120; // stairs length
 
-export function generateWarehouse(seed: number): MapDef {
-  return withRetries(seed, tryWarehouse, 'warehouse');
+export function generateWarehouse(seed: number, size: SizeScale = NORMAL_SIZE): MapDef {
+  return withRetries(seed, (s) => tryWarehouse(s, size), 'warehouse');
 }
 
 const OFFICE: Item[] = [
@@ -53,10 +54,10 @@ const STORAGE: Item[] = [
   { name: 'tool chest', kind: 'crate', along: 60, depth: 34, at: 'wall', chance: 0.6 },
 ];
 
-function tryWarehouse(seed: number): MapDef | null {
+function tryWarehouse(seed: number, size: SizeScale): MapDef | null {
   const rng = new Rng(seed);
-  const L = snap(rng.float(1900, 2200)), D = snap(rng.float(1120, 1300));
-  const yardX = 400, yardY = 240;
+  const L = snap(Math.max(1140, rng.float(1900, 2200) * size.len)), D = snap(Math.max(900, rng.float(1120, 1300) * size.depth)); // floor: smallest that still lays out
+  const yardX = snap(400 * size.yard), yardY = snap(240 * size.yard);
   const width = L + yardX * 2, height = D + yardY * 2;
   const x0 = yardX, y0 = yardY, x1 = x0 + L, y1 = y0 + D;
   const house: Rect = { x: x0, y: y0, w: L, h: D };

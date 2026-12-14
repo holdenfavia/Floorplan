@@ -17,6 +17,13 @@ export const GRID = 10;
 export const PASS = PLAYER.radius * 2 + 10; // the narrowest gap we leave between furniture, so players fit
 export const BORDER = 24; // thickness of the walls around the whole map
 
+// --- Map size ------------------------------------------------------------------------------
+
+/** How much bigger (or smaller) than normal to build a map, picked in the lobby (Tiny .. Gigantic).
+ *  len: the building's length (more rooms along it), depth: north to south, yard: the space around it. */
+export interface SizeScale { len: number; depth: number; yard: number }
+export const NORMAL_SIZE: SizeScale = { len: 1, depth: 1, yard: 1 };
+
 // --- Random numbers from a seed ------------------------------------------------------
 
 export class Rng {

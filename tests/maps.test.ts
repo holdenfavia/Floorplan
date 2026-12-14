@@ -1,5 +1,5 @@
 /** Checks for the map generators (house, bank, office, warehouse, apartments), run with: npm test */
-import { ENV_LIST, generateMap, nextEnv } from '../src/sim/environments';
+import { ENV_LIST, SIZE_LIST, cleanSize, generateMap, nextEnv } from '../src/sim/environments';
 import { Game } from '../src/sim/game';
 import { allReachable } from '../src/sim/genkit';
 import { objectiveRooms, type MapDef } from '../src/sim/map';
@@ -94,10 +94,10 @@ for (const { id } of ENV_LIST) {
   for (let seed = 1; seed <= SEEDS; seed++) {
     const m = generateMap('apartment', seed);
     doors &&= m.doors.length >= 25;
-    flats &&= m.rooms!.filter((r) => r.type === 'living').length >= 8;
+    flats &&= m.rooms!.filter((r) => r.type === 'living').length >= 7;
   }
   ok(doors, 'apartments: at least 25 doors');
-  ok(flats, 'apartments: at least 8 flats');
+  ok(flats, 'apartments: at least 7 flats');
 }
 
 // Walled compound: an unbreachable outer wall with only the gates through it; breachable mud-brick buildings.
@@ -142,3 +142,23 @@ for (const { id } of ENV_LIST) {
   ok(!same && seen.size === ENV_LIST.length, 'random rotation: every kind comes up, never twice in a row');
   ok(nextEnv('bank', 'bank') === 'bank', 'a picked kind is played every round');
 }
+
+// Map sizes (lobby: Tiny .. Gigantic): every kind builds at every size, and bigger really is bigger.
+for (const { id } of ENV_LIST) {
+  let reach = true, objectives = true, widths: number[] = [], rooms: number[] = [];
+  for (const size of SIZE_LIST) {
+    let w = 0, r = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const m = generateMap(id, seed, size.id);
+      reach &&= allReachable(m, [...m.spawns, ...doorSides(m)]);
+      objectives &&= objectiveRooms(m).length >= 3;
+      w += m.width; r += m.rooms!.length;
+    }
+    widths.push(w); rooms.push(r);
+  }
+  ok(reach, `${id}: every map size can be walked everywhere`);
+  ok(objectives, `${id}: every map size has rooms for objectives`);
+  ok(widths.every((w, i) => i === 0 || w > widths[i - 1]), `${id}: Tiny < Small < Average < Large < Gigantic`);
+  ok(rooms[4] > rooms[2] && rooms[4] > rooms[0], `${id}: Gigantic has more rooms than Average`);
+}
+ok(cleanSize('huge') === 'average' && cleanSize('tiny') === 'tiny', 'unknown map sizes fall back to Average');

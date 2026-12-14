@@ -4,6 +4,7 @@ import { streetAndAlley } from './bankgen';
 import {
   DOOR, Rng, Openings, finishBuilding, sharedEdge, snap, splitEven, withRetries,
   type Item, type PlanRoom,
+  NORMAL_SIZE, type SizeScale,
 } from './genkit';
 
 /**
@@ -25,8 +26,8 @@ import {
 
 const HALL = 110;
 
-export function generateApartment(seed: number): MapDef {
-  return withRetries(seed, tryApartment, 'apartment block');
+export function generateApartment(seed: number, size: SizeScale = NORMAL_SIZE): MapDef {
+  return withRetries(seed, (s) => tryApartment(s, size), 'apartment block');
 }
 
 const LIVING: Item[] = [
@@ -59,10 +60,10 @@ const HALLWAY: Item[] = [
   { name: 'bike', kind: 'low', along: 60, depth: 20, at: 'wall', chance: 0.4 },
 ];
 
-function tryApartment(seed: number): MapDef | null {
+function tryApartment(seed: number, size: SizeScale): MapDef | null {
   const rng = new Rng(seed);
-  const L = snap(rng.float(1900, 2200)), D = snap(rng.float(880, 980));
-  const yardX = 420, yardY = 240;
+  const L = snap(Math.max(1240, rng.float(1900, 2200) * size.len)), D = snap(Math.max(720, rng.float(880, 980) * size.depth)); // floor: smallest that still lays out
+  const yardX = snap(420 * size.yard), yardY = snap(240 * size.yard);
   const width = L + yardX * 2, height = D + yardY * 2;
   const x0 = yardX, y0 = yardY, x1 = x0 + L, y1 = y0 + D;
   const house: Rect = { x: x0, y: y0, w: L, h: D };
@@ -89,7 +90,7 @@ function tryApartment(seed: number): MapDef | null {
   const stairSide = rng.chance(0.5) ? 'n' : 's';
   for (const side of ['n', 's'] as const) {
     const slots = splitEven(rng, xw, xe, 270, 340);
-    if (slots.length < 4) return null;
+    if (slots.length < 3) return null; // Tiny maps fit three flats a side
     const stairSlot = side === stairSide ? Math.floor(slots.length / 2) - (rng.chance(0.5) ? 1 : 0) : -1;
     slots.forEach((s, i) => {
       const yOut = side === 'n' ? y0 : y1, yIn = side === 'n' ? yN : yS;
