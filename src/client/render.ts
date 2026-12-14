@@ -6,7 +6,7 @@ import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects, drawStationLabel } from './art';
 import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
 import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
-import { GUN_GAME_ORDER, MODES } from '../sim/modes';
+import { GUN_GAME_ORDER, MODES, shownTeam } from '../sim/modes';
 
 export interface View { x: number; y: number; w: number; h: number; scale: number; camX: number; camY: number }
 
@@ -40,7 +40,9 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   drawMap(ctx, game);
   drawTracers(ctx, game);
   // The server only sends players this viewer can see, so draw them all.
-  for (const p of game.players) drawPlayer(ctx, game, p);
+  // Free-for-all: you wear Blue and everyone else Orange.
+  const ffa = MODES[game.mode].ffa;
+  for (const p of game.players) drawPlayer(ctx, game, ffa ? { ...p, team: shownTeam(p.team, viewer.team, true) } : p);
   drawThrownItems(ctx, game, viewer);
   if (viewer.alive) drawFog(ctx, game, viewer, v);
   // Smoke, explosions and sensor pings show through the fog.
@@ -186,7 +188,7 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
 
   const mode = MODES[game.mode];
   const lines = training ? [p.name] : [
-    `${p.name}  ·  ${mode.coop ? 'Co-op' : `${TEAM_NAMES[p.team]} team`}`,
+    `${p.name}  ·  ${mode.coop ? 'Co-op' : mode.ffa ? 'Free-for-all' : `${TEAM_NAMES[p.team]} team`}`,
     mode.rounds ? `Round ${game.round}` : `Kills ${p.kills}  ·  Deaths ${p.deaths}`,
   ];
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -228,7 +230,14 @@ export function drawRoster(ctx: CanvasRenderingContext2D, game: Game, roster: Ro
   ctx.shadowColor = 'black';
   ctx.shadowBlur = 4;
   let row = 0;
-  for (const team of [0, 1]) {
+  if (MODES[game.mode].ffa) {
+    // Free-for-all: one list, leader first. You in Blue, everyone else in Orange.
+    const sorted = [...roster].sort((a, b) => b.level - a.level || b.kills - a.kills);
+    for (const r of sorted) {
+      ctx.fillStyle = r.alive ? TEAM_COLORS[r.id === you ? 0 : 1] : 'rgba(255,255,255,0.35)';
+      ctx.fillText(`${r.id === you ? '> ' : ''}${r.name}${r.alive ? '' : '  (down)'}${extra(r)}`, x, y + row++ * 20);
+    }
+  } else for (const team of [0, 1]) {
     for (const r of roster.filter((e) => e.team === team)) {
       ctx.fillStyle = r.alive ? TEAM_COLORS[team] : 'rgba(255,255,255,0.35)';
       ctx.fillText(`${r.id === you ? '> ' : ''}${r.name}${r.alive ? '' : '  (down)'}${extra(r)}`, x, y + row++ * 20);
