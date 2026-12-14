@@ -14,7 +14,7 @@ import { drawKillFeed } from './modehud';
 import { MODE_LIST, MODES } from '../sim/modes';
 import { WEAPONS } from '../sim/weapons';
 import { buildSettings } from './home';
-import { controlsHint, key } from './keybinds';
+import { controlsHint, isMenuKey, key } from './keybinds';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
@@ -28,8 +28,8 @@ const WORLD_HEIGHT_ON_SCREEN = 900;
 /** The line of controls at the top left, built from your keybinds (empty if turned off in Settings). */
 function hint(training: boolean): string {
   if (!settings.showHint) return '';
-  if (training) return `Training range · ${key('interact')} at a green terminal: spawn enemies, change enemy mix or difficulty · Esc: menu & loadout\n${controlsHint()}`;
-  return `Esc menu & loadout · ${controlsHint()}   (gamepad works too)`;
+  if (training) return `Training range · ${key('interact')} at a green terminal: spawn enemies, change enemy mix or difficulty · Esc or \`: menu & loadout\n${controlsHint()}`;
+  return `Esc or \`: menu & loadout · ${controlsHint()}   (gamepad works too)`;
 }
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -324,10 +324,14 @@ $('quit').addEventListener('click', () => {
 });
 endMatchButton.addEventListener('click', () => conn?.send({ t: 'end' }));
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && pickerBox.isConnected && pickerBox.offsetParent !== null && picker.back()) return; // close the gun grid first
-  if (e.code === 'Escape' && !loadoutScreen.hidden) { closeLoadout(); return; }
-  if (e.code === 'Escape' && !sheet.hidden) { closeSheet(); return; }
-  if (e.code === 'Escape' && conn?.inMatch) {
+  if (!isMenuKey(e)) return; // Esc, or ` / ~ for iPad keyboards without Esc
+  if (e.repeat) return;
+  const t = e.target as HTMLElement | null;
+  if (e.code !== 'Escape' && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; // typing a ` in a text box
+  if (pickerBox.isConnected && pickerBox.offsetParent !== null && picker.back()) return; // close the gun grid first
+  if (!loadoutScreen.hidden) { closeLoadout(); return; }
+  if (!sheet.hidden) { closeSheet(); return; }
+  if (conn?.inMatch) {
     pauseScreen.hidden = !pauseScreen.hidden;
     if (pauseScreen.hidden) canvas.focus();
   }

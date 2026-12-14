@@ -28,8 +28,13 @@ export const DEFAULT_BINDS: Record<Action, string> = {
   interact: 'KeyE', grenade: 'KeyG', gadget: 'KeyF',
 };
 
-/** Keys you can't bind: Escape always opens the menu. */
-export const RESERVED = new Set(['Escape']);
+/** Keys you can't bind: Escape always opens the menu, and so does ` / ~ (iPad keyboards often have no Esc). */
+export const RESERVED = new Set(['Escape', 'Backquote']);
+
+/** True for the keys that act as Esc: Escape itself, or ` / ~. */
+export function isMenuKey(e: KeyboardEvent): boolean {
+  return e.code === 'Escape' || e.code === 'Backquote' || e.key === '`' || e.key === '~';
+}
 
 const KEY = 'floorplan-keybinds';
 
