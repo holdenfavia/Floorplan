@@ -46,7 +46,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   const ffa = MODES[game.mode].ffa;
   for (const p of game.players) drawPlayer(ctx, game, ffa ? { ...p, team: shownTeam(p.team, viewer.team, true) } : p);
   drawThrownItems(ctx, game, viewer);
-  if (game.night) { drawNight(ctx, game, viewer); drawBeams(ctx, game); }
+  if (game.night) { drawNight(ctx, game, viewer); drawBeams(ctx, game, viewer); }
   if (viewer.alive) drawFog(ctx, game, viewer, v);
   // Smoke, explosions and sensor pings show through the fog.
   drawSmoke(ctx, game);

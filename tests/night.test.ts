@@ -85,3 +85,19 @@ const inp = (o: Partial<InputState>) => ({ ...emptyInput(o.aimAngle ?? 0), ...o 
 ok(nightRound('night') && !nightRound('day'), 'Night is always night, Day never');
 let n = 0; for (let i = 0; i < 400; i++) if (nightRound('mixed')) n++;
 ok(n > 120 && n < 280, `Mixed is night about half the time (${n}/400)`);
+{ // An enemy you can't see whose flashlight shines into your view: you get the beam, not them
+  const { g, a, b } = fresh();
+  // A wall between them, with a gap further along that b's beam shines through
+  g.setMap({ ...g.map, blocks: [...g.map.blocks, { x: 600, y: 300, w: 20, h: 400, kind: 'wall' }] });
+  a.light = false; b.light = true;
+  place(a, 400, 500, -Math.PI / 4); // looking up and right, past the wall's top end
+  place(b, 800, 500, -Math.PI * 0.75); // behind the wall, shining up and left over it
+  ok(!g.canSee(a, b), 'beam: the enemy behind the wall is hidden');
+  const snap = snapshotFor(g, a.id);
+  ok(!snap.players.some((p) => p.id === b.id), 'beam: the server does not send them');
+  ok((snap.beams ?? []).length === 1, 'beam: but it sends their beam, which shines into your view');
+  b.aim = Math.PI / 4; // pointing away, down and right
+  ok((snapshotFor(g, a.id).beams ?? []).length === 0, 'beam: shining away from your view, you get nothing');
+  b.light = false; b.aim = -Math.PI * 0.75;
+  ok((snapshotFor(g, a.id).beams ?? []).length === 0, 'beam: light off, nothing');
+}

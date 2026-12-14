@@ -213,6 +213,9 @@ export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped'; x: number
 
 /** A gadget spotted an enemy here. Only the owner's team gets these.
  *  With r set it's a motion sensor zone: it only says someone is inside that circle, not where. */
+/** Where a flashlight is and which way it points. */
+export interface Beam { x: number; y: number; aim: number }
+
 export interface Ping { team: number; x: number; y: number; time: number; until?: number; r?: number }
 
 interface Circle { x: number; y: number; r: number }
@@ -268,6 +271,8 @@ export class Game {
   private nextSoundId = 1;
   private strideLeft = new Map<number, number>(); // player id -> distance to walk before the next footstep
   readonly pings: Ping[] = [];
+  /** Browsers, night maps: flashlight beams from enemies you can't see, but whose light reaches into your view. */
+  readonly strayBeams: Beam[] = [];
   readonly kills: KillEvent[] = []; // recent kills, for the kill feed
   scores = [0, 0];
   round = 0;
@@ -762,8 +767,21 @@ export class Game {
     return this.sightDistance(q.x, q.y, a, d) >= d - 0.01;
   }
 
+  /** Night: does any of q's flashlight beam fall where e can see? (Sampled along the beam's rays.) */
+  beamSeenBy(e: Player, q: Player): boolean {
+    if (!q.alive || !q.light || q.bot === 'target') return false;
+    if (Math.hypot(e.x - q.x, e.y - q.y) > this.visionRange(e) + NIGHT.beamRange) return false;
+    const pts = this.beamPolygon(q), blockers = this.sightBlockers(), smokes = this.smokes();
+    for (let i = 1; i < pts.length; i += 3) {
+      for (const t of [0.3, 0.65, 0.97]) {
+        if (this.canSeePoint(e, q.x + (pts[i].x - q.x) * t, q.y + (pts[i].y - q.y) * t, blockers, smokes)) return true;
+      }
+    }
+    return false;
+  }
+
   /** The outline of q's flashlight beam: a fan of rays stopped by walls, doors and smoke. For drawing. */
-  beamPolygon(q: Player): { x: number; y: number }[] {
+  beamPolygon(q: Beam): { x: number; y: number }[] {
     const blockers = this.sightBlockers(), smokes = this.smokes();
     const half = deg(NIGHT.beamHalfDeg), steps = 36;
     const pts = [{ x: q.x, y: q.y }];
@@ -1824,8 +1842,12 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
   const tracers = !eyes ? game.tracers : game.tracers.filter((t) => !t.quiet || t.shooter === viewerId
     || players.some((p) => p.id === t.shooter) // a teammate, or an enemy you can see
     || eyes.some((v) => Math.hypot(t.x1 - v.x, t.y1 - v.y) < SUPPRESSED_RANGE || Math.hypot(t.x2 - v.x, t.y2 - v.y) < 120)); // or it landed right by you
+  // Night: enemies you can't see whose flashlight shines into your view. You see the light, not them.
+  const beams = game.night && eyes ? game.players.filter((q) => !players.includes(q) && eyes.some((e) => game.beamSeenBy(e, q)))
+    .map((q) => ({ x: Math.round(q.x), y: Math.round(q.y), aim: Math.round(q.aim * 1000) / 1000 })) : [];
   return {
     t: 'state',
+    beams,
     you: viewerId,
     watching: watched ? watched.id : ghost ? GHOST : -1,
     time: game.time,

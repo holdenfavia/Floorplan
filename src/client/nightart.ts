@@ -1,4 +1,4 @@
-import type { Game, Player } from '../sim/game';
+import type { Beam, Game, Player } from '../sim/game';
 import { NIGHT, windowLights, windowPool } from '../sim/night';
 
 /**
@@ -78,8 +78,9 @@ export function drawNight(ctx: CanvasRenderingContext2D, game: Game, viewer: Pla
   if (viewer?.alive) glow(viewer.x, viewer.y, NIGHT.closeSight * 1.4, 0.55);
 
   // Flashlight beams: bright near the gun, fading out at the end of their reach, stopped by walls.
-  for (const p of game.players) {
-    if (!p.alive || !p.light || p.bot === 'target') continue;
+  for (const { beam: p, clip } of beamsToDraw(game, viewer)) {
+    n.save();
+    if (clip) clipTo(n, clip);
     const beam = game.beamPolygon(p);
     const g = n.createRadialGradient(p.x, p.y, 0, p.x, p.y, NIGHT.beamRange);
     g.addColorStop(0, 'rgba(0,0,0,1)');
@@ -90,7 +91,8 @@ export function drawNight(ctx: CanvasRenderingContext2D, game: Game, viewer: Pla
     beam.forEach((pt, i) => (i ? n.lineTo(pt.x, pt.y) : n.moveTo(pt.x, pt.y)));
     n.closePath();
     n.fill();
-    glow(p.x, p.y, 34, 0.7); // spill around whoever holds it
+    if (!clip) glow(p.x, p.y, 34, 0.7); // spill around whoever holds it
+    n.restore();
   }
 
   // Muzzle flashes light up the room for a moment. Explosions even more.
@@ -117,9 +119,10 @@ export function drawNight(ctx: CanvasRenderingContext2D, game: Game, viewer: Pla
 }
 
 /** Night: the beam itself, a faint warm haze in the air in front of each flashlight. Drawn over the dark. */
-export function drawBeams(ctx: CanvasRenderingContext2D, game: Game): void {
-  for (const p of game.players) {
-    if (!p.alive || !p.light || p.bot === 'target') continue;
+export function drawBeams(ctx: CanvasRenderingContext2D, game: Game, viewer: Player | null): void {
+  for (const { beam: p, clip } of beamsToDraw(game, viewer)) {
+    ctx.save();
+    if (clip) clipTo(ctx, clip);
     const beam = game.beamPolygon(p);
     const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, NIGHT.beamRange);
     g.addColorStop(0, 'rgba(255,240,200,0.16)');
@@ -129,6 +132,27 @@ export function drawBeams(ctx: CanvasRenderingContext2D, game: Game): void {
     beam.forEach((pt, i) => (i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y)));
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
   }
 }
 
+type Pt = { x: number; y: number };
+
+/** Every flashlight to draw: the players you can see, plus enemies you can't see whose light shines
+ *  into your view. Those are clipped to what you can see, so the light gives away only itself. */
+function beamsToDraw(game: Game, viewer: Player | null): { beam: Beam; clip: Pt[] | null }[] {
+  const list: { beam: Beam; clip: Pt[] | null }[] = [];
+  for (const p of game.players) if (p.alive && p.light && p.bot !== 'target') list.push({ beam: p, clip: null });
+  if (game.strayBeams.length) {
+    const view = viewer?.alive ? game.visionPolygon(viewer) : null;
+    for (const b of game.strayBeams) list.push({ beam: b, clip: view });
+  }
+  return list;
+}
+
+function clipTo(c: CanvasRenderingContext2D, poly: Pt[]): void {
+  c.beginPath();
+  poly.forEach((pt, i) => (i ? c.lineTo(pt.x, pt.y) : c.moveTo(pt.x, pt.y)));
+  c.closePath();
+  c.clip();
+}
