@@ -1,3 +1,4 @@
+import { GHOST, GHOST_SEES_ALL } from './spectate';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
 import { cutHole, wallSpot } from './breach';
 import { blocksSight, TEST_MAP, type DoorDef, type MapDef } from './map';
@@ -1425,20 +1426,36 @@ export function respawn(p: Player, x: number, y: number, angle: number): void {
   p.aim = angle;
 }
 
-/** Builds what `viewerId` is allowed to know. Dead players spectate and see everyone. */
-export function snapshotFor(game: Game, viewerId: number): Snapshot {
+/** Builds what `viewerId` is allowed to know. Dead players see through a teammate's eyes, or float
+ *  as a ghost (see spectate.ts). watchingId is the teammate being watched, GHOST, or -1. */
+export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snapshot {
   const viewer = game.players.find((p) => p.id === viewerId);
-  const players = game.players.filter((p) =>
-    !viewer || !viewer.alive || p === viewer || p.team === viewer.team || game.canSee(viewer, p));
   const team = viewer?.team ?? -1;
+  // Dead and spectating a teammate: you see exactly what they see, fog and all.
+  const watched = viewer && !viewer.alive
+    ? game.players.find((p) => p.id === watchingId && p.alive && p.team === team) : undefined;
+  const ghost = !!viewer && !viewer.alive && !watched && watchingId === GHOST;
+  // Whose vision decides what you're sent. null = everything (e.g. your whole team is down).
+  let eyes: Player[] | null = null;
+  if (viewer?.alive) eyes = [viewer];
+  else if (watched) eyes = [watched];
+  else if (viewer && !(ghost && GHOST_SEES_ALL)) {
+    // Dead (just died, waiting to respawn, or a ghost): your living teammates' eyes, so you can't
+    // call out enemies they haven't seen. Nobody left alive on your team: you see everything.
+    const mates = game.players.filter((p) => p.alive && p.team === team && p.bot !== 'target');
+    if (mates.length) eyes = mates;
+  }
+  const players = game.players.filter((p) =>
+    !eyes || p === viewer || p.team === team || eyes.some((e) => e === p || game.canSee(e, p)));
   // Smoke clouds are seen by everyone. Other grenades and gadgets only if they're yours or your
   // team's, you can see them, or they landed close enough to hear.
   const thrown = game.thrown.filter((t) =>
-    !viewer || !viewer.alive || t.team === team || (t.kind === 'smoke' && t.active)
-    || Math.hypot(t.x - viewer.x, t.y - viewer.y) < THROW.hearRadius || game.canSeePoint(viewer, t.x, t.y));
+    !eyes || t.team === team || (t.kind === 'smoke' && t.active)
+    || eyes.some((e) => Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius || game.canSeePoint(e, t.x, t.y)));
   return {
     t: 'state',
     you: viewerId,
+    watching: watched ? watched.id : ghost ? GHOST : -1,
     time: game.time,
     round: game.round,
     scores: game.scores,
@@ -1449,7 +1466,7 @@ export function snapshotFor(game: Game, viewerId: number): Snapshot {
     breaches: game.breaches,
     locked: game.doors.map((d) => d.locked),
     mode: game.mode,
-    objective: objectiveFor(game, viewer),
+    objective: objectiveFor(game, viewer, eyes),
     kills: game.kills,
     players,
     tracers: game.tracers,
@@ -1465,11 +1482,11 @@ export function snapshotFor(game: Game, viewerId: number): Snapshot {
 }
 
 /** The objective as `viewer` may know it: an escorted hostage is only shown to defenders who can see them. */
-function objectiveFor(game: Game, viewer: Player | undefined): Objective {
+function objectiveFor(game: Game, viewer: Player | undefined, eyes: Player[] | null): Objective {
   const o = game.objective;
   const h = o.hostage;
-  if (!h || !viewer || !viewer.alive || viewer.team === o.attackers || h.escort < 0) return o;
-  const seen = game.canSeePoint(viewer, h.x, h.y);
+  if (!h || !viewer || !eyes || viewer.team === o.attackers || h.escort < 0) return o;
+  const seen = eyes.some((e) => game.canSeePoint(e, h.x, h.y));
   return seen ? o : { ...o, hostage: { ...h, x: 0, y: 0, seen: false } };
 }
 

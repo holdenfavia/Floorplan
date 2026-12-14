@@ -9,7 +9,8 @@ import { LocalController, RawInput } from './input';
 import { kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
 import { Connection, type ReceivedSnapshot } from './net';
 import { Predictor } from './predict';
-import { drawRoster, drawView, screenToWorld, type View } from './render';
+import { drawGhost, drawRoster, drawSpectating, drawView, screenToWorld, worldToScreen, type View } from './render';
+import { GHOST, GHOST_SEES_ALL, GHOST_SPEED } from '../sim/spectate';
 import { drawKillFeed } from './modehud';
 import { MODE_LIST, MODES } from '../sim/modes';
 import { WEAPONS } from '../sim/weapons';
@@ -152,6 +153,30 @@ let conn: Connection | null = null;
 let view: View = { x: 0, y: 0, w: 1, h: 1, scale: 1, camX: 0, camY: 0 };
 const camera = { x: 800, y: 500 };
 let lastRound = -1;
+let lastWatched = -1; // the teammate you were spectating last frame
+// A quick tap on a phone or iPad can press and release before the next input is read, so remember it.
+// A drag (finger moved) pans the ghost instead.
+let spectateDir = 0; // +1 next, -1 previous, 0 nothing
+let ghost: { x: number; y: number } | null = null; // dead and floating as a ghost: where the camera is
+const touchDrag = { id: -1, x: 0, y: 0, moved: 0 };
+canvas.addEventListener('pointerdown', (e) => {
+  // A quick mouse click can also come and go between two input reads.
+  if (e.pointerType === 'mouse') { if (e.button === 0) spectateDir = 1; if (e.button === 2) spectateDir = -1; return; }
+  if (e.pointerType !== 'touch') return;
+  Object.assign(touchDrag, { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 });
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== touchDrag.id) return;
+  const dx = e.clientX - touchDrag.x, dy = e.clientY - touchDrag.y;
+  touchDrag.moved += Math.hypot(dx, dy);
+  touchDrag.x = e.clientX; touchDrag.y = e.clientY;
+  if (ghost) { ghost.x -= dx / view.scale; ghost.y -= dy / view.scale; } // drag the map like a photo
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (e.pointerId !== touchDrag.id) return;
+  touchDrag.id = -1;
+  if (touchDrag.moved < 12) spectateDir = 1;
+});
 // Your own player, run ahead of the server so keys and the trigger respond right away.
 const predictor = new Predictor();
 let accumulator = 0;
@@ -419,7 +444,7 @@ function frame(now: number): void {
     if (!pauseScreen.hidden || !loadoutScreen.hidden || !sheet.hidden) { raw.keys.clear(); raw.mouseButtons.clear(); } // don't walk while a menu is open
     // Send input at a steady 60 per second.
     controller.mouseWorld = screenToWorld(view, raw.mouseX, raw.mouseY);
-    controller.playerPos = { x: me.x, y: me.y };
+    controller.playerPos = ghost ? { ...ghost } : { x: me.x, y: me.y };
     // Aim assist: only enemies the server sent us (so ones you can see), and not while flashed.
     const myTeam = me.team, myId = me.id;
     controller.assist = me.alive && me.blind <= 0 ? {
@@ -430,7 +455,16 @@ function frame(now: number): void {
     // Each input moves (and fires) your player here right away, and goes to the server to confirm.
     accumulator += dt;
     while (accumulator >= TICK) {
-      conn.sendInput(predictor.step(game, controller.sample(TICK), TICK));
+      const input = controller.sample(TICK);
+      if (!me.alive && spectateDir > 0) input.firePressed = true; // spectating: click or tap = next
+      if (!me.alive && spectateDir < 0) input.steadyPressed = true; // right click = previous
+      spectateDir = 0;
+      if (ghost && !me.alive) {
+        // Floats through walls: no collision, just kept on the map.
+        ghost.x = Math.min(Math.max(ghost.x + input.moveX * GHOST_SPEED * TICK, 0), game.map.width);
+        ghost.y = Math.min(Math.max(ghost.y + input.moveY * GHOST_SPEED * TICK, 0), game.map.height);
+      }
+      conn.sendInput(predictor.step(game, input, TICK));
       accumulator -= TICK;
     }
     me = shownMe()!;
@@ -439,15 +473,30 @@ function frame(now: number): void {
     game.tracers.length = 0;
     game.tracers.push(...merged);
 
-    // Camera follows you, looking a little ahead. Snap on a new round.
-    const lookAhead = LOOK_AHEAD_DISTANCE[settings.lookAhead];
-    const tx = me.x + Math.cos(me.aim) * lookAhead, ty = me.y + Math.sin(me.aim) * lookAhead;
+    // Dead: the server says which teammate you're spectating, and only sends what they can see.
+    const latestSnap = snaps[snaps.length - 1].s;
+    const watched = me.alive ? undefined : game.players.find((p) => p.id === latestSnap.watching && p.alive);
+    const isGhost = !me.alive && latestSnap.watching === GHOST;
+    if (isGhost && !ghost) ghost = { x: camera.x, y: camera.y }; // start floating from where the camera is
+    if (!isGhost) ghost = null;
+    // As a ghost you're nobody: no fog (the server already left out what you may not see).
+    const eyes = watched ?? (ghost ? { ...me, x: ghost.x, y: ghost.y, blind: 0 } : me);
+    const nowWatching = isGhost ? GHOST : watched?.id ?? -1;
+    if (nowWatching !== lastWatched) {
+      // Cut straight to a new teammate instead of sliding across the house.
+      if (watched) { camera.x = watched.x; camera.y = watched.y; }
+      lastWatched = nowWatching;
+    }
+
+    // Camera follows you (or who you're spectating), looking a little ahead. Snap on a new round.
+    const lookAhead = ghost ? 0 : LOOK_AHEAD_DISTANCE[settings.lookAhead];
+    const tx = eyes.x + Math.cos(eyes.aim) * lookAhead, ty = eyes.y + Math.sin(eyes.aim) * lookAhead;
     if (game.round !== lastRound) {
       lastRound = game.round;
       camera.x = tx; camera.y = ty;
       controller.resetAim(me.aim);
     }
-    const follow = 1 - Math.exp(-6 * dt);
+    const follow = ghost ? 1 : 1 - Math.exp(-6 * dt);
     camera.x += (tx - camera.x) * follow;
     camera.y += (ty - camera.y) * follow;
     view.camX = camera.x;
@@ -459,7 +508,13 @@ function frame(now: number): void {
       if (mix) $('training-mix').textContent = mix.title;
       if (difficulty) $('training-difficulty').textContent = difficulty.title;
     }
-    drawView(ctx, game, me, view, hint(!!training), training, controller.lockedId);
+    const spectating = !!watched || !!ghost;
+    drawView(ctx, game, eyes, view, spectating ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
+    if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
+    if (spectating) {
+      const mates = latestSnap.roster.filter((r) => r.team === me!.team && r.alive && r.id !== me!.id).length;
+      drawSpectating(ctx, watched ?? null, mates, GHOST_SEES_ALL || !mates, view.w, view.h);
+    }
     if (!training && settings.showScoreboard) {
       const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 36);
       drawKillFeed(ctx, game.kills, game.time, view.w - 14, 46 + rows * 20);
