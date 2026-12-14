@@ -6,7 +6,7 @@ import './menus.css';
 import { Game, type Player } from '../sim/game';
 import { angleDiff } from '../sim/geometry';
 import { LocalController, RawInput } from './input';
-import { kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
+import { kitAttach, kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
 import { Connection, type ReceivedSnapshot } from './net';
 import { Predictor } from './predict';
 import { drawGhost, drawRoster, drawSpectating, drawView, screenToWorld, worldToScreen, type View } from './render';
@@ -15,7 +15,6 @@ import { drawKillFeed } from './modehud';
 import { MODE_LIST, MODES } from '../sim/modes';
 import { ENV_LIST, ENVS } from '../sim/environments';
 import { TIME_LIST } from '../sim/night';
-import { WEAPONS } from '../sim/weapons';
 import { buildSettings } from './home';
 import { binds, controlsHint, isMenuKey, key } from './keybinds';
 import { drawScoreboard } from './scoreboard';
@@ -116,7 +115,7 @@ const trainingPanel = $<HTMLDivElement>('training-panel');
 
 const picker = new LoadoutPicker($('loadout-picker'), (k) => { showKit(k); sendKit(k); }, savedKit());
 function sendKit(k: Kit): void {
-  conn?.send({ t: 'loadout', loadout: k.guns, gear: k.gear, roles: k.roles });
+  conn?.send({ t: 'loadout', loadout: k.guns, gear: k.gear, roles: k.roles, attach: kitAttach(k) });
 }
 // Movement cushion is applied by the server, so tell it whenever the setting changes.
 let sentCushion = -1;
@@ -544,7 +543,7 @@ function frame(now: number): void {
     controller.assist = me.alive && me.blind <= 0 ? {
       me: { x: me.x, y: me.y },
       targets: game.players.filter((p) => p.alive && p.id !== myId && p.team !== myTeam),
-      weapon: WEAPONS[me.loadout[me.weaponIndex]] ?? WEAPONS.carbine,
+      weapon: game.weapon(me),
     } : null;
     // Each input moves (and fires) your player here right away, and goes to the server to confirm.
     accumulator += dt;

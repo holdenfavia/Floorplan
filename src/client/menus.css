@@ -179,7 +179,24 @@ canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; outline
 .lo .price { font-family: var(--body); opacity: 0.75; font-weight: 500; margin-left: 8px; font-size: 12px; letter-spacing: 0; }
 
 .lo-overview { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
-.lo-tile-primary { grid-column: 1 / -1; }
+.lo-gunbox { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.lo-gunbox-primary { grid-column: 1 / -1; }
+.lo-gunbox .lo-tile { width: 100%; box-sizing: border-box; }
+.lo-atts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.home .lo-att, .screen .lo-att {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 8px; padding: 6px 10px; min-height: 0;
+  background: var(--card); color: var(--ink); border: 1px dashed var(--line); text-align: left; text-transform: none; letter-spacing: 0; font-weight: 500;
+}
+.home .lo-att.on, .screen .lo-att.on { border-style: solid; box-shadow: inset 3px 0 0 var(--pen); }
+.home .lo-att:hover:not(:disabled), .screen .lo-att:hover:not(:disabled), .home .lo-att:focus-visible, .screen .lo-att:focus-visible { background: var(--grid); filter: none; box-shadow: inset 0 0 0 1px var(--pen); }
+.home .lo-att:disabled, .screen .lo-att:disabled { opacity: 0.45; cursor: default; }
+.lo-att-text { display: grid; gap: 1px; min-width: 0; }
+.lo-att-text .lo-kicker { font-size: 9px; }
+.lo-att-name { font-family: var(--head); font-weight: 700; font-size: 16px; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lo-gunbox-secondary .lo-att { grid-template-columns: 1fr; justify-items: center; text-align: center; padding: 6px 4px; }
+.lo-gunbox-secondary .lo-att-name { font-size: 13px; }
+.lo-options.lo-options-att { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.lo-detail .lo-att-changes { color: var(--ink); font-weight: 600; }
 .home .lo-tile, .screen .lo-tile {
   position: relative; display: grid; gap: 6px; justify-items: start; align-content: start; text-align: left;
   background: var(--card); color: var(--ink); border: 1px solid var(--line); padding: 14px 16px; min-height: 0;
