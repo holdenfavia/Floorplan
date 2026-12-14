@@ -4,7 +4,7 @@
 
 export type Action =
   | 'up' | 'down' | 'left' | 'right' | 'crouch'
-  | 'light' | 'fire' | 'steady' | 'reload' | 'swap' | 'melee' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'scoreboard';
+  | 'light' | 'fire' | 'steady' | 'reload' | 'swap' | 'melee' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'scoreboard' | 'fullscreen';
 
 export interface ActionInfo { id: Action; name: string; group: 'Move' | 'Shoot' | 'Use' }
 
@@ -25,12 +25,14 @@ export const ACTIONS: ActionInfo[] = [
   { id: 'gadget', name: 'Use gadget 1', group: 'Use' },
   { id: 'gadget2', name: 'Use gadget 2', group: 'Use' },
   { id: 'scoreboard', name: 'Scoreboard (hold)', group: 'Use' },
+  { id: 'fullscreen', name: 'Fullscreen on / off', group: 'Use' },
 ];
 
 export const DEFAULT_BINDS: Record<Action, string> = {
   up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', crouch: 'KeyC',
   fire: 'Space', steady: 'Mouse2', reload: 'KeyR', swap: 'KeyQ', melee: 'KeyV',
   interact: 'KeyE', light: 'KeyL', grenade: 'KeyG', gadget: 'KeyF', gadget2: 'KeyT', scoreboard: 'Tab',
+  fullscreen: 'Equal',
 };
 
 /** Keys you can't bind: Escape always opens the menu, and so does ` / ~ (iPad keyboards often have no Esc). */
@@ -114,5 +116,5 @@ export function controlsHint(): string {
   const move = [binds.up, binds.left, binds.down, binds.right].map((c) => keyLabel(c));
   const moveText = move.join('') === 'WASD' ? 'WASD' : move.join(' ');
   return `${moveText} move · ${key('crouch')} crouch · Mouse aim · ${key('fire')}${binds.fire !== 'Mouse0' && clickFires() ? ' / click' : ''} fire · ${key('steady')} steady aim · ${key('reload')} reload · ` +
-    `${key('swap')} swap gun · ${key('melee')} melee · ${key('interact')} door · hold ${key('interact')} objective · ${key('grenade')} grenade · ${key('gadget')} / ${key('gadget2')} gadgets · ${key('light')} flashlight · ${key('scoreboard')} scores`;
+    `${key('swap')} swap gun · ${key('melee')} melee · ${key('interact')} door · hold ${key('interact')} objective · ${key('grenade')} grenade · ${key('gadget')} / ${key('gadget2')} gadgets · ${key('light')} flashlight · ${key('scoreboard')} scores · ${key('fullscreen')} fullscreen`;
 }

@@ -487,6 +487,27 @@ $('quit').addEventListener('click', () => {
   conn?.send({ t: 'leave' });
 });
 endMatchButton.addEventListener('click', () => conn?.send({ t: 'end' }));
+/** Fullscreen key (= by default): works on every screen, menus included. */
+function toggleFullscreen(): void {
+  const d = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
+  const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+  if (document.fullscreenElement || d.webkitFullscreenElement) {
+    if (document.exitFullscreen) document.exitFullscreen().catch(() => {}); else d.webkitExitFullscreen?.();
+  } else if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+  else el.webkitRequestFullscreen?.();
+}
+window.addEventListener('keydown', (e) => {
+  if (e.code === binds.fullscreen && !e.repeat) {
+    // The name box has focus on the home screen, so = still works there. Only a letter, digit or
+    // space binding is left alone while typing (you'd want to type that character).
+    const t = e.target as HTMLElement | null;
+    const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') && /^(Key|Digit|Space)/.test(e.code);
+    if (!typing) { e.preventDefault(); toggleFullscreen(); return; }
+  }
+});
+window.addEventListener('mousedown', (e) => {
+  if (binds.fullscreen === `Mouse${e.button}`) toggleFullscreen();
+});
 window.addEventListener('keydown', (e) => {
   // Tab would otherwise move the keyboard focus around the page while you hold it for the scoreboard.
   if (conn?.inMatch && e.code === binds.scoreboard && !(e.target instanceof HTMLInputElement)) e.preventDefault();
