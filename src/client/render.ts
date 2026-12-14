@@ -3,7 +3,8 @@ import type { RosterEntry } from '../sim/protocol';
 import type { TrainingView } from '../sim/training';
 import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
-import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects, drawStationLabel } from './art';
+import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage } from './art';
+import { drawBeams, drawNight } from './nightart';
 import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
 import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
 import { GUN_GAME_ORDER, MODES, shownTeam } from '../sim/modes';
@@ -44,6 +45,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   const ffa = MODES[game.mode].ffa;
   for (const p of game.players) drawPlayer(ctx, game, ffa ? { ...p, team: shownTeam(p.team, viewer.team, true) } : p);
   drawThrownItems(ctx, game, viewer);
+  if (game.night) { drawNight(ctx, game, viewer); drawBeams(ctx, game); }
   if (viewer.alive) drawFog(ctx, game, viewer, v);
   // Smoke, explosions and sensor pings show through the fog.
   drawSmoke(ctx, game);
@@ -63,7 +65,13 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
 }
 
 function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
-  drawMapArt(ctx, game.baseMap, game.map, game.breaches);
+  drawMapArt(ctx, game.baseMap, game.map, game.breaches, game.smashed);
+  // Chipped tables and crates: gouges, cracks and holes, worse the closer they are to breaking.
+  for (const b of game.map.blocks) {
+    if (b.id === undefined) continue;
+    const max = game.woodMax[b.id], hp = game.woodHp[b.id];
+    if (max > 0 && hp < max) drawWoodDamage(ctx, b, b.id, 1 - hp / max);
+  }
   drawShotDecals(ctx, game.tracers, game.round);
   const now = performance.now(), dt = Math.min((now - lastDoorFrame) / 1000, 0.1);
   lastDoorFrame = now;

@@ -1,12 +1,14 @@
 import { GHOST, GHOST_SEES_ALL } from './spectate';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
-import { cutHole, wallSpot } from './breach';
-import { blocksSight, objectiveRooms, TEST_MAP, type DoorDef, type MapDef } from './map';
+import { cutHole, wallSpot, type Hole } from './breach';
+import { WOOD, woodHealth, distToRect } from './wood';
+import { blocksSight, objectiveRooms, TEST_MAP, type Block, type DoorDef, type MapDef } from './map';
+import { inConvex, NIGHT, outdoorsAt, windowLights, windowPool } from './night';
 import { COVER, CUSHION, cushionAcceleration, DOOR, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, SENSOR, SMOKE, THROW,
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, SENSOR, SMOKE, THROW,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -31,6 +33,7 @@ export interface Player {
   alive: boolean;
   steady: boolean;
   crouch: boolean; // ducked down (C): slower, hidden behind low cover
+  light: boolean; // gun flashlight on (L). Only matters on night maps
   /** Movement cushion, 0 snappy .. 100 fluid (Settings > Gameplay). Sets how fast you speed up and stop. */
   cushion: number;
   loadout: WeaponId[]; // usually [main gun, pistol]; some modes hand out just one gun
@@ -57,6 +60,7 @@ export interface Player {
   // Game modes
   kills: number;
   deaths: number;
+  wins: number; // rounds your team won while you were on it, for the scoreboard
   level: number; // Gun Game: which gun on the ladder you're on (0 = first)
   lives: number; // One in the Chamber: lives left this round
   money: number; // Search and Destroy: money to buy your loadout with
@@ -191,14 +195,14 @@ export interface Thrown {
   life: number; // seconds left once active
   radius: number; // smoke: how big the cloud is right now
   door: number; // breaching charge, door camera: which door it is stuck to (-1 otherwise)
-  hole?: Rect; // breaching charge on a wall: the hole it will blow
+  hole?: Hole; // breaching or shaped charge on a wall: the hole it will blow
   next: number; // sensor: seconds to the next scan. decoy: seconds to the next fake shot
   burst: number; // decoy: fake shots left in this burst
   dir: number; // decoy: which way the fake gun points
 }
 
 /** An explosion or flash going off, shown for a moment to everyone (they're loud). */
-export interface Blast { kind: 'frag' | 'flash' | 'breach'; x: number; y: number; time: number }
+export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped'; x: number; y: number; time: number }
 
 /** A motion sensor spotted an enemy here. Only the sensor owner's team gets these. */
 export interface Ping { team: number; x: number; y: number; time: number; until?: number }
@@ -230,7 +234,13 @@ export class Game {
   /** The map as it was made, before any holes: what the server sends to browsers. */
   baseMap!: MapDef;
   /** Holes blown through walls this round, in order. Browsers get the list in every snapshot. */
-  breaches: Rect[] = [];
+  breaches: Hole[] = [];
+  /** Wooden cover's health, by block id (0 for blocks that aren't wood). See wood.ts. */
+  woodHp: number[] = [];
+  /** Health each wooden block started with, by block id. */
+  woodMax: number[] = [];
+  /** Wooden blocks shot or blown to pieces this round, by block id, in the order they broke. */
+  smashed: number[] = [];
   /** Goes up whenever walls change (new map, new hole), so drawings and bot paths know to update. */
   mapVersion = 0;
   readonly players: Player[] = [];
@@ -277,32 +287,87 @@ export class Game {
   /** Swaps in a different map. Doors go back to how the new map starts. */
   setMap(map: MapDef): void {
     this.baseMap = map;
-    this.map = { ...map, blocks: map.blocks.map((b) => ({ ...b })) };
-    this.breaches = [];
-    this.mapVersion++;
+    this.freshMap();
     this.doors = map.doors.map((d) => newDoor(d, map.blocks));
   }
 
-  /** Blows a hole through the inside walls it touches (hard breaching). */
-  breach(hole: Rect): void {
+  /** The map exactly as it was made: no holes, every table and crate whole. */
+  private freshMap(): void {
+    const base = this.baseMap;
+    this.map = { ...base, blocks: base.blocks.map((b, i) => ({ ...b, id: i })) };
+    this.woodMax = base.blocks.map(woodHealth);
+    this.woodHp = [...this.woodMax];
+    this.breaches = [];
+    this.smashed = [];
+    this.mapVersion++;
+  }
+
+  /** Blows a hole through the walls it touches (hard breaching). */
+  breach(hole: Hole): void {
     this.breaches.push(hole);
     cutHole(this.map.blocks, hole);
     this.mapVersion++;
   }
 
-  /** Puts every breached wall back the way the map started (a new round in the same house). */
+  /** Puts every breached wall and broken table back the way the map started (a new round in the same house). */
   repairWalls(): void {
-    if (!this.breaches.length) return;
-    this.map = { ...this.baseMap, blocks: this.baseMap.blocks.map((b) => ({ ...b })) };
-    this.breaches = [];
-    this.mapVersion++;
+    if (!this.breaches.length && !this.smashed.length && this.woodHp.every((h, i) => h === this.woodMax[i])) return;
+    this.freshMap();
   }
 
   /** Browsers: match the server's list of holes. */
-  syncBreaches(holes: Rect[]): void {
-    const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
-    if (holes.length < this.breaches.length || this.breaches.some((h, i) => !same(h, holes[i]))) this.repairWalls();
+  syncBreaches(holes: Hole[]): void {
+    const same = (a: Hole, b: Hole) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && !a.outer === !b.outer;
+    if (holes.length < this.breaches.length || this.breaches.some((h, i) => !same(h, holes[i]))) this.resyncMap(holes, this.smashed);
     for (let i = this.breaches.length; i < holes.length; i++) this.breach(holes[i]);
+  }
+
+  /** Browsers: match the server's wooden cover. `damaged` is [id, health, id, health...] for chipped
+   *  blocks still standing; `smashed` lists the broken ones in the order they broke. */
+  syncWood(damaged: number[], smashed: number[]): void {
+    if (smashed.length < this.smashed.length || this.smashed.some((id, i) => id !== smashed[i])) this.resyncMap(this.breaches, smashed);
+    for (let i = this.smashed.length; i < smashed.length; i++) this.smashWood(smashed[i]);
+    const hp = new Map<number, number>();
+    for (let i = 0; i + 1 < damaged.length; i += 2) hp.set(damaged[i], damaged[i + 1]);
+    this.woodMax.forEach((max, id) => {
+      if (max > 0 && this.woodHp[id] > 0) this.woodHp[id] = hp.get(id) ?? max;
+    });
+  }
+
+  /** Starts from the fresh map and applies these holes and broken blocks (browsers, when the server's list
+   *  doesn't follow on from ours, e.g. a new round). */
+  private resyncMap(holes: Hole[], smashed: number[]): void {
+    holes = [...holes]; smashed = [...smashed];
+    this.freshMap();
+    for (const h of holes) this.breach(h);
+    for (const id of smashed) this.smashWood(id);
+  }
+
+  /** Chips a wooden block. Breaks it at 0 health. */
+  damageWood(id: number, amount: number): void {
+    if (!(this.woodHp[id] > 0) || amount <= 0) return;
+    this.woodHp[id] = Math.max(0, this.woodHp[id] - amount);
+    if (this.woodHp[id] > 0) return;
+    this.smashWood(id);
+    const b = this.baseMap.blocks[id];
+    this.sound('splinter', b.x + b.w / 2, b.y + b.h / 2, -1);
+  }
+
+  /** The wooden block breaks: gone from the map, so you can walk, see and shoot through where it was. */
+  private smashWood(id: number): void {
+    this.woodHp[id] = 0;
+    if (!this.smashed.includes(id)) this.smashed.push(id);
+    const i = this.map.blocks.findIndex((b) => b.id === id);
+    if (i >= 0) this.map.blocks.splice(i, 1);
+    this.mapVersion++;
+  }
+
+  /** The wooden block (if any) that a bullet stopping at (x, y) hit. */
+  private woodAt(x: number, y: number): Block | null {
+    for (const b of this.map.blocks) {
+      if (b.id !== undefined && this.woodHp[b.id] > 0 && distToRect(x, y, b) < 1) return b;
+    }
+    return null;
   }
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
@@ -489,7 +554,7 @@ export class Game {
     this.round = 0;
     this.objective.matchOver = false;
     for (const p of this.players) {
-      p.kills = p.deaths = p.level = 0;
+      p.kills = p.deaths = p.wins = p.level = 0;
       p.money = MONEY.start;
       p.spent = 0;
       p.owned = [];
@@ -635,7 +700,60 @@ export class Game {
     const sy = ((other.x - p.x) / len) * PLAYER.radius * 0.8;
     // Crouched behind low cover: only a part of them sticking out past its end gives them away.
     const sees = (x: number, y: number) => this.canSeePoint(p, x, y, blockers, smokes) && !this.hiddenByCover(p.x, p.y, other, x, y);
-    return sees(other.x, other.y) || sees(other.x + sx, other.y + sy) || sees(other.x - sx, other.y - sy);
+    const inView = sees(other.x, other.y) || sees(other.x + sx, other.y + sy) || sees(other.x - sx, other.y - sy);
+    return inView && (!this.night || this.litFor(p, other));
+  }
+
+  // --- Night ---------------------------------------------------------------------
+
+  /** Night map: lights off (see night.ts). */
+  get night(): boolean {
+    return !!this.map.night;
+  }
+
+  /** Night: is `other` lit up (or close enough) for p to make them out? p already has a clear view of them. */
+  litFor(p: Player, other: Player): boolean {
+    if (Math.hypot(other.x - p.x, other.y - p.y) <= NIGHT.closeSight) return true;
+    if (other.light) return true; // you see their flashlight
+    if (this.tracers.some((t) => t.shooter === other.id && this.time - t.time < NIGHT.flashTime)) return true; // muzzle flash
+    return this.litAt(other.x, other.y, other);
+  }
+
+  /** Night: is there light at (x, y)? Moonlight outside, window light, or someone's flashlight beam. */
+  litAt(x: number, y: number, skip?: Player): boolean {
+    if (outdoorsAt(this.map, x, y)) return true;
+    const blockers = this.sightBlockers();
+    for (const l of windowLights(this.map)) {
+      if (!inConvex(windowPool(l), x, y)) continue;
+      // From the middle of the window, nothing in the way (light doesn't go through the next wall).
+      const wx = (l.x1 + l.x2) / 2 + l.nx * 2, wy = (l.y1 + l.y2) / 2 + l.ny * 2;
+      const d = Math.hypot(x - wx, y - wy);
+      if (castRay(wx, wy, Math.atan2(y - wy, x - wx), d, blockers) >= d - 0.01) return true;
+    }
+    return this.players.some((q) => q !== skip && this.inBeam(q, x, y));
+  }
+
+  /** Night: is (x, y) inside q's flashlight beam, with nothing (smoke included) in the way? */
+  inBeam(q: Player, x: number, y: number): boolean {
+    if (!q.alive || !q.light || q.bot === 'target') return false;
+    const d = Math.hypot(x - q.x, y - q.y);
+    if (d > NIGHT.beamRange) return false;
+    const a = Math.atan2(y - q.y, x - q.x);
+    if (d > PLAYER.radius && Math.abs(angleDiff(q.aim, a)) > deg(NIGHT.beamHalfDeg)) return false;
+    return this.sightDistance(q.x, q.y, a, d) >= d - 0.01;
+  }
+
+  /** The outline of q's flashlight beam: a fan of rays stopped by walls, doors and smoke. For drawing. */
+  beamPolygon(q: Player): { x: number; y: number }[] {
+    const blockers = this.sightBlockers(), smokes = this.smokes();
+    const half = deg(NIGHT.beamHalfDeg), steps = 36;
+    const pts = [{ x: q.x, y: q.y }];
+    for (let i = 0; i <= steps; i++) {
+      const a = q.aim - half + (2 * half * i) / steps;
+      const d = this.sightDistance(q.x, q.y, a, NIGHT.beamRange, blockers, smokes);
+      pts.push({ x: q.x + Math.cos(a) * d, y: q.y + Math.sin(a) * d });
+    }
+    return pts;
   }
 
   /** How far p can see (ignoring walls) in direction a. The cone's two edges are straight lines
@@ -771,6 +889,7 @@ export class Game {
       return;
     }
     p.crouch = !!inp.crouch;
+    p.light = inp.light !== false; // bots leave it out: their lights are always on
     // Right click is steady aim, except on the double barrel where it fires both barrels.
     p.steady = inp.steady && !this.weapon(p).bothBarrels;
     p.aimDistance = inp.aimDistance;
@@ -982,6 +1101,11 @@ export class Game {
     } else if (pellet < 2 && dist < w.maxRange - 1) this.sound('impact', tracer.x2, tracer.y2, shooter.id);
     // One in the Chamber: every bullet kills.
     if (victim) this.damage(victim, this.mode === 'chamber' ? 999 : damageAt(w, dist), shooter, w.id);
+    // Hit a wooden crate, or a table someone is crouched behind: chip it.
+    else if (!gadget && dist < w.maxRange - 1) {
+      const wood = this.woodAt(tracer.x2, tracer.y2);
+      if (wood) this.damageWood(wood.id!, damageAt(w, dist));
+    }
   }
 
   /** One in the Chamber, out of bullets: a short knife swing that kills whoever is right in front. */
@@ -1122,7 +1246,10 @@ export class Game {
         p.owned = p.alive ? [...p.loadout] : []; // survivors keep their guns
       }
     }
-    if (winner >= 0) this.scores[winner]++;
+    if (winner >= 0) {
+      this.scores[winner]++;
+      for (const p of this.players) if (p.team === winner) p.wins++;
+    }
     const ws = this.rules.winScore;
     if (winner >= 0 && ws > 0 && this.scores[winner] >= ws) {
       this.endMatch(winner, `${TEAM_NAMES[winner]} team wins the match ${this.scores[winner]} : ${this.scores[1 - winner]}`);
@@ -1366,13 +1493,16 @@ export class Game {
       id: this.nextThrownId++, kind, owner: p.id, team: p.team, vx: 0, vy: 0,
       active: false, life: 0, radius: 0, door: -1, next: 0, burst: 3, dir: p.aim,
     };
-    const wall = kind === 'breach' ? wallSpot(this.map.blocks, p.x, p.y, PLAYER.radius) : null;
-    // Right next to a door, the charge goes on the door; otherwise on an inside wall you're touching.
+    const charge = kind === 'breach' ? BREACH : kind === 'shaped' ? SHAPED : null;
+    // A shaped charge also sticks to a building's outside walls.
+    const wall = charge ? wallSpot(this.map.blocks, p.x, p.y, PLAYER.radius, kind === 'shaped') : null;
+    // Right next to a door, the charge goes on the door; otherwise on a wall you're touching.
     const doorInTheWay = wall && this.doors.some((d) => !d.broken && overlapsRect(grow(wall.hole, 12), d));
-    if (wall && !doorInTheWay) {
-      this.thrown.push({ ...base, x: wall.cx, y: wall.cy, timer: BREACH.fuse, hole: wall.hole, dir: wall.dir });
-      p.throwLeft = BREACH.plantTime;
-    } else if (kind === 'breach') {
+    if (charge && wall && !doorInTheWay) {
+      this.thrown.push({ ...base, x: wall.cx, y: wall.cy, timer: charge.fuse, hole: wall.hole, dir: wall.dir });
+      p.throwLeft = charge.plantTime;
+      this.sound('plant', wall.cx, wall.cy, p.id);
+    } else if (charge) {
       const di = this.nearestDoor(p, PLAYER.doorReach + 10);
       if (di < 0) return; // nothing to stick it to
       const d = this.doors[di];
@@ -1381,8 +1511,8 @@ export class Game {
       // Stuck to your side of the door.
       const x = vertical ? cx + Math.sign(p.x - cx || 1) * (d.w / 2 + 3) : cx;
       const y = vertical ? cy : cy + Math.sign(p.y - cy || 1) * (d.h / 2 + 3);
-      this.thrown.push({ ...base, x, y, timer: BREACH.fuse, door: di });
-      p.throwLeft = BREACH.plantTime;
+      this.thrown.push({ ...base, x, y, timer: charge.fuse, door: di });
+      p.throwLeft = charge.plantTime;
       this.sound('plant', x, y, p.id);
     } else if (kind === 'barricade') {
       const di = this.nearestDoor(p, PLAYER.doorReach + 10);
@@ -1454,7 +1584,7 @@ export class Game {
       if (!t.active) {
         t.timer -= dt;
         if (t.timer > 0) continue;
-        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach') { this.detonate(t); continue; }
+        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach' || t.kind === 'shaped') { this.detonate(t); continue; }
         if (!stopped) continue; // smoke, sensor and decoy switch on once they come to rest
         t.vx = t.vy = 0;
         t.active = true;
@@ -1539,14 +1669,25 @@ export class Game {
 
   private detonate(t: Thrown): void {
     this.thrown.splice(this.thrown.indexOf(t), 1);
-    if (t.kind === 'breach') {
+    if (t.kind === 'breach' || t.kind === 'shaped') {
       const d = this.doors[t.door];
       if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = d.target = 0; }
       if (t.hole) this.breach(t.hole);
     }
     this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
-    this.sound(t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
+    this.sound(t.kind === 'shaped' ? 'breach' : t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
     const owner = this.players.find((o) => o.id === t.owner) ?? null;
+    if (t.kind !== 'flash') {
+      // Wooden cover nearby splinters.
+      const spec = t.kind === 'frag' ? FRAG : { ...BREACH, killRadius: 20 };
+      for (const b of [...this.map.blocks]) {
+        if (b.id === undefined || !(this.woodHp[b.id] > 0)) continue;
+        const dist = distToRect(t.x, t.y, b);
+        if (dist > spec.radius) continue;
+        const f = dist <= spec.killRadius ? 1 : 1 - (dist - spec.killRadius) / (spec.radius - spec.killRadius);
+        this.damageWood(b.id, spec.maxDamage * f * WOOD.blastFactor);
+      }
+    }
     for (const o of this.players) {
       if (!o.alive) continue;
       const dist = Math.hypot(o.x - t.x, o.y - t.y);
@@ -1559,10 +1700,10 @@ export class Game {
         o.blind = Math.max(o.blind, blind);
         continue;
       }
-      const spec = t.kind === 'frag' ? FRAG : { ...BREACH, killRadius: 20 };
+      const spec = t.kind === 'frag' ? FRAG : { ...(t.kind === 'shaped' ? SHAPED : BREACH), killRadius: 20 };
       if (dist > spec.radius || !this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
       const f = dist <= spec.killRadius ? 1 : 1 - (dist - spec.killRadius) / (spec.radius - spec.killRadius);
-      if (t.kind === 'breach') o.blind = Math.max(o.blind, BREACH.stun * f + 0.3);
+      if (t.kind === 'breach' || t.kind === 'shaped') o.blind = Math.max(o.blind, (t.kind === 'shaped' ? SHAPED : BREACH).stun * f + 0.3);
       this.damage(o, spec.maxDamage * f, owner, t.kind, t);
     }
   }
@@ -1576,19 +1717,19 @@ export class Game {
 function newPlayer(id: number, name: string, team: number, loadout: Loadout, gear: Gear): Player {
   return {
     id, name, team, x: 0, y: 0, vx: 0, vy: 0, aim: 0, aimDistance: 200,
-    health: PLAYER.maxHealth, alive: true, steady: false, crouch: false, cushion: CUSHION.default,
+    health: PLAYER.maxHealth, alive: true, steady: false, crouch: false, light: true, cushion: CUSHION.default,
     loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9,
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
-    nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
+    nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, wins: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
     respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false,
   };
 }
 
 /** Back to full health and ammo at a spawn point, carrying the guns you last picked. */
 export function respawn(p: Player, x: number, y: number, angle: number): void {
-  const keep = { nextRoles: p.nextRoles, kills: p.kills, deaths: p.deaths, level: p.level, lives: p.lives, money: p.money, owned: p.owned };
+  const keep = { nextRoles: p.nextRoles, kills: p.kills, deaths: p.deaths, wins: p.wins, level: p.level, lives: p.lives, money: p.money, owned: p.owned };
   Object.assign(p, newPlayer(p.id, p.name, p.team, p.nextLoadout, p.nextGear), keep);
   p.x = x;
   p.y = y;
@@ -1637,6 +1778,8 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     doors: game.doors.map((d) => Math.round(d.angle * 1000) / 1000),
     broken: game.doors.map((d) => d.broken),
     breaches: game.breaches,
+    wood: game.woodHp.flatMap((hp, id) => (hp > 0 && hp < game.woodMax[id] ? [id, Math.ceil(hp)] : [])),
+    smashed: game.smashed,
     locked: game.doors.map((d) => d.locked),
     mode: game.mode,
     objective: objectiveFor(game, viewer, eyes),
@@ -1648,7 +1791,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     sounds,
     pings: game.pings.filter((p) => p.team === team),
     roster: game.players.filter((p) => !p.bot).map((p) => ({
-      id: p.id, name: p.name, team: p.team, alive: p.alive, kills: p.kills, deaths: p.deaths, level: p.level, lives: p.lives,
+      id: p.id, name: p.name, team: p.team, alive: p.alive, kills: p.kills, deaths: p.deaths, wins: p.wins, level: p.level, lives: p.lives,
       // Money is only shown for yourself and teammates.
       money: game.rules.economy && p.team === team ? p.money : -1,
     })),

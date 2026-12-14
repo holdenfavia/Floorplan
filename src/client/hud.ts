@@ -167,6 +167,12 @@ export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: numb
     ctx.fillStyle = cut;
     ctx.fillRect(6, 8, 6, 4);
     ctx.beginPath(); ctx.moveTo(15, 5); ctx.quadraticCurveTo(18, 0, 21, 2); ctx.stroke(); // wire
+  } else if (id === 'shaped') {
+    // Long charge strip with a detonator in the middle.
+    ctx.rect(1, 9, 20, 5);
+    ctx.rect(8, 6, 6, 11);
+    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(14, 6); ctx.quadraticCurveTo(17, 1, 21, 2); ctx.stroke(); // wire
   } else if (id === 'sensor') {
     ctx.arc(11, 11, 7, 0, Math.PI * 2);
     ctx.fill();

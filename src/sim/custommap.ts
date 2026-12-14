@@ -17,8 +17,9 @@ export const CELL = 16; // pixels per grid cell (the thickness of a wall)
 export const DOOR_CELLS = 5; // a door is 5 cells (80 px) long
 export const CODE_PREFIX = 'FP1-';
 
-/** What a grid cell holds. Walls stop everything. Thin walls are inside walls a breaching charge can blow
- *  through. Windows stop movement only. Low cover: waist high, see and shoot over it. Tall cover stops everything. */
+/** What a grid cell holds. Walls stop everything (only a shaped charge blows through them). Thin walls are inside
+ *  walls a breaching charge can blow through. Windows stop movement only. Low cover: waist high, see and shoot over it.
+ *  Tall cover: head-high wooden crates that stop everything until they're shot apart. */
 export const Paint = { Empty: 0, Wall: 1, Thin: 2, Window: 3, Low: 4, Tall: 5 } as const;
 export type Paint = (typeof Paint)[keyof typeof Paint];
 export const PAINT_MAX = 5;
@@ -198,10 +199,16 @@ export function buildMap(m: CustomMap): MapDef {
       if (x > 0 && y > 0 && x < m.cols - 1 && y < m.rows - 1) cells[y * m.cols + x] = Paint.Empty;
     }
   }
-  const blocks: Block[] = [];
+  // The border on its own: it never breaks. Walls drawn inside it are a building's outside walls,
+  // which only a shaped charge can blow through.
+  const blocks: Block[] = [
+    { x: 0, y: 0, w: m.cols * CELL, h: CELL, kind: 'wall' }, { x: 0, y: (m.rows - 1) * CELL, w: m.cols * CELL, h: CELL, kind: 'wall' },
+    { x: 0, y: CELL, w: CELL, h: (m.rows - 2) * CELL, kind: 'wall' }, { x: (m.cols - 1) * CELL, y: CELL, w: CELL, h: (m.rows - 2) * CELL, kind: 'wall' },
+  ];
+  for (let y = 0; y < m.rows; y++) for (let x = 0; x < m.cols; x++) if (onBorder(m, x, y)) cells[y * m.cols + x] = Paint.Empty;
   for (const r of cellRects(m, cells)) {
     const rect = px(r);
-    if (r.paint === Paint.Wall) blocks.push({ ...rect, kind: 'wall' });
+    if (r.paint === Paint.Wall) blocks.push({ ...rect, kind: 'wall', exterior: true });
     else if (r.paint === Paint.Thin) blocks.push({ ...rect, kind: 'wall', breakable: true });
     else if (r.paint === Paint.Window) blocks.push({ ...rect, kind: 'window', name: 'window' });
     else if (r.paint === Paint.Low) blocks.push({ ...rect, kind: 'low' });

@@ -14,9 +14,11 @@ import { GHOST, GHOST_SEES_ALL, GHOST_SPEED } from '../sim/spectate';
 import { drawKillFeed } from './modehud';
 import { MODE_LIST, MODES } from '../sim/modes';
 import { ENV_LIST, ENVS } from '../sim/environments';
+import { TIME_LIST } from '../sim/night';
 import { WEAPONS } from '../sim/weapons';
 import { buildSettings } from './home';
-import { controlsHint, isMenuKey, key } from './keybinds';
+import { binds, controlsHint, isMenuKey, key } from './keybinds';
+import { drawScoreboard } from './scoreboard';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
 import { audio, type Surface } from './audio';
 import { pointInRect } from '../sim/geometry';
@@ -122,6 +124,18 @@ editor.onPlay = (code) => {
   pendingCustom = code;
   void connectAndSend({ t: 'create', name: playerName() });
 };
+// Time of day: Day, Night (lights off, flashlights) or Mixed. Only the host can pick.
+const timeButtons = $<HTMLDivElement>('times');
+const timeBlurb = $<HTMLParagraphElement>('time-blurb');
+for (const t of TIME_LIST) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = t.name;
+  b.dataset.id = t.id;
+  b.title = t.blurb;
+  b.addEventListener('click', () => conn?.send({ t: 'time', pick: t.id }));
+  timeButtons.append(b);
+}
 // Lobby size: 2 vs 2 (the default) or Unlimited. Only the host can switch it.
 const sizeButtons = $<HTMLDivElement>('sizes');
 const sizeBlurb = $<HTMLParagraphElement>('size-blurb');
@@ -356,6 +370,13 @@ function wire(c: Connection): void {
     const pick = custom ? `Custom map: "${lobby.custom!.name}". The same map every round.`
       : lobby.mapPick === 'random' ? RANDOM_BLURB : lobby.mapPick === 'custom' ? CUSTOM_BLURB : ENVS[lobby.mapPick]?.blurb ?? '';
     mapBlurb.textContent = (lobby.mode === 'laststand' ? pick.replace('Every round is a new place', 'One place for the whole game') : pick) + (iAmHost ? '' : '  (the host picks the map)');
+    for (const b of timeButtons.querySelectorAll('button')) {
+      const on = b.dataset.id === lobby.timePick;
+      b.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !iAmHost;
+    }
+    timeBlurb.textContent = (TIME_LIST.find((t) => t.id === lobby.timePick)?.blurb ?? '') + (iAmHost ? '' : '  (the host picks the time of day)');
     picker.setMode(lobby.mode);
     endMatchButton.hidden = !iAmHost;
     for (const b of sizeButtons.querySelectorAll('button')) {
@@ -465,6 +486,8 @@ $('quit').addEventListener('click', () => {
 });
 endMatchButton.addEventListener('click', () => conn?.send({ t: 'end' }));
 window.addEventListener('keydown', (e) => {
+  // Tab would otherwise move the keyboard focus around the page while you hold it for the scoreboard.
+  if (conn?.inMatch && e.code === binds.scoreboard && !(e.target instanceof HTMLInputElement)) e.preventDefault();
   if (!isMenuKey(e)) return; // Esc, or ` / ~ for iPad keyboards without Esc
   if (e.repeat) return;
   const t = e.target as HTMLElement | null;
@@ -515,6 +538,7 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): v
   game.pings.push(...s.pings);
   s.doors.forEach((angle, i) => { if (game.doors[i]) { game.doors[i].angle = angle; game.doors[i].open = angle !== 0; game.doors[i].broken = s.broken[i]; game.doors[i].locked = s.locked[i]; } });
   game.syncBreaches(s.breaches ?? []); // holes blown through walls
+  game.syncWood(s.wood ?? [], s.smashed ?? []); // chipped and broken tables and crates
   game.mode = s.mode;
   game.objective = s.objective;
   game.kills.length = 0;
@@ -574,6 +598,8 @@ function frame(now: number): void {
       if (!me.alive) controller.standUp(); // you get back up when you respawn
       const input = controller.sample(TICK);
       touch.crouched = controller.crouched;
+      touch.lightOn = controller.lightOn;
+      touch.night = game.night;
       if (!me.alive && spectateDir > 0) input.firePressed = true; // spectating: click or tap = next
       if (!me.alive && spectateDir < 0) input.steadyPressed = true; // right click = previous
       spectateDir = 0;
@@ -644,7 +670,11 @@ function frame(now: number): void {
       const mates = latestSnap.roster.filter((r) => r.team === me!.team && r.alive && r.id !== me!.id).length;
       drawSpectating(ctx, watched ?? null, mates, GHOST_SEES_ALL || !mates, view.w, view.h);
     }
-    if (!training && settings.showScoreboard) {
+    // Holding Tab (or the gamepad's Back/View button, or the touch SCORE button) shows the full scoreboard.
+    const pad = raw.gamepad();
+    const boardOpen = !training && !menuOpen && (raw.down(binds.scoreboard) || !!pad?.buttons[8]?.pressed || (touchOn && touch.scoreOpen));
+    if (boardOpen) drawScoreboard(ctx, game, latestSnap.roster, conn.myId, view.w, view.h);
+    else if (!training && settings.showScoreboard) {
       // With touch controls the top-right corner holds FIRE and SWAP, so the list sits below them.
       const rx = touchOn ? touch.rightColumnLeft - 12 : view.w - 14, ry = touchOn ? touch.topBarBottom + 10 : 36;
       const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, rx, ry);

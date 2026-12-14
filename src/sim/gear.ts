@@ -2,7 +2,7 @@
  *  Every number here is tuning. Change them to make a grenade stronger, longer or rarer. */
 
 export type GrenadeId = 'frag' | 'flash' | 'smoke';
-export type GadgetId = 'breach' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm';
+export type GadgetId = 'breach' | 'shaped' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm';
 export type GearId = GrenadeId | GadgetId;
 
 /** What you carry in the three throwable slots: [grenade, gadget 1, gadget 2]. The two gadgets are different. */
@@ -22,7 +22,8 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'frag', name: 'Frag grenade', slot: 'grenade', count: 2, blurb: 'Bounces, then explodes after 2.5s. Kills up close; walls stop the blast. Hurts teammates too.' },
   { id: 'flash', name: 'Flashbang', slot: 'grenade', count: 4, blurb: 'Pops after 1.5s. Anyone who can see it is blinded for up to 3s. Look away to shrug it off.' },
   { id: 'smoke', name: 'Smoke grenade', slot: 'grenade', count: 4, blurb: 'A thick cloud for 14s. Nobody can see into, out of or through it. Bullets still go through.' },
-  { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 2, role: 'attack', blurb: 'Stick it on a door or an inside wall (stand next to one). After 2.5s it blows the door off or a hole through the wall, and stuns whoever is behind it. Outside brick walls are too thick.' },
+  { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 2, role: 'attack', blurb: 'Stick it on a door or an inside wall (stand next to one). After 2.5s it blows the door off or a hole through the wall, and stuns whoever is behind it. Outside walls are too thick: that takes a shaped charge.' },
+  { id: 'shaped', name: 'Shaped charge', slot: 'gadget', count: 1, role: 'attack', blurb: 'Only one. Stick it on any wall, even a building\'s outside wall (stand next to one). After 3s it cuts a walk-through hole and stuns whoever is behind it. Bank vaults and the compound\'s outer wall still hold.' },
   { id: 'sensor', name: 'Motion sensor', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. Every 1.5s it marks enemies near it for your team. Enemies can shoot it.' },
   { id: 'decoy', name: 'Decoy', slot: 'gadget', count: 2, role: 'attack', blurb: 'Throw it down. It fakes bursts of gunfire for 8s so enemies look the wrong way.' },
   { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 4, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s it marks every enemy it can see on the other side.' },
@@ -84,6 +85,7 @@ export const FRAG = { fuse: 2.5, radius: 175, killRadius: 50, maxDamage: 120 };
 export const FLASH = { fuse: 1.5, radius: 560, maxBlind: 3.2, lookingAwayBlind: 0.8, closeRange: 90 };
 export const SMOKE = { fuse: 1.2, radius: 115, growTime: 1.2, duration: 14, fadeTime: 1.5, seeInside: 45 };
 export const BREACH = { fuse: 2.5, radius: 140, maxDamage: 70, stun: 1.6, plantTime: 0.6 };
+export const SHAPED = { fuse: 3, radius: 160, maxDamage: 80, stun: 1.8, plantTime: 1.0 };
 export const SENSOR = { armTime: 1, radius: 260, scanEvery: 1.5, pingTime: 1.2, duration: 60, hitRadius: 8 };
 export const DECOY = { armTime: 0.6, duration: 8, hitRadius: 8 };
 export const DOORCAM = { plantTime: 0.5, armTime: 0.4, duration: 8, range: 520, scanEvery: 0.4, pingTime: 0.6 };

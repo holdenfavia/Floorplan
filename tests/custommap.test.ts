@@ -49,6 +49,9 @@ function sample(): CustomMap {
   const door = map.doors[0];
   ok(!map.blocks.some((b) => b.kind === 'wall' && b.x < door.x + door.w && door.x < b.x + b.w && b.y < door.y + door.h && door.y < b.y + b.h), 'doors cut their gap out of the wall');
   ok(map.blocks.filter((b) => b.kind === 'wall' && !b.breakable).length < 20, 'walls are merged into a few long blocks');
+  const border = map.blocks.filter((b) => b.kind === 'wall' && (b.x === 0 || b.y === 0 || b.x + b.w === map.width || b.y + b.h === map.height));
+  ok(border.length === 4 && border.every((b) => !b.exterior && !b.breakable), 'the map border can never be blown through');
+  ok(map.blocks.some((b) => b.exterior && !b.breakable), 'drawn walls are outside walls (shaped charges only)');
   const sides = map.doors.map((d) => ({ x: d.x - 26, y: d.y + d.h / 2 }));
   ok(allReachable(map, [...map.spawns, ...sides]), 'both spawns and the doors can be reached');
   ok(Math.abs(map.spawns[0].angle) < 0.01, 'Blue starts facing the middle of the map');

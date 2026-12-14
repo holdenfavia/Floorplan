@@ -21,12 +21,12 @@ type Tool = 'wall' | 'thin' | 'window' | 'room' | 'floor' | 'door' | 'low' | 'ta
 
 const TOOLS: { id: Tool; name: string; key: string; tip: string }[] = [
   { id: 'room', name: 'Room', key: '1', tip: 'Drag a box: a floor with thin walls round it. The quickest way to lay out a building.' },
-  { id: 'wall', name: 'Wall', key: '2', tip: 'Drag a line. Solid outside wall: stops people, bullets and sight, and charges can\'t blow through it.' },
+  { id: 'wall', name: 'Wall', key: '2', tip: 'Drag a line. Outside wall: stops people, bullets and sight. Only a shaped charge blows through it.' },
   { id: 'thin', name: 'Thin wall', key: '3', tip: 'Drag a line. An inside wall: a breaching charge can blow a hole through it.' },
   { id: 'window', name: 'Window', key: '4', tip: 'Drag a line over a wall. You can see and shoot through glass, but not walk through it.' },
   { id: 'door', name: 'Door', key: '5', tip: 'Click on a wall to put a door in it. Click a door to switch it between starting open and shut. R turns it.' },
   { id: 'low', name: 'Low cover', key: '6', tip: 'Drag a box. Waist high: crouch behind it, see and shoot over it.' },
-  { id: 'tall', name: 'Tall cover', key: '7', tip: 'Drag a box. Head high: stops bullets and sight.' },
+  { id: 'tall', name: 'Tall cover', key: '7', tip: 'Drag a box. Head-high wooden crates: stop bullets and sight until they\'re shot apart.' },
   { id: 'prop', name: 'Furniture', key: '8', tip: 'Pick a piece on the right, then click to place it. R turns it.' },
   { id: 'floor', name: 'Floor', key: '9', tip: 'Drag a box to paint a floor without walls (a hallway, a rug, a yard).' },
   { id: 'blue', name: 'Blue spawn', key: 'B', tip: 'Click where Blue starts.' },
