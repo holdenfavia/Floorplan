@@ -324,6 +324,7 @@ $('quit').addEventListener('click', () => {
 });
 endMatchButton.addEventListener('click', () => conn?.send({ t: 'end' }));
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && pickerBox.isConnected && pickerBox.offsetParent !== null && picker.back()) return; // close the gun grid first
   if (e.code === 'Escape' && !loadoutScreen.hidden) { closeLoadout(); return; }
   if (e.code === 'Escape' && !sheet.hidden) { closeSheet(); return; }
   if (e.code === 'Escape' && conn?.inMatch) {

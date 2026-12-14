@@ -123,12 +123,12 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
 }
 
 /** Small silhouettes for the grenade and gadget slots, in a 22 x 20 box. */
-function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: number): void {
+export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: number, color = TEXT, cut = 'rgba(12,14,18,0.8)'): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(w / 22, h / 20);
-  ctx.fillStyle = TEXT;
-  ctx.strokeStyle = TEXT;
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   if (id === 'frag') {
@@ -140,13 +140,13 @@ function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: 
     ctx.rect(5, 4, 12, 16);
     ctx.rect(8, 1, 6, 3);
     ctx.fill();
-    ctx.fillStyle = 'rgba(12,14,18,0.8)';
+    ctx.fillStyle = cut;
     if (id === 'flash') { for (const yy of [8, 12, 16]) ctx.fillRect(5, yy, 12, 1.2); }
     else ctx.fillRect(5, 10, 12, 3);
   } else if (id === 'breach') {
     ctx.rect(3, 5, 16, 11);
     ctx.fill();
-    ctx.fillStyle = 'rgba(12,14,18,0.8)';
+    ctx.fillStyle = cut;
     ctx.fillRect(6, 8, 6, 4);
     ctx.beginPath(); ctx.moveTo(15, 5); ctx.quadraticCurveTo(18, 0, 21, 2); ctx.stroke(); // wire
   } else if (id === 'sensor') {
@@ -156,7 +156,7 @@ function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: 
   } else if (id === 'doorcam') {
     ctx.rect(4, 6, 14, 10);
     ctx.fill();
-    ctx.fillStyle = 'rgba(12,14,18,0.8)';
+    ctx.fillStyle = cut;
     ctx.beginPath(); ctx.arc(11, 11, 3, 0, Math.PI * 2); ctx.fill();
   } else if (id === 'barricade') {
     ctx.rect(2, 4, 18, 4);
@@ -239,11 +239,11 @@ function drawSpecIcon(ctx: Ctx, g: IconSpec): void {
 }
 
 /** Side-on gun silhouettes for the slots, drawn from simple shapes. */
-function drawGunIcon(ctx: Ctx, weapon: WeaponId, x: number, y: number, w: number, h: number): void {
+export function drawGunIcon(ctx: Ctx, weapon: WeaponId, x: number, y: number, w: number, h: number, color = TEXT): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(w / 100, h / 26);
-  ctx.fillStyle = TEXT;
+  ctx.fillStyle = color;
   const spec = ICONS[weapon];
   if (spec) { drawSpecIcon(ctx, spec); ctx.restore(); return; }
   ctx.beginPath();

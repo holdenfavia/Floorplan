@@ -5,10 +5,16 @@ import {
   ATTACK_GADGETS, cleanGear, cleanRoleGadgets, DEFEND_GADGETS, GADGETS, GEAR, GRENADES, type Gear, type GearInfo, type RoleGadgets,
 } from '../sim/gear';
 import { DEFAULT_MODE, MODES, PRICES, type ModeId } from '../sim/modes';
+import { drawGearIcon, drawGunIcon } from './hud';
 
 /** The loadout screen: main gun, pistol, grenade and gadget. It opens from the home screen,
  *  the lobby and the Esc menu. You keep three preferred loadouts in this browser (localStorage);
- *  the one you picked last is used whenever you join a lobby. */
+ *  the one you picked last is used whenever you join a lobby.
+ *
+ *  Layout: the saved loadouts are a column of cards on the left. The one you picked fills the big
+ *  panel on the right: a large tile for the main gun, then the pistol, grenade and gadget. Each gun
+ *  shows bars for damage, fire rate, range, accuracy, mobility and reload. Click any tile to open a
+ *  grid of everything that fits that slot; hovering an option compares it to what you carry now. */
 
 const PRESETS_KEY = 'floorplan-presets';
 // Older versions saved a single loadout under these keys; it becomes preset 1.
@@ -80,99 +86,166 @@ function gearStats(g: GearInfo, action: 'grenade' | 'gadget'): string {
   return `${g.count} per round · press ${key(action)} to ${verb}`;
 }
 
-interface Choice { id: string; name: string; blurb: string; stats: () => string }
-/** kind says when the row is shown: gadget = modes without sides, attack/defend = modes with sides. */
-interface Slot { label: string; choices: Choice[]; kind: 'gun' | 'grenade' | 'gadget' | 'attack' | 'defend' }
 
-const gadgetChoice = (g: GearInfo): Choice => ({ id: g.id, name: g.name, blurb: g.blurb, stats: () => gearStats(g, 'gadget') });
+// ---------------------------------------------------------------- stat bars
+
+/** One bar on a gun card: a 0..1 fill plus the real number beside it. */
+interface Stat { label: string; value: (w: Weapon) => number; text: (w: Weapon) => string; higherIsBetter: boolean }
+
+const shotsPerMin = (w: Weapon) => (60 / w.fireInterval) * (w.burstCount ?? 1);
+/** Lower is tighter: mostly the settled cone, some of the cone while moving, and how wide pellets fan out. */
+const spreadScore = (w: Weapon) => 2 * w.baseSpreadDeg + 0.15 * w.maxExtraSpreadDeg + 0.5 * (w.pelletSpreadDeg ?? 0);
+const mobility = (w: Weapon) => (w.moveSpeedMultiplier ?? 1) - 0.12 * w.equipTime;
+
+const STATS: Stat[] = [
+  { label: 'Damage', value: (w) => Math.min(100, w.damage * (w.pellets ?? 1)), higherIsBetter: true,
+    text: (w) => (w.pellets ?? 1) > 1 ? `${w.pellets}×${w.damage}` : `${w.damage}` },
+  { label: 'Fire rate', value: shotsPerMin, higherIsBetter: true, text: (w) => `${Math.round(shotsPerMin(w))}/min` },
+  { label: 'Range', value: (w) => w.maxRange, higherIsBetter: true, text: (w) => `${Math.round(w.maxRange / 10)} m` },
+  { label: 'Accuracy', value: spreadScore, higherIsBetter: false, text: () => '' },
+  { label: 'Mobility', value: mobility, higherIsBetter: true, text: (w) => `${Math.round((w.moveSpeedMultiplier ?? 1) * 100)}% walk` },
+  { label: 'Reload', value: (w) => fullReloadTime(w), higherIsBetter: false, text: (w) => `${fullReloadTime(w)}s` },
+];
+
+const ALL_GUNS = [...PRIMARIES, ...SECONDARIES];
+/** 0..1 for a bar, scaled against every gun in the game (worst gun ≈ 0.1, best = 1). */
+function statFill(s: Stat, w: Weapon): number {
+  const vals = ALL_GUNS.map(s.value);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  let t = hi === lo ? 1 : (s.value(w) - lo) / (hi - lo);
+  if (!s.higherIsBetter) t = 1 - t;
+  return 0.1 + 0.9 * t;
+}
+
+// ---------------------------------------------------------------- choices and slots
+
+interface Choice { id: string; name: string; blurb: string; stats: () => string; gun?: Weapon; gear?: GearInfo }
+/** kind says when the slot is shown: gadget = modes without sides, attack/defend = modes with sides. */
+interface Slot { label: string; title: string; choices: Choice[]; kind: 'gun' | 'grenade' | 'gadget' | 'attack' | 'defend' }
+
+const gunChoice = (w: Weapon): Choice => ({ id: w.id, name: w.name, blurb: w.blurb, stats: () => gunStats(w), gun: w });
+const gearChoice = (g: GearInfo, action: 'grenade' | 'gadget'): Choice =>
+  ({ id: g.id, name: g.name, blurb: g.blurb, stats: () => gearStats(g, action), gear: g });
 const SLOTS: Slot[] = [
-  { label: 'Main gun', kind: 'gun', choices: PRIMARIES.map((w) => ({ id: w.id, name: w.name, blurb: w.blurb, stats: () => gunStats(w) })) },
-  { label: 'Pistol', kind: 'gun', choices: SECONDARIES.map((w) => ({ id: w.id, name: w.name, blurb: w.blurb, stats: () => gunStats(w) })) },
-  { label: 'Grenade', kind: 'grenade', choices: GRENADES.map((g) => ({ id: g.id, name: g.name, blurb: g.blurb, stats: () => gearStats(g, 'grenade') })) },
-  { label: 'Gadget', kind: 'gadget', choices: GADGETS.map(gadgetChoice) },
-  { label: 'Gadget when attacking', kind: 'attack', choices: ATTACK_GADGETS.map(gadgetChoice) },
-  { label: 'Gadget when defending', kind: 'defend', choices: DEFEND_GADGETS.map(gadgetChoice) },
+  { label: 'Primary', title: 'Choose a main gun', kind: 'gun', choices: PRIMARIES.map(gunChoice) },
+  { label: 'Secondary', title: 'Choose a pistol', kind: 'gun', choices: SECONDARIES.map(gunChoice) },
+  { label: 'Grenade', title: 'Choose a grenade', kind: 'grenade', choices: GRENADES.map((g) => gearChoice(g, 'grenade')) },
+  { label: 'Gadget', title: 'Choose a gadget', kind: 'gadget', choices: GADGETS.map((g) => gearChoice(g, 'gadget')) },
+  { label: 'Gadget · attacking', title: 'Choose a gadget for attacking', kind: 'attack', choices: ATTACK_GADGETS.map((g) => gearChoice(g, 'gadget')) },
+  { label: 'Gadget · defending', title: 'Choose a gadget for defending', kind: 'defend', choices: DEFEND_GADGETS.map((g) => gearChoice(g, 'gadget')) },
 ];
 
 const toArray = (k: Kit): string[] => [...k.guns, ...k.gear, ...k.roles];
 const toKit = (a: string[]): Kit => ({ guns: cleanLoadout(a[0], a[1]), gear: cleanGear(a[2], a[3]), roles: cleanRoleGadgets(a[4], a[5]) });
 
-/** Fills `root` with four rows of choices. Calls onChange whenever the player picks something. */
+// ---------------------------------------------------------------- little DOM helpers
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const button = (cls: string): HTMLButtonElement => { const b = el('button', cls); b.type = 'button'; return b; };
+const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#1d3f73';
+
+/** A canvas with the gun or gear silhouette in the menu's ink colour. */
+function artCanvas(c: Choice, cssW: number, cssH: number): HTMLCanvasElement {
+  const cv = el('canvas', 'lo-art');
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  cv.width = Math.round(cssW * dpr);
+  cv.height = Math.round(cssH * dpr);
+  cv.style.width = `${cssW}px`;
+  cv.style.height = `${cssH}px`;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return cv;
+  ctx.scale(dpr, dpr);
+  const ink = cssVar('--ink');
+  if (c.gun) {
+    // Guns are drawn in a 100 x 26 box; pistols are short, so draw them smaller and centred.
+    const pistol = c.gun.slot === 'secondary';
+    const w = pistol ? cssW * 0.6 : cssW * 0.94;
+    const h = w * 0.26;
+    drawGunIcon(ctx, c.gun.id, (cssW - w) / 2, (cssH - h) / 2, w, h, ink);
+  } else if (c.gear) {
+    const h = cssH * 0.8, w = h * 1.1;
+    drawGearIcon(ctx, c.gear.id, (cssW - w) / 2, (cssH - h) / 2, w, h, ink, cssVar('--paper'));
+  }
+  return cv;
+}
+
+/** Six labelled bars. `compare` puts a tick where the gun you carry now sits. */
+function statBars(w: Weapon, compare?: Weapon): HTMLElement {
+  const box = el('div', 'lo-stats');
+  for (const s of STATS) {
+    const row = el('div', 'lo-stat');
+    const track = el('div', 'lo-track');
+    const fill = el('div', 'lo-fill');
+    const f = statFill(s, w);
+    fill.style.width = `${Math.round(f * 100)}%`;
+    track.append(fill);
+    if (compare && compare.id !== w.id) {
+      const c = statFill(s, compare);
+      const tick = el('div', 'lo-tick');
+      tick.style.left = `${Math.round(c * 100)}%`;
+      track.append(tick);
+      if (Math.abs(f - c) > 0.02) row.classList.add(f > c ? 'better' : 'worse');
+    }
+    row.append(el('span', 'lo-stat-name', s.label), track, el('span', 'lo-stat-num', s.text(w)));
+    box.append(row);
+  }
+  return box;
+}
+
+// ---------------------------------------------------------------- the screen
+
+/** Fills `root` with the loadout screen. Calls onChange whenever the player picks something. */
 export class LoadoutPicker {
   private picks: string[];
-  private readonly rows: HTMLDivElement[] = [];
-  private readonly infos: HTMLParagraphElement[] = [];
-  private readonly boxes: HTMLElement[] = [];
-  private readonly note: HTMLParagraphElement;
-  private readonly presetButtons: HTMLButtonElement[] = [];
-  private readonly presetName: HTMLInputElement;
   private mode: ModeId = DEFAULT_MODE;
+  /** Which slot's picker grid is open, or null for the overview. */
+  private open: number | null = null;
+  private readonly slotList: HTMLElement;
+  private readonly main: HTMLElement;
+  private readonly presetName: HTMLInputElement;
+  private readonly note: HTMLParagraphElement;
+  private readonly view: HTMLElement;
 
   constructor(root: HTMLElement, private readonly onChange: (k: Kit) => void, initial: Kit) {
     this.picks = toArray(initial);
-    root.classList.add('loadout');
+    root.classList.add('lo');
     root.replaceChildren();
 
-    // Preferred loadouts: three saved sets. Click one to use it; edits below change the one picked.
-    const bar = document.createElement('div');
-    bar.className = 'presets';
-    for (let i = 0; i < PRESET_COUNT; i++) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.addEventListener('click', () => this.usePreset(i));
-      this.presetButtons.push(b);
-      bar.append(b);
-    }
-    this.presetName = document.createElement('input');
+    this.slotList = el('nav', 'lo-slots');
+    this.slotList.setAttribute('aria-label', 'Saved loadouts');
+    this.main = el('div', 'lo-main');
+
+    const header = el('div', 'lo-header');
+    this.presetName = el('input', 'lo-name');
     this.presetName.maxLength = 20;
     this.presetName.setAttribute('aria-label', 'Name of this loadout');
-    this.presetName.title = 'Rename this loadout';
+    this.presetName.title = 'Click to rename this loadout';
     this.presetName.addEventListener('input', () => {
       presets.list[presets.active].name = this.presetName.value.trim() || defaultName(presets.active);
       savePresets();
-      this.renderPresets();
+      this.renderSlots();
+      this.fitName();
     });
-    bar.append(this.presetName);
-    root.append(bar);
+    header.append(this.presetName, el('span', 'lo-equipped', 'Equipped'));
+    this.note = el('p', 'note-line');
+    this.view = el('div', 'lo-view');
+    this.main.append(header, this.note, this.view);
+    root.append(this.slotList, this.main);
 
-    this.note = document.createElement('p');
-    this.note.className = 'note-line';
-    root.append(this.note);
-    SLOTS.forEach((slot, i) => {
-      const box = document.createElement('section');
-      box.className = 'slot';
-      const label = document.createElement('div');
-      label.className = 'slot-label';
-      label.textContent = slot.label;
-      const row = document.createElement('div');
-      row.className = 'guns';
-      for (const c of slot.choices) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        const price = document.createElement('span');
-        price.className = 'price';
-        price.textContent = `$${PRICES[c.id as keyof typeof PRICES] ?? 0}`;
-        b.append(c.name, price);
-        b.dataset.id = c.id;
-        b.title = c.blurb;
-        b.addEventListener('click', () => this.pick(i, c.id));
-        row.append(b);
-      }
-      const info = document.createElement('p');
-      info.className = 'gun-info';
-      this.rows.push(row);
-      this.infos.push(info);
-      this.boxes.push(box);
-      box.append(label, row, info);
-      root.append(box);
-    });
     this.render();
     onBindsChange(() => this.render()); // "press G to throw" follows your keybinds
+    // Redraw the gun art when Settings switches between Whiteprint and Graphite.
+    new MutationObserver(() => this.render()).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   }
 
   get value(): Kit { return toKit(this.picks); }
 
-  /** Shows the rows and prices that matter in this game mode. */
+  /** Shows the slots and prices that matter in this game mode. */
   setMode(mode: ModeId): void {
     if (mode === this.mode) return;
     this.mode = mode;
@@ -184,38 +257,56 @@ export class LoadoutPicker {
     this.render();
   }
 
-  private pick(slot: number, id: string): void {
-    if (this.picks[slot] === id) return;
-    this.picks[slot] = id;
-    presets.list[presets.active].kit = this.value;
-    savePresets();
+  /** Closes an open picker grid. Returns false if there was none (so Esc can close the whole screen). */
+  back(): boolean {
+    if (this.open === null) return false;
+    const slot = this.open;
+    this.open = null;
     this.render();
-    this.onChange(this.value);
+    this.view.querySelector<HTMLElement>(`[data-slot="${slot}"]`)?.focus({ preventScroll: true });
+    return true;
+  }
+
+  private pick(slot: number, id: string): void {
+    this.open = null;
+    if (this.picks[slot] !== id) {
+      this.picks[slot] = id;
+      presets.list[presets.active].kit = this.value;
+      savePresets();
+      this.onChange(this.value);
+    }
+    this.render();
+    this.view.querySelector<HTMLElement>(`[data-slot="${slot}"]`)?.focus({ preventScroll: true });
   }
 
   private usePreset(i: number): void {
-    if (i === presets.active) return;
-    presets.active = i;
-    savePresets();
-    this.picks = toArray(savedKit());
-    this.presetName.value = presets.list[i].name;
+    this.open = null;
+    if (i !== presets.active) {
+      presets.active = i;
+      savePresets();
+      this.picks = toArray(savedKit());
+      this.onChange(this.value);
+    }
     this.render();
-    this.onChange(this.value);
   }
 
-  private renderPresets(): void {
-    this.presetButtons.forEach((b, i) => {
-      const on = i === presets.active;
-      b.textContent = presets.list[i].name;
-      b.title = kitLabel(presets.list[i].kit.guns, presets.list[i].kit.gear);
-      b.classList.toggle('picked', on);
-      b.setAttribute('aria-pressed', String(on));
-    });
-    if (document.activeElement !== this.presetName) this.presetName.value = presets.list[presets.active].name;
+  private slotShown(slot: Slot): boolean {
+    const m = MODES[this.mode];
+    if (!m.gear && slot.kind !== 'gun') return false;
+    return slot.kind === 'gadget' ? !m.roles : slot.kind === 'attack' || slot.kind === 'defend' ? m.roles : true;
+  }
+
+  private price(id: string): HTMLElement | null {
+    if (!MODES[this.mode].economy) return null;
+    return el('span', 'price', `$${PRICES[id as keyof typeof PRICES] ?? 0}`);
+  }
+
+  private choiceOf(slot: number): Choice {
+    return SLOTS[slot].choices.find((x) => x.id === this.picks[slot]) ?? SLOTS[slot].choices[0];
   }
 
   private render(): void {
-    this.renderPresets();
+    this.renderSlots();
     const m = MODES[this.mode];
     const notes: string[] = [];
     if (!m.ownGuns) notes.push(`${m.name} hands out its own guns. Your pick here is used in the other modes.`);
@@ -224,18 +315,99 @@ export class LoadoutPicker {
     if (m.roles) notes.push('Attackers and defenders get different gadgets. Pick one for each side.');
     this.note.textContent = notes.join(' ');
     this.note.hidden = !notes.length;
+    if (document.activeElement !== this.presetName) this.presetName.value = presets.list[presets.active].name;
+    this.fitName();
+    if (this.open !== null && !this.slotShown(SLOTS[this.open])) this.open = null;
+    this.view.replaceChildren(this.open === null ? this.overview() : this.grid(this.open));
+  }
+
+  /** Keeps the name box as wide as the name, so the Equipped tag sits right after it. */
+  private fitName(): void { this.presetName.size = Math.max(4, this.presetName.value.length + 1); }
+
+  /** Left column: one card per saved loadout. */
+  private renderSlots(): void {
+    this.slotList.replaceChildren();
+    presets.list.forEach((p, i) => {
+      const on = i === presets.active;
+      const b = button(on ? 'lo-slot picked' : 'lo-slot');
+      b.setAttribute('aria-pressed', String(on));
+      b.title = kitLabel(p.kit.guns, p.kit.gear);
+      const top = el('span', 'lo-slot-top');
+      top.append(el('span', 'lo-slot-num', String(i + 1).padStart(2, '0')), el('span', 'lo-slot-name', p.name));
+      const gun = gunChoice(WEAPONS[p.kit.guns[0]]);
+      b.append(top, artCanvas(gun, 150, 34), el('span', 'lo-slot-sub', `${WEAPONS[p.kit.guns[0]].name} · ${WEAPONS[p.kit.guns[1]].name}`));
+      b.addEventListener('click', () => this.usePreset(i));
+      this.slotList.append(b);
+    });
+  }
+
+  /** The big panel: a tile per slot. */
+  private overview(): HTMLElement {
+    const box = el('div', 'lo-overview');
+    const gear = el('div', 'lo-gear');
     SLOTS.forEach((slot, i) => {
-      this.boxes[i].hidden = slot.kind === 'gadget' ? m.roles : slot.kind === 'attack' || slot.kind === 'defend' ? !m.roles : false;
-    });
-    for (const p of this.rows.flatMap((r) => [...r.querySelectorAll<HTMLElement>('.price')])) p.hidden = !m.economy;
-    this.rows.forEach((row, slot) => {
-      for (const b of row.querySelectorAll('button')) {
-        const on = b.dataset.id === this.picks[slot];
-        b.classList.toggle('picked', on);
-        b.setAttribute('aria-pressed', String(on));
+      if (!this.slotShown(slot)) return;
+      const c = this.choiceOf(i);
+      const t = button(`lo-tile lo-tile-${i === 0 ? 'primary' : i === 1 ? 'secondary' : 'gear'}`);
+      t.dataset.slot = String(i);
+      t.setAttribute('aria-label', `${slot.label}: ${c.name}. Change`);
+      const kicker = el('span', 'lo-kicker', slot.label);
+      const name = el('span', 'lo-tile-name', c.name);
+      const p = this.price(c.id);
+      if (p) name.append(p);
+      if (c.gun) {
+        const big = i === 0;
+        t.append(kicker, name, artCanvas(c, big ? 360 : 200, big ? 96 : 64), statBars(c.gun), el('span', 'lo-change', 'Change ▸'));
+        box.append(t);
+      } else {
+        const text = el('span', 'lo-gear-text');
+        text.append(kicker, name, el('span', 'lo-gear-stats', c.stats()));
+        t.append(artCanvas(c, 44, 40), text, el('span', 'lo-change', '▸'));
+        t.title = c.blurb;
+        gear.append(t);
       }
-      const c = SLOTS[slot].choices.find((x) => x.id === this.picks[slot])!;
-      this.infos[slot].replaceChildren(c.blurb, document.createElement('br'), c.stats());
+      t.addEventListener('click', () => { this.open = i; this.render(); this.view.querySelector<HTMLElement>('.lo-option.picked')?.focus({ preventScroll: true }); });
     });
+    if (gear.childElementCount) box.append(gear);
+    return box;
+  }
+
+  /** The picker: every choice for one slot, with a details panel that follows hover and focus. */
+  private grid(slot: number): HTMLElement {
+    const s = SLOTS[slot];
+    const current = this.choiceOf(slot);
+    const box = el('div', 'lo-picker');
+    const head = el('div', 'lo-picker-head');
+    const back = button('quiet lo-back');
+    back.textContent = '◂ Back';
+    back.addEventListener('click', () => this.back());
+    head.append(back, el('h3', 'lo-picker-title', s.title));
+    const cards = el('div', 'lo-options');
+    const detail = el('aside', 'lo-detail');
+    const show = (c: Choice) => {
+      detail.replaceChildren(el('span', 'lo-kicker', c.id === current.id ? 'Equipped' : s.label), el('h3', 'lo-detail-name', c.name),
+        artCanvas(c, c.gun ? 280 : 90, c.gun ? 74 : 80), el('p', 'lo-blurb', c.blurb));
+      if (c.gun) detail.append(statBars(c.gun, current.gun));
+      detail.append(el('p', 'lo-line', c.stats()));
+    };
+    for (const c of s.choices) {
+      const b = button(c.id === current.id ? 'lo-option picked' : 'lo-option');
+      b.setAttribute('aria-pressed', String(c.id === current.id));
+      const name = el('span', 'lo-option-name', c.name);
+      const p = this.price(c.id);
+      if (p) name.append(p);
+      b.append(artCanvas(c, c.gun ? 150 : 50, c.gun ? 40 : 44), name);
+      if (c.id === current.id) b.append(el('span', 'lo-badge', 'Equipped'));
+      b.addEventListener('mouseenter', () => show(c));
+      b.addEventListener('focus', () => show(c));
+      b.addEventListener('mouseleave', () => show(current));
+      b.addEventListener('click', () => this.pick(slot, c.id));
+      cards.append(b);
+    }
+    show(current);
+    const body = el('div', 'lo-picker-body');
+    body.append(cards, detail);
+    box.append(head, body);
+    return box;
   }
 }
