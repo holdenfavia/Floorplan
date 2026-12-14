@@ -1,9 +1,19 @@
-import { angleDiff, castRay, clamp, deg, pushCircleOutOfRect, rayCircle, TAU } from './geometry';
-import { blocksSight, TEST_MAP, type MapDef } from './map';
-import { PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
-import { emptyInput, type InputState, type Rect } from './types';
-import { LOADOUT, type Weapon } from './weapons';
-import type { Snapshot } from './protocol';
+import { GHOST, GHOST_SEES_ALL } from './spectate';
+import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
+import { cutHole, wallSpot } from './breach';
+import { blocksSight, TEST_MAP, type DoorDef, type MapDef } from './map';
+import { CUSHION, cushionAcceleration, DOOR, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
+import { emptyInput, type InputState, type Rect, type Slab } from './types';
+import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
+import {
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, SENSOR, SMOKE, THROW,
+  type Gear, type GearId, type RoleGadgets,
+} from './gear';
+import {
+  BOMB, CHAMBER, DEFAULT_MODE, GUN_GAME_ORDER, HOSTAGE, MATCH_OVER_DELAY, MODES, MONEY, PRICES, RESPAWN_DELAY, SPAWN_PROTECTION,
+  type ModeId, type ModeInfo,
+} from './modes';
+import type { KillEvent, Snapshot } from './protocol';
 
 /** One soldier's full state. Plain data, so it can be sent over the network as JSON later. */
 export interface Player {
@@ -19,69 +29,303 @@ export interface Player {
   health: number;
   alive: boolean;
   steady: boolean;
-  weaponIndex: number;
+  /** Movement cushion, 0 snappy .. 100 fluid (Settings > Gameplay). Sets how fast you speed up and stop. */
+  cushion: number;
+  loadout: WeaponId[]; // usually [main gun, pistol]; some modes hand out just one gun
+  nextLoadout: Loadout; // what you picked; you get it the next time you spawn
+  weaponIndex: number; // 0 = main gun, 1 = pistol
   ammo: number[];
-  reloadLeft: number;
+  burstLeft: number; // rounds still to come in the current burst
+  reloadLeft: number; // seconds until the reload (or, for shell-by-shell guns, the next shell) finishes
+  reloadTotal: number; // how long that step takes, for progress bars
   equipLeft: number;
   cooldown: number;
+  shots: number; // trigger pulls so far; picks this shot's spread so your screen and the server agree on it
   instability: number; // 0 = settled, 1 = wildly inaccurate
   recoil: number; // extra sideways angle from recoil
   hitFlash: number;
+  fallAngle: number; // which way you fell when you went down: away from whatever got you
+  diedAt: number; // game time you went down, for the falling animation
+  gear: Gear; // [grenade, gadget]
+  nextGear: Gear; // what you picked; you get it the next time you spawn
+  gearLeft: number[]; // how many of each you still have this round
+  throwLeft: number; // seconds until you can shoot again after throwing or planting
+  blind: number; // seconds of flashbang blindness left
+  nextRoles: RoleGadgets; // attack/defend modes: [gadget when attacking, gadget when defending]
+  // Game modes
+  kills: number;
+  deaths: number;
+  level: number; // Gun Game: which gun on the ladder you're on (0 = first)
+  lives: number; // One in the Chamber: lives left this round
+  money: number; // Search and Destroy: money to buy your loadout with
+  spent: number; // Search and Destroy: what you paid at the start of this round
+  owned: WeaponId[]; // Search and Destroy: guns you survived the last round with (free to keep)
+  respawnAt: number; // game time you come back at, or -1
+  protectedUntil: number; // can't be hurt until this game time (just respawned)
+  action: '' | 'plant' | 'defuse'; // holding E on an objective
+  actionLeft: number;
+  actionTotal: number;
+  knifeAt: number; // game time of your last knife swing (One in the Chamber), for drawing it
+  escorting: boolean; // Hostage Rescue: the hostage is following you
+  bot?: BotKind; // training range enemies and targets; real players leave this out
 }
 
-export interface Door extends Rect { open: boolean; startsOpen: boolean }
+/** Training range: paper targets, guards (stand still), patrollers (walk a route), hunters (come after you). */
+export type BotKind = 'target' | 'guard' | 'patrol' | 'hunter';
 
-export interface Tracer { x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number }
+/** Training mode plugs into the match through this. Matches between players don't have one. */
+export interface Director {
+  /** Inputs for the bots this tick (player id -> input). */
+  inputs(game: Game, dt: number): Map<number, InputState>;
+  /** Runs after every tick: respawns, timers. */
+  update(game: Game, dt: number): void;
+  /** A player pressed E. Return true if the director used it (so no door opens). */
+  interact(game: Game, p: Player): boolean;
+  /** Someone fired a shot. */
+  shot(game: Game, shooter: Player): void;
+  /** Someone got hit. */
+  hurt(game: Game, victim: Player, from: Player | null): void;
+}
+
+/** A bomb site in Bomb Defuse: a room. */
+export interface Site extends Rect { name: string }
+
+/** Everything about the current mode's objective that players need to see. */
+export interface Objective {
+  attackers: number; // the attacking team this round, or -1 in modes without sides
+  sites: Site[]; // Bomb Defuse: the two rooms the bomb can be planted in
+  bomb: { x: number; y: number; site: string; explodeAt: number } | null; // planted bomb
+  hostage: { x: number; y: number; escort: number; home: Rect; seen: boolean } | null;
+  extract: { x: number; y: number; r: number } | null; // Hostage Rescue: walk the hostage here
+  roundEndsAt: number; // game time the round clock runs out, or -1
+  matchOver: boolean;
+  wave: number; // Last Stand
+  enemiesLeft: number; // Last Stand
+}
+
+function emptyObjective(): Objective {
+  return { attackers: -1, sites: [], bomb: null, hostage: null, extract: null, roundEndsAt: -1, matchOver: false, wave: 0, enemiesLeft: 0 };
+}
+
+/** A door in a wall gap. `angle` is how far it has swung on its hinge, in radians: 0 is shut,
+ *  up to DOOR.maxSwingDeg either way (the sign says which side of the wall it swung into).
+ *  Tap E and it swings by itself toward `target` (shut, or wide open away from you).
+ *  `open` is just angle !== 0. An open door is still there: its slab blocks movement, bullets and sight. */
+export interface Door extends Rect {
+  open: boolean; startsOpen: boolean; broken: boolean; locked: boolean;
+  angle: number;
+  target: number; // where it is swinging to (0 = shut)
+  /** How far it can open on each side before it would hit a wall or furniture: [+ side, - side]. */
+  room: [number, number];
+}
+
+/** A fresh door, the way the map starts it. Doors that start open stand fully open. */
+export function newDoor(d: DoorDef, blocks: Rect[] = []): Door {
+  const door: Door = { ...d, open: false, broken: false, locked: false, angle: 0, target: 0, room: [0, 0] };
+  door.room = [swingRoom(door, 1, blocks), swingRoom(door, -1, blocks)];
+  resetDoor(door);
+  return door;
+}
+
+export function resetDoor(d: Door): void {
+  // Doors that start open stand open on whichever side has more room.
+  d.angle = d.startsOpen ? (d.room[0] >= d.room[1] ? d.room[0] : -d.room[1]) : 0;
+  d.target = d.angle;
+  d.open = d.angle !== 0;
+  d.broken = false;
+  d.locked = false;
+}
+
+/** How far (radians) a door can swing to one side before it hits a wall, crate or prop. */
+function swingRoom(d: Door, sign: number, blocks: Rect[]): number {
+  const max = deg(DOOR.maxSwingDeg);
+  const steps = 30;
+  for (let i = 1; i <= steps; i++) {
+    const a = sign * (max * i) / steps;
+    const s = doorShape(d, a).slab!;
+    // Skip the bit by the hinge: it always touches the wall the door sits in.
+    for (let t = 0.2; t <= 1.001; t += 0.1) {
+      const x = s.x1 + (s.x2 - s.x1) * t, y = s.y1 + (s.y2 - s.y1) * t;
+      if (blocks.some((b) => pointInRect(x, y, b, s.r))) return (max * (i - 1)) / steps;
+    }
+  }
+  return max;
+}
+
+/** True if two door slabs overlap (checked at a few points along each). */
+function slabsTouch(a: Slab, b: Slab): boolean {
+  for (let t = 0; t <= 1.001; t += 0.125) {
+    if (pointInRect(a.x1 + (a.x2 - a.x1) * t, a.y1 + (a.y2 - a.y1) * t, { x: 0, y: 0, w: 0, h: 0, slab: b }, a.r)) return true;
+  }
+  return false;
+}
+
+/** Where the door's hinge is, and which way the door points when shut. */
+function doorHinge(d: Rect): { x: number; y: number; base: number; len: number } {
+  return d.h >= d.w ? { x: d.x + d.w / 2, y: d.y, base: Math.PI / 2, len: d.h } : { x: d.x, y: d.y + d.h / 2, base: 0, len: d.w };
+}
+
+/** The solid part of a door at a given swing angle: the whole gap when shut, otherwise the swung slab. */
+export function doorShape(d: Door, angle = d.angle): Rect {
+  if (angle === 0) return d;
+  const h = doorHinge(d);
+  const a = h.base + angle, cx = Math.cos(a), cy = Math.sin(a);
+  return slabRect({ x1: h.x + cx * 2, y1: h.y + cy * 2, x2: h.x + cx * (h.len - 3), y2: h.y + cy * (h.len - 3), r: DOOR.thickness / 2 });
+}
+
+/** A grenade or gadget in the world: flying, sliding, waiting to go off, or running (smoke, sensor, decoy). */
+export interface Thrown {
+  id: number;
+  kind: GearId;
+  owner: number; // player id of whoever threw it
+  team: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  timer: number; // seconds until it goes off (grenades, charges) or switches on (smoke, sensor, decoy)
+  active: boolean; // smoke cloud out, sensor scanning, decoy firing
+  life: number; // seconds left once active
+  radius: number; // smoke: how big the cloud is right now
+  door: number; // breaching charge, door camera: which door it is stuck to (-1 otherwise)
+  hole?: Rect; // breaching charge on a wall: the hole it will blow
+  next: number; // sensor: seconds to the next scan. decoy: seconds to the next fake shot
+  burst: number; // decoy: fake shots left in this burst
+  dir: number; // decoy: which way the fake gun points
+}
+
+/** An explosion or flash going off, shown for a moment to everyone (they're loud). */
+export interface Blast { kind: 'frag' | 'flash' | 'breach'; x: number; y: number; time: number }
+
+/** A motion sensor spotted an enemy here. Only the sensor owner's team gets these. */
+export interface Ping { team: number; x: number; y: number; time: number; until?: number }
+
+interface Circle { x: number; y: number; r: number }
+
+export interface Tracer {
+  x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number;
+  shooter: number; shot: number; pellet: number; // who fired it, their shot number and which pellet: matches your own predicted shots to the server's
+  local?: boolean; // drawn on your screen before the server confirmed it
+}
+
+/** A tiny repeatable random number maker: the same seed always gives the same numbers. */
+function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /** The whole match. step() advances it by one tick using each player's input.
  *  It has no idea about screens, keyboards or the network, so a server can run the exact same code. */
 export class Game {
-  map: MapDef;
+  /** The map being played, with any breached holes cut out of its walls. */
+  map!: MapDef;
+  /** The map as it was made, before any holes: what the server sends to browsers. */
+  baseMap!: MapDef;
+  /** Holes blown through walls this round, in order. Browsers get the list in every snapshot. */
+  breaches: Rect[] = [];
+  /** Goes up whenever walls change (new map, new hole), so drawings and bot paths know to update. */
+  mapVersion = 0;
   readonly players: Player[] = [];
-  doors: Door[];
+  doors!: Door[];
   /** If set, called at the start of every round to get a fresh map (the server uses this for random houses). */
   nextMap: ((round: number) => MapDef) | null = null;
+  /** Training mode: bots, terminals, no rounds. */
+  director: Director | null = null;
   readonly tracers: Tracer[] = [];
+  readonly thrown: Thrown[] = [];
+  readonly blasts: Blast[] = [];
+  readonly pings: Ping[] = [];
+  readonly kills: KillEvent[] = []; // recent kills, for the kill feed
   scores = [0, 0];
   round = 0;
   time = 0;
   banner = '';
   bannerUntil = 0;
+  mode: ModeId;
+  objective: Objective = emptyObjective();
   private restartAt = -1;
   private roundActive = true;
+  private defenderSpots: { x: number; y: number }[] = []; // attack/defend modes: where defenders start, inside the house
+  private hostageTrail: { x: number; y: number }[] = []; // where the escort walked, for the hostage to follow
 
   private nextId = 1;
+  private nextThrownId = 1;
 
-  constructor(map: MapDef = TEST_MAP) {
-    this.map = map;
-    this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen }));
+  constructor(map: MapDef = TEST_MAP, mode: ModeId = DEFAULT_MODE) {
+    this.mode = mode;
+    this.setMap(map);
+  }
+
+  get rules(): ModeInfo {
+    return MODES[this.mode];
   }
 
   /** Swaps in a different map. Doors go back to how the new map starts. */
   setMap(map: MapDef): void {
-    this.map = map;
-    this.doors = map.doors.map((d) => ({ ...d, open: d.startsOpen }));
+    this.baseMap = map;
+    this.map = { ...map, blocks: map.blocks.map((b) => ({ ...b })) };
+    this.breaches = [];
+    this.mapVersion++;
+    this.doors = map.doors.map((d) => newDoor(d, map.blocks));
+  }
+
+  /** Blows a hole through the inside walls it touches (hard breaching). */
+  breach(hole: Rect): void {
+    this.breaches.push(hole);
+    cutHole(this.map.blocks, hole);
+    this.mapVersion++;
+  }
+
+  /** Puts every breached wall back the way the map started (a new round in the same house). */
+  repairWalls(): void {
+    if (!this.breaches.length) return;
+    this.map = { ...this.baseMap, blocks: this.baseMap.blocks.map((b) => ({ ...b })) };
+    this.breaches = [];
+    this.mapVersion++;
+  }
+
+  /** Browsers: match the server's list of holes. */
+  syncBreaches(holes: Rect[]): void {
+    const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+    if (holes.length < this.breaches.length || this.breaches.some((h, i) => !same(h, holes[i]))) this.repairWalls();
+    for (let i = this.breaches.length; i < holes.length; i++) this.breach(holes[i]);
   }
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
-  addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number): Player | null {
+  addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number, loadout: Loadout = DEFAULT_LOADOUT, gear: Gear = DEFAULT_GEAR, roles: RoleGadgets = DEFAULT_ROLE_GADGETS): Player | null {
     const counts = [0, 1].map((t) => this.players.filter((p) => p.team === t).length);
     const team = wantedTeam ?? (counts[0] <= counts[1] ? 0 : 1);
     if (counts[team] >= maxPerTeam) return null;
-    const p = newPlayer(this.nextId++, name, team);
+    const p = newPlayer(this.nextId++, name, team, loadout, gear);
+    p.nextRoles = [...roles];
+    p.money = MONEY.start;
     this.players.push(p);
-    if (counts[team] === 0 && counts[1 - team] > 0) {
+    if (this.director) { this.spawn(p, counts[team]); return p; } // training: no rounds
+    if (counts[team] === 0 && counts[1 - team] > 0 && !this.objective.matchOver) {
       this.startRound(); // the first opponent just arrived: start a fresh round
     } else {
-      this.placeAtSpawn(p, counts[team]);
-      p.alive = this.roundActive; // joining between rounds: you spawn next round
+      this.spawn(p, counts[team]);
+      // Joining between rounds (or mid-round in a one-life mode): you play from the next round.
+      p.alive = this.roundActive && (this.rules.respawn || !this.rules.rounds || this.roundJustStarted());
+      if (!p.alive && this.rules.respawn && this.roundActive) p.respawnAt = this.time + RESPAWN_DELAY;
     }
     return p;
+  }
+
+  private roundStartedAt = 0;
+  private roundJustStarted(): boolean {
+    return this.time - this.roundStartedAt < 0.5;
   }
 
   removePlayer(id: number): void {
     const i = this.players.findIndex((p) => p.id === id);
     if (i < 0) return;
+    if (this.objective.hostage?.escort === id) this.dropHostage();
     this.players.splice(i, 1);
     this.checkRoundOver();
   }
@@ -90,59 +334,181 @@ export class Game {
     return new Set(this.players.map((p) => p.team)).size;
   }
 
-  private placeAtSpawn(p: Player, nthOnTeam: number): void {
+  /** The team attacking this round in attack/defend modes: Blue in odd rounds, Orange in even ones. */
+  private attackingTeam(): number {
+    return this.rules.roles ? (this.round + 1) % 2 : -1;
+  }
+
+  /** Where this player starts: their team's yard, or inside the house when defending. */
+  private spawnPoint(p: Player, nthOnTeam: number): { x: number; y: number; angle: number } {
+    const o = this.objective;
+    if (o.attackers >= 0 && p.team !== o.attackers && this.defenderSpots.length) {
+      const s = this.defenderSpots[nthOnTeam % this.defenderSpots.length];
+      const attackerYard = this.map.spawns[o.attackers % this.map.spawns.length];
+      return { x: s.x, y: s.y, angle: Math.atan2(attackerYard.y - s.y, attackerYard.x - s.x) };
+    }
     const s = this.map.spawns[p.team % this.map.spawns.length];
     const offset = nthOnTeam === 0 ? 0 : nthOnTeam % 2 ? 50 : -50;
-    respawn(p, s.x, s.y + offset, s.angle);
+    return { x: s.x, y: s.y + offset, angle: s.angle };
+  }
+
+  /** Puts a player at their start with a fresh body and the guns and gear this mode gives them. */
+  private spawn(p: Player, nthOnTeam: number): void {
+    const s = this.spawnPoint(p, nthOnTeam);
+    respawn(p, s.x, s.y, s.angle);
+    this.equip(p);
+  }
+
+  /** Hands out guns and gear the way the current mode wants. */
+  private equip(p: Player): void {
+    const r = this.rules;
+    let guns: WeaponId[] = [...p.nextLoadout];
+    let gear: Gear = [...p.nextGear];
+    if (r.roles) gear = [gear[0], p.team === this.objective.attackers ? p.nextRoles[0] : p.nextRoles[1]];
+    let gearLeft = gear.map((g) => GEAR[g].count);
+    if (this.mode === 'gungame') guns = [GUN_GAME_ORDER[Math.min(p.level, GUN_GAME_ORDER.length - 1)]];
+    if (this.mode === 'chamber') guns = [CHAMBER.gun];
+    if (r.economy) {
+      // Buy what you picked, cheapest essentials first. Guns you survived with are free.
+      const cost = (id: WeaponId) => (p.owned.includes(id) ? 0 : PRICES[id]);
+      const before = p.money;
+      const bought: WeaponId[] = [];
+      const pistol = cost(guns[1]) <= p.money ? guns[1] : 'pistol';
+      p.money -= cost(pistol);
+      if (cost(guns[0]) <= p.money) { p.money -= cost(guns[0]); bought.push(guns[0]); }
+      bought.push(pistol);
+      guns = bought;
+      gearLeft = gear.map((g, i) => {
+        if (PRICES[g] > p.money) return 0;
+        p.money -= PRICES[g];
+        return gearLeft[i];
+      });
+      p.spent = before - p.money;
+      p.owned = [];
+    }
+    if (!r.gear) gearLeft = [0, 0];
+    p.loadout = guns;
+    p.gear = gear;
+    p.gearLeft = gearLeft;
+    p.weaponIndex = 0;
+    p.ammo = guns.map((id) => (this.mode === 'chamber' ? 1 : WEAPONS[id].magazineSize));
   }
 
   weapon(p: Player): Weapon {
-    return LOADOUT[p.weaponIndex];
+    return WEAPONS[p.loadout[p.weaponIndex] ?? p.loadout[0]];
   }
 
+  /** Sets a player's movement cushion (0 snappy .. 100 fluid). Applies right away. */
+  setCushion(id: number, cushion: number): void {
+    const p = this.players.find((o) => o.id === id);
+    if (p) p.cushion = Math.min(100, Math.max(0, Math.round(cushion)));
+  }
+
+  /** Picks the guns and gear a player gets from their next spawn on. */
+  setLoadout(id: number, loadout: Loadout, gear?: Gear, roles?: RoleGadgets): void {
+    const p = this.players.find((o) => o.id === id);
+    if (!p) return;
+    p.nextLoadout = [...loadout];
+    if (gear) p.nextGear = [...gear];
+    if (roles) p.nextRoles = [...roles];
+    if (this.director && p.alive && this.mode !== 'laststand') {
+      // Training: new guns right away, fully loaded.
+      p.loadout = [...loadout];
+      p.ammo = loadout.map((w) => WEAPONS[w].magazineSize);
+      p.weaponIndex = 0;
+      p.reloadLeft = p.cooldown = p.burstLeft = 0;
+      p.equipLeft = WEAPONS[loadout[0]].equipTime;
+      p.gear = [...p.nextGear];
+      p.gearLeft = p.gear.map((g) => GEAR[g].count);
+    }
+  }
+
+  /** Adds a computer-controlled player (training range). */
+  addBot(name: string, team: number, loadout: Loadout, x: number, y: number, angle: number, kind: BotKind): Player {
+    const p = newPlayer(this.nextId++, name, team, loadout, DEFAULT_GEAR);
+    p.gearLeft = [0, 0]; // bots don't throw anything
+    respawn(p, x, y, angle);
+    p.bot = kind;
+    this.players.push(p);
+    return p;
+  }
+
+  /** Back to round 1 with scores, money and gun levels reset. */
   resetMatch(): void {
     this.scores = [0, 0];
     this.round = 0;
+    this.objective.matchOver = false;
+    for (const p of this.players) {
+      p.kills = p.deaths = p.level = 0;
+      p.money = MONEY.start;
+      p.spent = 0;
+      p.owned = [];
+    }
     this.startRound();
   }
 
   startRound(): void {
+    // A round that was cut short before anyone played it (e.g. the first opponent just joined): give the money back.
+    if (this.roundActive && this.rules.economy) for (const p of this.players) { p.money += p.spent; p.spent = 0; }
     this.round++;
     if (this.nextMap) this.setMap(this.nextMap(this.round));
+    else this.repairWalls();
+    for (const d of this.doors) resetDoor(d);
+    this.thrown.length = 0;
+    this.blasts.length = 0;
+    this.pings.length = 0;
+    this.kills.length = 0;
+    this.setUpObjective();
     const teamCount = new Map<number, number>();
     for (const p of this.players) {
       const n = teamCount.get(p.team) ?? 0;
       teamCount.set(p.team, n + 1);
-      this.placeAtSpawn(p, n); // teammates spawn a little apart
+      this.spawn(p, n); // teammates spawn a little apart
+      p.lives = CHAMBER.lives;
     }
-    for (const d of this.doors) d.open = d.startsOpen;
     this.roundActive = true;
+    this.roundStartedAt = this.time;
     this.restartAt = -1;
-    this.showBanner(`Round ${this.round}`, 1.5);
+    const o = this.objective;
+    o.roundEndsAt = this.rules.roundTime > 0 ? this.time + this.rules.roundTime : -1;
+    const side = o.attackers >= 0 ? `  ·  ${TEAM_NAMES[o.attackers]} attacks` : '';
+    this.showBanner(this.rules.rounds ? `Round ${this.round}${side}` : this.rules.name, 2);
   }
 
   /** Advances the match by dt seconds. inputs maps player id -> that player's input this tick. */
   step(inputs: Map<number, InputState>, dt: number): void {
     this.time += dt;
-    for (const p of this.players) this.simulatePlayer(p, inputs.get(p.id) ?? emptyInput(p.aim), dt);
+    const botInputs = this.director?.inputs(this, dt);
+    for (const p of this.players) this.simulatePlayer(p, inputs.get(p.id) ?? botInputs?.get(p.id) ?? emptyInput(p.aim), dt);
     this.separatePlayers();
+    this.stepDoors(dt);
+    this.stepThrown(dt);
+    this.stepMode(dt);
+    this.director?.update(this, dt);
     while (this.tracers.length && this.time - this.tracers[0].time > 1) this.tracers.shift();
-    if (this.restartAt >= 0 && this.time >= this.restartAt) this.startRound();
+    while (this.blasts.length && this.time - this.blasts[0].time > 2) this.blasts.shift();
+    while (this.kills.length && this.time - this.kills[0].time > 6) this.kills.shift();
+    for (let i = this.pings.length - 1; i >= 0; i--) {
+      if (this.time > (this.pings[i].until ?? this.pings[i].time + SENSOR.pingTime)) this.pings.splice(i, 1);
+    }
+    if (this.restartAt >= 0 && this.time >= this.restartAt) {
+      if (this.objective.matchOver) this.resetMatch(); else this.startRound();
+    }
   }
 
   // --- Things that block -------------------------------------------------------
 
-  /** Walls, crates and closed doors: block vision and bullets. */
+  /** Walls, crates and doors (shut, or the swung slab of an open one): block vision and bullets. */
   sightBlockers(): Rect[] {
     const out: Rect[] = this.map.blocks.filter((b) => blocksSight(b.kind));
-    for (const d of this.doors) if (!d.open) out.push(d);
+    for (const d of this.doors) if (!d.broken) out.push(doorShape(d));
     return out;
   }
 
   /** Everything above plus low cover: blocks movement. */
   moveBlockers(): Rect[] {
     const out: Rect[] = [...this.map.blocks];
-    for (const d of this.doors) if (!d.open) out.push(d);
+    for (const d of this.doors) if (!d.broken) out.push(doorShape(d));
     return out;
   }
 
@@ -156,42 +522,126 @@ export class Game {
     return p.steady ? PLAYER.steadyVisionRange : PLAYER.visionRange;
   }
 
-  canSeePoint(p: Player, x: number, y: number, blockers = this.sightBlockers()): boolean {
+  /** Smoke clouds that are out right now. */
+  smokes(): Circle[] {
+    return this.thrown.filter((t) => t.kind === 'smoke' && t.active && t.radius > 0).map((t) => ({ x: t.x, y: t.y, r: t.radius }));
+  }
+
+  /** How far you can see along a ray: walls, closed doors and smoke all stop it.
+   *  From inside smoke you only see a few steps. */
+  sightDistance(ox: number, oy: number, angle: number, max: number, blockers = this.sightBlockers(), smokes = this.smokes()): number {
+    let d = castRay(ox, oy, angle, max, blockers);
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    for (const s of smokes) {
+      if ((ox - s.x) ** 2 + (oy - s.y) ** 2 < s.r * s.r) { d = Math.min(d, SMOKE.seeInside); continue; }
+      const t = rayCircle(ox, oy, dx, dy, s.x, s.y, s.r);
+      if (t < d) d = Math.min(d, t + 10);
+    }
+    return d;
+  }
+
+  /** True if nothing solid (and, if withSmoke, no smoke) is between the two points. */
+  clearLine(x1: number, y1: number, x2: number, y2: number, withSmoke: boolean): boolean {
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    const reach = withSmoke ? this.sightDistance(x1, y1, a, dist) : castRay(x1, y1, a, dist, this.sightBlockers());
+    return reach >= dist - 0.01;
+  }
+
+  canSeePoint(p: Player, x: number, y: number, blockers = this.sightBlockers(), smokes = this.smokes()): boolean {
     const dx = x - p.x, dy = y - p.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > PLAYER.peripheralRadius) {
-      if (dist > this.visionRange(p)) return false;
-      if (Math.abs(angleDiff(p.aim, Math.atan2(dy, dx))) > this.fov(p) / 2) return false;
-    }
-    return castRay(p.x, p.y, Math.atan2(dy, dx), dist, blockers) >= dist - 0.01;
+    // Flashed: sightLimit is just arm's reach. Otherwise the cone, whose edges touch the small circle.
+    if (dist > PLAYER.peripheralRadius && dist > this.sightLimit(p, Math.atan2(dy, dx))) return false;
+    return this.sightDistance(p.x, p.y, Math.atan2(dy, dx), dist, blockers, smokes) >= dist - 0.01;
   }
 
   /** True if any part of the other player is inside p's vision cone with no wall in between. */
   canSee(p: Player, other: Player): boolean {
     const blockers = this.sightBlockers();
+    const smokes = this.smokes();
     const len = Math.hypot(other.x - p.x, other.y - p.y) || 1;
     const sx = (-(other.y - p.y) / len) * PLAYER.radius * 0.8;
     const sy = ((other.x - p.x) / len) * PLAYER.radius * 0.8;
-    return this.canSeePoint(p, other.x, other.y, blockers)
-      || this.canSeePoint(p, other.x + sx, other.y + sy, blockers)
-      || this.canSeePoint(p, other.x - sx, other.y - sy, blockers);
+    return this.canSeePoint(p, other.x, other.y, blockers, smokes)
+      || this.canSeePoint(p, other.x + sx, other.y + sy, blockers, smokes)
+      || this.canSeePoint(p, other.x - sx, other.y - sy, blockers, smokes);
   }
 
-  /** The outline of everything p can see: a full circle of rays, long inside the cone,
-   *  short (peripheral) outside it, each stopped by walls. */
+  /** How far p can see (ignoring walls) in direction a. The cone's two edges are straight lines
+   *  touching the small circle around p, so the circle and cone join cleanly with no crease. */
+  sightLimit(p: Player, a: number): number {
+    const r = PLAYER.peripheralRadius;
+    if (p.blind > BLIND_THRESHOLD) return r;
+    const reach = this.visionRange(p), half = this.fov(p) / 2;
+    const off = Math.abs(angleDiff(p.aim, a));
+    if (off <= half) return reach;
+    if (off >= Math.PI / 2 + half) return r;
+    // Distance from p to the edge line, which runs parallel to the cone's edge, r out to the side.
+    return Math.max(r, Math.min(reach, r / Math.cos(off - Math.PI / 2 - half)));
+  }
+
+  /** The outline of everything p can see: a full circle of rays, each as long as sightLimit and stopped by walls.
+   *  Besides evenly spaced rays, it aims a pair of rays just past every wall corner, smoke edge and cone kink,
+   *  so shadow edges sit exactly where they should and slide smoothly as you move instead of jumping between rays. */
   visionPolygon(p: Player): { x: number; y: number }[] {
     const blockers = this.sightBlockers();
-    const fov = this.fov(p), half = fov / 2, reach = this.visionRange(p);
-    const pts: { x: number; y: number }[] = [];
-    const add = (a: number, max: number) => {
-      const d = castRay(p.x, p.y, a, max, blockers);
-      pts.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d });
-    };
-    const coneSteps = Math.ceil(fov / deg(0.75));
-    for (let i = 0; i <= coneSteps; i++) add(p.aim - half + (fov * i) / coneSteps, reach);
-    const back = TAU - fov - 0.001;
+    const smokes = this.smokes();
+    const reach = this.visionRange(p);
+    const front = Math.min(TAU, this.fov(p) + Math.PI), start = p.aim - front / 2;
+    // Every angle as an offset from `start`, 0..TAU, so they sort around the circle.
+    const offsets: number[] = [];
+    const at = (a: number) => { const o = ((a - start) % TAU + TAU) % TAU; offsets.push(o); };
+    const pair = (a: number) => { at(a - 1e-4); at(a); at(a + 1e-4); };
+    // Fine steps across the cone and its edges, coarse steps behind where it is only the circle.
+    const frontSteps = Math.ceil(front / deg(0.75));
+    for (let i = 0; i <= frontSteps; i++) offsets.push((front * i) / frontSteps);
+    const back = TAU - front;
     const backSteps = Math.ceil(back / deg(6));
-    for (let i = 0; i <= backSteps; i++) add(p.aim + half + 0.0005 + (back * i) / backSteps, PLAYER.peripheralRadius);
+    for (let i = 1; i < backSteps; i++) offsets.push(front + (back * i) / backSteps);
+    // The kinks in sightLimit: the cone's edges and where its edge lines meet the small circle.
+    const half = this.fov(p) / 2;
+    for (const a of [p.aim - half, p.aim + half, p.aim - half - Math.PI / 2, p.aim + half + Math.PI / 2]) pair(a);
+    const near = (x: number, y: number) => (x - p.x) ** 2 + (y - p.y) ** 2 < (reach + 5) ** 2;
+    const corner = (x: number, y: number) => { if (near(x, y)) pair(Math.atan2(y - p.y, x - p.x)); };
+    for (const b of blockers) {
+      // Skip walls entirely out of range.
+      const cx = clamp(p.x, b.x, b.x + b.w), cy = clamp(p.y, b.y, b.y + b.h);
+      if (!near(cx, cy)) continue;
+      const s = b.slab;
+      if (s) {
+        // A swung door: the corners of its straight part, plus the sides of its rounded ends.
+        const ex = s.x2 - s.x1, ey = s.y2 - s.y1, len = Math.hypot(ex, ey) || 1;
+        const nx = (-ey / len) * s.r, ny = (ex / len) * s.r;
+        for (const [x, y] of [[s.x1, s.y1], [s.x2, s.y2]]) {
+          corner(x + nx, y + ny); corner(x - nx, y - ny);
+          const d = Math.hypot(x - p.x, y - p.y);
+          if (d > s.r && near(x, y)) {
+            const a = Math.atan2(y - p.y, x - p.x), w = Math.asin(s.r / d);
+            pair(a - w); pair(a + w);
+          }
+        }
+      } else {
+        corner(b.x, b.y); corner(b.x + b.w, b.y); corner(b.x, b.y + b.h); corner(b.x + b.w, b.y + b.h);
+      }
+    }
+    // The edges of each smoke cloud's shadow.
+    for (const c of smokes) {
+      const d = Math.hypot(c.x - p.x, c.y - p.y);
+      if (d <= c.r || d > reach + c.r) continue;
+      const a = Math.atan2(c.y - p.y, c.x - p.x), w = Math.asin(c.r / d);
+      pair(a - w); pair(a + w);
+    }
+    offsets.sort((a, b) => a - b);
+    const pts: { x: number; y: number }[] = [];
+    let last = -1;
+    for (const o of offsets) {
+      if (o - last < 1e-5) continue;
+      last = o;
+      const a = start + o;
+      const d = this.sightDistance(p.x, p.y, a, this.sightLimit(p, a), blockers, smokes);
+      pts.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d });
+    }
     return pts;
   }
 
@@ -205,16 +655,55 @@ export class Game {
     return deg(d);
   }
 
+  /** Begin reloading. Magazine guns swap the whole mag; shell guns get ready, then load one shell at a time. */
+  private startReload(p: Player, w: Weapon): void {
+    const extra = p.ammo[p.weaponIndex] === 0 ? (w.emptyReloadExtra ?? 0) : 0;
+    p.reloadLeft = p.reloadTotal = w.reloadStyle === 'shells'
+      ? (w.reloadStart ?? 0) + extra + w.reloadTime // the first shell also covers getting ready
+      : w.reloadTime + extra;
+    p.burstLeft = 0;
+  }
+
   // --- Simulation --------------------------------------------------------------
+
+  /** Client side prediction: '' on the server; 'replay' or 'live' while your browser runs your own
+   *  player ahead of the server, so moving and shooting react the moment you press a key. */
+  private predicting: '' | 'replay' | 'live' = '';
+  /** Shots your browser fired during prediction ('live' only), to draw right away. */
+  readonly predictedShots: Tracer[] = [];
+  private decoyShots = 0;
+
+  /** Moves and fires `p` for one tick using only things that are safe to guess (no damage, no doors,
+   *  no grenades). The browser calls this for its own player; the server's answer corrects it. */
+  predict(p: Player, inp: InputState, dt: number, live: boolean): void {
+    this.predicting = live ? 'live' : 'replay';
+    try { this.simulatePlayer(p, inp, dt); } finally { this.predicting = ''; }
+  }
 
   private simulatePlayer(p: Player, inp: InputState, dt: number): void {
     p.hitFlash = Math.max(0, p.hitFlash - dt);
+    p.blind = Math.max(0, p.blind - dt);
     if (!p.alive) {
       p.vx = p.vy = 0;
       return;
     }
-    p.steady = inp.steady;
+    // Right click is steady aim, except on the double barrel where it fires both barrels.
+    p.steady = inp.steady && !this.weapon(p).bothBarrels;
     p.aimDistance = inp.aimDistance;
+
+    // Planting or defusing: keep holding E and stand still until it's done.
+    if (p.action && this.predicting) { p.vx = p.vy = 0; return; } // the server decides when it ends
+    if (p.action) {
+      if (!inp.interactHeld || !this.roundActive || !this.canKeepActing(p)) {
+        p.action = '';
+      } else {
+        p.actionLeft -= dt;
+        p.vx = p.vy = 0;
+        p.aim = inp.aimAngle;
+        if (p.actionLeft <= 0) this.finishAction(p);
+        return;
+      }
+    }
 
     // Turn toward the aim, no faster than the max turn speed.
     const maxStep = PLAYER.maxTurnSpeedDeg > 0 ? deg(PLAYER.maxTurnSpeedDeg) * dt : Infinity;
@@ -225,9 +714,10 @@ export class Game {
     let mx = inp.moveX, my = inp.moveY;
     const ml = Math.hypot(mx, my);
     if (ml > 1) { mx /= ml; my /= ml; }
-    const speed = PLAYER.moveSpeed * (p.steady ? PLAYER.steadyMoveMultiplier : 1);
+    const heavy = (this.weapon(p).moveSpeedMultiplier ?? 1) * (p.escorting ? 0.85 : 1); // e.g. the LMG slows you down
+    const speed = PLAYER.moveSpeed * heavy * (p.steady ? PLAYER.steadyMoveMultiplier : 1);
     const tx = mx * speed - p.vx, ty = my * speed - p.vy;
-    const tl = Math.hypot(tx, ty), maxDv = PLAYER.acceleration * dt;
+    const tl = Math.hypot(tx, ty), maxDv = (p.bot ? PLAYER.acceleration : cushionAcceleration(p.cushion)) * dt;
     if (tl <= maxDv) { p.vx += tx; p.vy += ty; } else { p.vx += (tx / tl) * maxDv; p.vy += (ty / tl) * maxDv; }
     const ox = p.x, oy = p.y;
     p.x += p.vx * dt;
@@ -237,7 +727,12 @@ export class Game {
     // Sliding along a wall shouldn't keep building up speed into it.
     if (dt > 0) { p.vx = (p.x - ox) / dt; p.vy = (p.y - oy) / dt; }
 
-    if (inp.interactPressed) this.interact(p);
+    if (!this.predicting) {
+      if (inp.interactPressed && !this.startObjectiveAction(p)) this.interact(p);
+      if (inp.grenadePressed) this.useGear(p, 0);
+      else if (inp.gadgetPressed) this.useGear(p, 1);
+    }
+    if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing: no shooting
     this.updateWeapon(p, inp, dt, Math.abs(turn));
   }
 
@@ -267,130 +762,739 @@ export class Game {
     p.instability = Math.max(p.instability - dt / w.settleTime, moveFloor);
     p.instability = Math.min(p.instability + turned * w.turnInstability, 1);
 
-    if (inp.swapPressed && LOADOUT.length > 1) {
-      p.weaponIndex = (p.weaponIndex + 1) % LOADOUT.length;
+    if (inp.swapPressed && p.loadout.length > 1) {
+      p.weaponIndex = (p.weaponIndex + 1) % p.loadout.length;
       p.reloadLeft = 0;
       p.cooldown = 0;
+      p.burstLeft = 0;
       p.equipLeft = this.weapon(p).equipTime;
       p.instability = Math.min(p.instability + 0.3, 1);
       return;
     }
     if (p.equipLeft > 0) { p.equipLeft -= dt; return; }
+    const mag = () => p.ammo[p.weaponIndex];
+    const volley = !!w.bothBarrels && inp.steadyPressed; // double barrel: both barrels at once
     if (p.reloadLeft > 0) {
-      p.reloadLeft -= dt;
-      if (p.reloadLeft <= 0) p.ammo[p.weaponIndex] = w.magazineSize;
+      // Shell-by-shell guns can stop reloading early to shoot what's already loaded.
+      const interrupt = w.reloadStyle === 'shells' && mag() > 0 && (inp.firePressed || volley);
+      if (!interrupt) {
+        p.reloadLeft -= dt;
+        if (p.reloadLeft <= 0) {
+          if (w.reloadStyle === 'shells') {
+            p.ammo[p.weaponIndex]++;
+            if (mag() < w.magazineSize) p.reloadLeft = p.reloadTotal = w.reloadTime; // next shell
+            else p.reloadLeft = 0;
+          } else {
+            p.ammo[p.weaponIndex] = w.magazineSize;
+          }
+        }
+        return;
+      }
+      p.reloadLeft = 0;
+    }
+    const noReload = this.mode === 'chamber'; // One in the Chamber: the only way to get a bullet is a kill
+    if (inp.reloadPressed && mag() < w.magazineSize && !noReload) { this.startReload(p, w); return; }
+    if (noReload && mag() <= 0) {
+      if (inp.firePressed && p.cooldown <= 0 && !this.predicting) this.knife(p);
       return;
     }
-    if (inp.reloadPressed && p.ammo[p.weaponIndex] < w.magazineSize) { p.reloadLeft = w.reloadTime; return; }
 
-    const wantsFire = w.automatic ? inp.fireHeld : inp.firePressed;
+    const inBurst = p.burstLeft > 0;
+    const wantsFire = inBurst || volley || (w.automatic ? inp.fireHeld : inp.firePressed);
     if (!wantsFire || p.cooldown > 0) return;
-    if (p.ammo[p.weaponIndex] <= 0) { p.reloadLeft = w.reloadTime; return; } // dry trigger pull reloads
+    if (mag() <= 0) { // dry trigger pull reloads
+      p.burstLeft = 0;
+      if (!inBurst) this.startReload(p, w);
+      return;
+    }
 
-    p.ammo[p.weaponIndex]--;
-    p.cooldown = w.fireInterval;
-    // Random angle inside the cone, more likely near the middle.
-    const angle = p.aim + p.recoil + (Math.random() - Math.random()) * this.spread(p) * 0.5;
-    this.fireHitscan(p, angle, w);
-    p.instability = Math.min(p.instability + w.shotInstability, 1);
-    const kick = deg(w.recoilKickDeg);
-    p.recoil = clamp(p.recoil + kick * (Math.random() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
+    // Burst guns: one trigger pull queues several rounds, fired burstInterval apart.
+    if (!inBurst && (w.burstCount ?? 1) > 1) p.burstLeft = w.burstCount!;
+    const shells = volley ? mag() : 1;
+    p.ammo[p.weaponIndex] -= shells;
+    if (p.burstLeft > 0) p.burstLeft--;
+    p.cooldown = p.burstLeft > 0 ? (w.burstInterval ?? 0.07) : w.fireInterval;
+    // Random angle inside the cone, more likely near the middle. The "random" numbers come from
+    // your shot count, so your browser can draw the exact same shot before the server answers.
+    const shot = ++p.shots;
+    const rand = seededRandom(p.id * 100003 + shot * 7919);
+    const angle = p.aim + p.recoil + (rand() - rand()) * this.spread(p) * 0.5;
+    const pellets = (w.pellets ?? 1) * shells;
+    for (let i = 0; i < pellets; i++) {
+      const fan = pellets > 1 ? (rand() - 0.5) * deg(w.pelletSpreadDeg ?? 0) : 0;
+      this.fireHitscan(p, angle + fan, w, shot, i);
+    }
+    p.instability = Math.min(p.instability + w.shotInstability * shells, 1);
+    if (!this.predicting) this.director?.shot(this, p);
+    const kick = deg(w.recoilKickDeg) * shells;
+    p.recoil = clamp(p.recoil + kick * (rand() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
   }
 
   /** The bullet arrives instantly along a ray: stops at the first wall or player. */
-  private fireHitscan(shooter: Player, angle: number, w: Weapon): void {
+  private fireHitscan(shooter: Player, angle: number, w: Weapon, shot: number, pellet: number): void {
+    if (this.predicting === 'replay') return; // already drawn the first time round
     const dx = Math.cos(angle), dy = Math.sin(angle);
     let dist = castRay(shooter.x, shooter.y, angle, w.maxRange, this.sightBlockers());
     let victim: Player | null = null;
     for (const o of this.players) {
-      if (o === shooter || !o.alive) continue;
+      if (o === shooter || o.id === shooter.id || !o.alive) continue;
       const t = rayCircle(shooter.x, shooter.y, dx, dy, o.x, o.y, PLAYER.radius);
       if (t < dist) { dist = t; victim = o; }
     }
-    const muzzle = Math.min(PLAYER.radius + 16, dist);
-    this.tracers.push({
+    // Sensors and decoys on the ground can be shot to pieces.
+    let gadget: Thrown | null = null;
+    for (const g of this.thrown) {
+      if (g.kind !== 'sensor' && g.kind !== 'decoy' && g.kind !== 'alarm') continue;
+      const t = rayCircle(shooter.x, shooter.y, dx, dy, g.x, g.y, g.kind === 'sensor' ? SENSOR.hitRadius : g.kind === 'alarm' ? ALARM.hitRadius : DECOY.hitRadius);
+      if (t < dist) { dist = t; victim = null; gadget = g; }
+    }
+    const muzzle = Math.min(PLAYER.radius + (w.barrelLength ?? 16), dist);
+    const tracer: Tracer = {
       x1: shooter.x + dx * muzzle, y1: shooter.y + dy * muzzle,
       x2: shooter.x + dx * dist, y2: shooter.y + dy * dist,
-      hitPlayer: victim !== null, time: this.time,
-    });
-    if (victim) this.damage(victim, w.damage);
+      hitPlayer: victim !== null && victim.bot !== 'target', time: this.time, // paper targets don't bleed
+      shooter: shooter.id, shot, pellet,
+    };
+    if (this.predicting) {
+      // Only a guess: no damage, and blood waits for the server to say it really hit.
+      this.predictedShots.push({ ...tracer, hitPlayer: false, local: true });
+      return;
+    }
+    if (gadget) this.thrown.splice(this.thrown.indexOf(gadget), 1);
+    this.tracers.push(tracer);
+    // One in the Chamber: every bullet kills.
+    if (victim) this.damage(victim, this.mode === 'chamber' ? 999 : damageAt(w, dist), shooter, w.id);
   }
 
-  private damage(p: Player, amount: number): void {
+  /** One in the Chamber, out of bullets: a short knife swing that kills whoever is right in front. */
+  private knife(p: Player): void {
+    p.cooldown = CHAMBER.knifeCooldown;
+    p.knifeAt = this.time;
+    let best: Player | null = null, bestDist = CHAMBER.knifeRange + PLAYER.radius;
+    for (const o of this.players) {
+      if (o === p || !o.alive) continue;
+      const d = Math.hypot(o.x - p.x, o.y - p.y);
+      if (d > bestDist || Math.abs(angleDiff(p.aim, Math.atan2(o.y - p.y, o.x - p.x))) > deg(70)) continue;
+      if (!this.clearLine(p.x, p.y, o.x, o.y, false)) continue;
+      best = o; bestDist = d;
+    }
+    if (best) this.damage(best, CHAMBER.knifeDamage, p, 'knife');
+  }
+
+  private damage(p: Player, amount: number, attacker: Player | null = null, weapon = '', from?: { x: number; y: number }): void {
+    if (!p.alive) return; // e.g. several shotgun pellets hitting someone already down
+    if (this.time < p.protectedUntil) return; // just respawned
     p.health -= amount;
     p.hitFlash = 0.12;
+    this.director?.hurt(this, p, attacker);
     if (p.health > 0) return;
     p.health = 0;
     p.alive = false;
+    // Knocked over away from the shot or blast; with no source (e.g. the bomb's own owner) fall backwards.
+    const src = from ?? (attacker && attacker !== p ? attacker : null);
+    p.fallAngle = src && (src.x !== p.x || src.y !== p.y) ? Math.atan2(p.y - src.y, p.x - src.x) : p.aim + Math.PI;
+    p.diedAt = this.time;
+    p.action = '';
+    this.onKill(p, attacker, weapon);
     this.checkRoundOver();
   }
 
-  private checkRoundOver(): void {
-    if (!this.roundActive || this.teamsPresent() < 2) return;
-    const teamsAlive = new Set(this.players.filter((p) => p.alive).map((p) => p.team));
-    if (teamsAlive.size > 1) return;
-    this.roundActive = false;
-    if (teamsAlive.size === 1) {
-      const winner = [...teamsAlive][0];
-      this.scores[winner]++;
-      this.showBanner(`${TEAM_NAMES[winner]} team wins the round`, ROUND_RESTART_DELAY);
-    } else {
-      this.showBanner('Draw', ROUND_RESTART_DELAY);
+  /** Bookkeeping when someone goes down: kill feed, scores, Gun Game levels, bullets, money, respawns. */
+  private onKill(victim: Player, killer: Player | null, weapon: string): void {
+    victim.deaths++;
+    if (victim.escorting) this.dropHostage();
+    const enemyKill = !!killer && killer !== victim && killer.team !== victim.team;
+    this.kills.push({
+      killer: killer && killer !== victim ? killer.name : '', killerTeam: killer?.team ?? -1,
+      victim: victim.name, victimTeam: victim.team, weapon, time: this.time,
+    });
+    if (enemyKill) {
+      killer!.kills++;
+      if (this.rules.economy) killer!.money = Math.min(MONEY.max, killer!.money + MONEY.kill);
     }
+    if (this.mode === 'gungame') {
+      if (enemyKill && this.roundActive) {
+        if (killer!.level >= GUN_GAME_ORDER.length - 1) {
+          this.endMatch(killer!.team, `${killer!.name} wins Gun Game!`);
+        } else {
+          killer!.level++;
+          this.giveGun(killer!, GUN_GAME_ORDER[killer!.level]);
+        }
+      }
+      victim.respawnAt = this.time + RESPAWN_DELAY;
+    } else if (this.mode === 'chamber') {
+      if (enemyKill && killer!.alive) killer!.ammo[0] = Math.min(killer!.ammo[0] + 1, WEAPONS[CHAMBER.gun].magazineSize);
+      victim.lives--;
+      if (victim.lives > 0) victim.respawnAt = this.time + RESPAWN_DELAY;
+    }
+  }
+
+  /** Gun Game: swap straight to the next gun, fully loaded. */
+  private giveGun(p: Player, id: WeaponId): void {
+    p.loadout = [id];
+    p.weaponIndex = 0;
+    p.ammo = [WEAPONS[id].magazineSize];
+    p.reloadLeft = 0;
+    p.burstLeft = 0;
+    p.cooldown = 0;
+    p.equipLeft = WEAPONS[id].equipTime;
+  }
+
+  /** A team is still in the round if anyone on it is alive or waiting to respawn. */
+  private teamsStanding(): Set<number> {
+    return new Set(this.players.filter((p) => p.alive || p.respawnAt >= 0).map((p) => p.team));
+  }
+
+  private checkRoundOver(): void {
+    if (this.director) return; // training has no rounds
+    if (!this.roundActive || !this.rules.rounds || this.teamsPresent() < 2) return;
+    const standing = this.teamsStanding();
+    const o = this.objective;
+    if (this.mode === 'bomb' && o.bomb) {
+      // Once the bomb is down, the attackers win by surviving or by the bomb going off.
+      if (!standing.has(1 - o.attackers)) this.endRound(o.attackers, `Defenders eliminated. ${TEAM_NAMES[o.attackers]} wins the round`);
+      return;
+    }
+    if (standing.size > 1) return;
+    if (standing.size === 1) {
+      const winner = [...standing][0];
+      this.endRound(winner, `${TEAM_NAMES[winner]} team wins the round`);
+    } else {
+      this.endRound(-1, 'Draw');
+    }
+  }
+
+  /** Scores the round (winner -1 = draw), pays out money, and queues the next round or the match end. */
+  private endRound(winner: number, text: string): void {
+    if (!this.roundActive) return;
+    this.roundActive = false;
+    for (const p of this.players) p.action = '';
+    if (this.rules.economy) {
+      for (const p of this.players) {
+        p.money = Math.min(MONEY.max, p.money + (p.team === winner ? MONEY.win : MONEY.loss));
+        p.owned = p.alive ? [...p.loadout] : []; // survivors keep their guns
+      }
+    }
+    if (winner >= 0) this.scores[winner]++;
+    const ws = this.rules.winScore;
+    if (winner >= 0 && ws > 0 && this.scores[winner] >= ws) {
+      this.endMatch(winner, `${TEAM_NAMES[winner]} team wins the match ${this.scores[winner]} : ${this.scores[1 - winner]}`);
+      return;
+    }
+    this.showBanner(text, ROUND_RESTART_DELAY);
     this.restartAt = this.time + ROUND_RESTART_DELAY;
   }
 
-  private interact(p: Player): void {
-    let best: Door | null = null;
-    let bestDist = PLAYER.doorReach;
-    for (const d of this.doors) {
-      const dist = Math.hypot(d.x + d.w / 2 - p.x, d.y + d.h / 2 - p.y);
-      if (dist < bestDist) { best = d; bestDist = dist; }
-    }
-    if (!best) return;
-    // Don't close a door on someone standing in it.
-    if (best.open && this.players.some((o) => o.alive && pushCircleOutOfRect({ x: o.x, y: o.y }, PLAYER.radius, best))) return;
-    best.open = !best.open;
+  /** Someone won the whole match: show it for a while, then start a fresh match. */
+  private endMatch(_team: number, text: string): void {
+    this.roundActive = false;
+    this.objective.matchOver = true;
+    for (const p of this.players) { p.action = ''; p.respawnAt = -1; }
+    this.showBanner(text, MATCH_OVER_DELAY);
+    this.restartAt = this.time + MATCH_OVER_DELAY;
   }
 
-  private showBanner(text: string, seconds: number): void {
+  /** Tapping E next to a door opens it (it swings away from you) or, if it's open, closes it.
+   *  Tapping again while it's still swinging sends it back the other way. */
+  private interact(p: Player): void {
+    if (this.director?.interact(this, p)) return;
+    const i = this.nearestDoor(p, PLAYER.doorReach);
+    if (i < 0) return;
+    const d = this.doors[i];
+    if (d.locked) return; // barricaded: only a breaching charge gets through
+    if (d.target !== 0) { d.target = 0; return; }
+    // Which side of the wall are you on? The door swings to the other side.
+    const h = doorHinge(d);
+    let side = -Math.sin(h.base) * (p.x - h.x) + Math.cos(h.base) * (p.y - h.y);
+    if (Math.abs(side) < 2) side = -(-Math.sin(h.base) * Math.cos(p.aim) + Math.cos(h.base) * Math.sin(p.aim)); // in the doorway: the way you face
+    let sign = side > 0 ? -1 : 1;
+    // Something right behind it on that side (a wardrobe, a corner)? Swing it the other way instead.
+    const roomOf = (s: number) => d.room[s > 0 ? 0 : 1];
+    if (roomOf(sign) < deg(45) && roomOf(-sign) > roomOf(sign)) sign = -sign;
+    // Already part way open on one side: keep that side.
+    if (d.angle !== 0) sign = Math.sign(d.angle);
+    d.target = sign * roomOf(sign);
+  }
+
+  /** Doors swing toward their target. A door won't swing through someone or another door: it waits
+   *  against them and carries on once they move. */
+  private stepDoors(dt: number): void {
+    const step = deg(DOOR.swingDegPerSec) * dt;
+    for (const d of this.doors) {
+      if (d.broken || d.angle === d.target) continue;
+      const diff = d.target - d.angle;
+      const next = Math.abs(diff) <= step ? d.target : d.angle + Math.sign(diff) * step;
+      const shape = doorShape(d, next);
+      if (this.players.some((o) => o.alive && pushCircleOutOfRect({ x: o.x, y: o.y }, PLAYER.radius - 1, shape))) continue;
+      if (next !== 0 && this.doors.some((o) => o !== d && !o.broken && o.angle !== 0 && slabsTouch(shape.slab!, doorShape(o).slab!))) continue;
+      d.angle = next;
+      d.open = next !== 0;
+    }
+  }
+
+  // --- Game modes: objectives, round clock, respawns -------------------------------------
+
+  /** Picks bomb sites, the hostage's room and the defenders' start for this round's house. */
+  private setUpObjective(): void {
+    const o = emptyObjective();
+    o.wave = this.objective.wave;
+    o.attackers = this.attackingTeam();
+    this.objective = o;
+    this.defenderSpots = [];
+    this.hostageTrail = [];
+    if (o.attackers < 0) return;
+    const rooms = (this.map.rooms ?? []).filter((r) => r.type !== 'hallway');
+    const all = rooms.length ? rooms : this.map.indoor.map((r) => ({ ...r, type: 'living' as const }));
+    const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+    let defendRoom: Rect = all[0];
+    if (this.mode === 'bomb') {
+      // The two rooms furthest apart become sites A and B.
+      let a = all[0], b = all[all.length - 1], best = -1;
+      for (const r1 of all) for (const r2 of all) {
+        const d = Math.hypot(centre(r1).x - centre(r2).x, centre(r1).y - centre(r2).y);
+        if (d > best) { best = d; a = r1; b = r2; }
+      }
+      const [first, second] = centre(a).y <= centre(b).y ? [a, b] : [b, a];
+      o.sites = [{ name: 'A', x: first.x, y: first.y, w: first.w, h: first.h }, { name: 'B', x: second.x, y: second.y, w: second.w, h: second.h }];
+      // Defenders start in the room closest to halfway between the sites.
+      const mid = { x: (centre(a).x + centre(b).x) / 2, y: (centre(a).y + centre(b).y) / 2 };
+      const others = all.filter((r) => r !== a && r !== b);
+      defendRoom = (others.length ? others : all).reduce((m, r) =>
+        Math.hypot(centre(r).x - mid.x, centre(r).y - mid.y) < Math.hypot(centre(m).x - mid.x, centre(m).y - mid.y) ? r : m);
+    } else if (this.mode === 'hostage') {
+      const home = all[Math.floor(Math.random() * all.length)];
+      const spot = this.freeSpots(home, 1, HOSTAGE.radius)[0];
+      o.hostage = { x: spot.x, y: spot.y, escort: -1, home: { x: home.x, y: home.y, w: home.w, h: home.h }, seen: true };
+      const yard = this.map.spawns[o.attackers % this.map.spawns.length];
+      o.extract = { x: yard.x, y: yard.y, r: HOSTAGE.extractRadius };
+      const others = all.filter((r) => r !== home);
+      defendRoom = others.length ? others[Math.floor(Math.random() * others.length)] : home;
+    }
+    this.defenderSpots = this.freeSpots(defendRoom, 2, PLAYER.radius);
+  }
+
+  /** Random places inside `area` where a circle of radius r fits without touching anything. */
+  private freeSpots(area: Rect, count: number, r: number): { x: number; y: number }[] {
+    const blockers = this.moveBlockers();
+    const pad = r + 6;
+    const out: { x: number; y: number }[] = [];
+    for (let i = 0; i < 300 && out.length < count; i++) {
+      const pt = { x: area.x + pad + Math.random() * Math.max(1, area.w - pad * 2), y: area.y + pad + Math.random() * Math.max(1, area.h - pad * 2) };
+      if (blockers.some((b) => pushCircleOutOfRect({ ...pt }, pad, b))) continue;
+      if (out.some((q) => Math.hypot(q.x - pt.x, q.y - pt.y) < r * 3)) continue;
+      out.push(pt);
+    }
+    while (out.length < count) out.push({ x: area.x + area.w / 2 + out.length * 30, y: area.y + area.h / 2 });
+    return out;
+  }
+
+  private stepMode(dt: number): void {
+    const o = this.objective;
+    // Respawns.
+    for (const p of this.players) {
+      if (p.alive || p.respawnAt < 0 || this.time < p.respawnAt) continue;
+      p.respawnAt = -1;
+      if (!this.roundActive) continue;
+      const lives = p.lives;
+      this.spawn(p, Math.floor(Math.random() * 3));
+      p.lives = lives;
+      p.protectedUntil = this.time + SPAWN_PROTECTION;
+    }
+    if (!this.roundActive) return;
+    // The bomb.
+    if (o.bomb && this.time >= o.bomb.explodeAt) {
+      const b = o.bomb;
+      o.bomb = null;
+      this.blasts.push({ kind: 'frag', x: b.x, y: b.y, time: this.time });
+      this.endRound(o.attackers, `The bomb went off. ${TEAM_NAMES[o.attackers]} wins the round`);
+      for (const p of this.players) {
+        const d = Math.hypot(p.x - b.x, p.y - b.y);
+        if (d < BOMB.radius && this.clearLine(b.x, b.y, p.x, p.y, false)) this.damage(p, 200 * (1 - d / BOMB.radius) + 40, null, '', b);
+      }
+      return;
+    }
+    // The hostage follows whoever is escorting them, along the path they walked.
+    const h = o.hostage;
+    if (h && h.escort >= 0) {
+      const e = this.players.find((p) => p.id === h.escort);
+      if (!e || !e.alive) { this.dropHostage(); } else {
+        const last = this.hostageTrail[this.hostageTrail.length - 1];
+        if (!last || Math.hypot(e.x - last.x, e.y - last.y) > 8) this.hostageTrail.push({ x: e.x, y: e.y });
+        let budget = HOSTAGE.speed * dt;
+        while (budget > 0 && this.hostageTrail.length && Math.hypot(e.x - h.x, e.y - h.y) > HOSTAGE.followGap) {
+          const t = this.hostageTrail[0];
+          const d = Math.hypot(t.x - h.x, t.y - h.y);
+          if (d <= budget) { h.x = t.x; h.y = t.y; budget -= d; this.hostageTrail.shift(); } else {
+            h.x += ((t.x - h.x) / d) * budget; h.y += ((t.y - h.y) / d) * budget; budget = 0;
+          }
+        }
+        if (o.extract && Math.hypot(h.x - o.extract.x, h.y - o.extract.y) < o.extract.r) {
+          this.endRound(o.attackers, `Hostage rescued. ${TEAM_NAMES[o.attackers]} wins the round`);
+          return;
+        }
+      }
+    }
+    // The round clock. With the bomb down, the bomb's own timer takes over.
+    if (!this.director && o.roundEndsAt >= 0 && !o.bomb && this.time >= o.roundEndsAt) {
+      if (this.teamsPresent() < 2) { o.roundEndsAt = this.time + this.rules.roundTime; return; } // nobody to play against yet
+      if (o.attackers >= 0) this.endRound(1 - o.attackers, `Time's up. ${TEAM_NAMES[1 - o.attackers]} wins the round`);
+      else this.endRound(-1, "Time's up. Draw");
+    }
+  }
+
+  /** E pressed: start planting or defusing, or pick up / let go of the hostage. True if something happened. */
+  private startObjectiveAction(p: Player): boolean {
+    const o = this.objective;
+    if (!this.roundActive || o.attackers < 0) return false;
+    const attacking = p.team === o.attackers;
+    if (this.mode === 'bomb') {
+      if (attacking && !o.bomb && this.siteAt(p)) {
+        p.action = 'plant'; p.actionLeft = p.actionTotal = BOMB.plantTime; return true;
+      }
+      if (!attacking && o.bomb && Math.hypot(p.x - o.bomb.x, p.y - o.bomb.y) < BOMB.reach) {
+        p.action = 'defuse'; p.actionLeft = p.actionTotal = BOMB.defuseTime; return true;
+      }
+    }
+    const h = o.hostage;
+    if (this.mode === 'hostage' && h && attacking) {
+      if (h.escort === p.id) { this.dropHostage(); return true; }
+      if (h.escort < 0 && Math.hypot(p.x - h.x, p.y - h.y) < HOSTAGE.reach) {
+        h.escort = p.id;
+        p.escorting = true;
+        this.hostageTrail = [];
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private siteAt(p: Player): Site | undefined {
+    return this.objective.sites.find((s) => p.x > s.x && p.x < s.x + s.w && p.y > s.y && p.y < s.y + s.h);
+  }
+
+  private canKeepActing(p: Player): boolean {
+    const o = this.objective;
+    if (p.action === 'plant') return !o.bomb && !!this.siteAt(p);
+    if (p.action === 'defuse') return !!o.bomb && Math.hypot(p.x - o.bomb.x, p.y - o.bomb.y) < BOMB.reach;
+    return false;
+  }
+
+  private finishAction(p: Player): void {
+    const o = this.objective;
+    if (p.action === 'plant') {
+      o.bomb = { x: p.x, y: p.y, site: this.siteAt(p)?.name ?? '', explodeAt: this.time + BOMB.fuse };
+      this.showBanner(`Bomb planted at ${o.bomb.site}`, 2);
+      for (const q of this.players) if (q.action === 'plant') q.action = '';
+      this.checkRoundOver(); // e.g. the defenders were already all down
+    } else if (p.action === 'defuse') {
+      o.bomb = null;
+      p.action = '';
+      this.endRound(1 - o.attackers, `Bomb defused. ${TEAM_NAMES[1 - o.attackers]} wins the round`);
+    }
+    p.action = '';
+  }
+
+  private dropHostage(): void {
+    const h = this.objective.hostage;
+    if (!h) return;
+    for (const p of this.players) if (p.id === h.escort) p.escorting = false;
+    h.escort = -1;
+    this.hostageTrail = [];
+  }
+
+  // --- Grenades and gadgets -------------------------------------------------------
+
+  /** slot 0 = grenade, 1 = gadget. Throws it toward your crosshair, or plants a breaching charge. */
+  private useGear(p: Player, slot: number): void {
+    if (p.gearLeft[slot] <= 0 || p.throwLeft > 0) return;
+    const kind = p.gear[slot];
+    const base = {
+      id: this.nextThrownId++, kind, owner: p.id, team: p.team, vx: 0, vy: 0,
+      active: false, life: 0, radius: 0, door: -1, next: 0, burst: 3, dir: p.aim,
+    };
+    const wall = kind === 'breach' ? wallSpot(this.map.blocks, p.x, p.y, PLAYER.radius) : null;
+    // Right next to a door, the charge goes on the door; otherwise on an inside wall you're touching.
+    const doorInTheWay = wall && this.doors.some((d) => !d.broken && overlapsRect(grow(wall.hole, 12), d));
+    if (wall && !doorInTheWay) {
+      this.thrown.push({ ...base, x: wall.cx, y: wall.cy, timer: BREACH.fuse, hole: wall.hole, dir: wall.dir });
+      p.throwLeft = BREACH.plantTime;
+    } else if (kind === 'breach') {
+      const di = this.nearestDoor(p, PLAYER.doorReach + 10);
+      if (di < 0) return; // nothing to stick it to
+      const d = this.doors[di];
+      const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+      const vertical = d.h >= d.w;
+      // Stuck to your side of the door.
+      const x = vertical ? cx + Math.sign(p.x - cx || 1) * (d.w / 2 + 3) : cx;
+      const y = vertical ? cy : cy + Math.sign(p.y - cy || 1) * (d.h / 2 + 3);
+      this.thrown.push({ ...base, x, y, timer: BREACH.fuse, door: di });
+      p.throwLeft = BREACH.plantTime;
+    } else if (kind === 'barricade') {
+      const di = this.nearestDoor(p, PLAYER.doorReach + 10);
+      if (di < 0 || this.doors[di].locked) return;
+      const d = this.doors[di];
+      // Close it (unless someone is standing in the doorway) and board it up.
+      if (this.players.some((o) => o.alive && pushCircleOutOfRect({ x: o.x, y: o.y }, PLAYER.radius, d))) return;
+      d.angle = d.target = 0;
+      d.open = false;
+      d.locked = true;
+      p.throwLeft = BARRICADE.plantTime;
+    } else if (kind === 'doorcam') {
+      const di = this.nearestDoor(p, PLAYER.doorReach + 10);
+      if (di < 0) return;
+      const d = this.doors[di];
+      const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+      const vertical = d.h >= d.w;
+      // Slid under the door: it looks out from the far side.
+      const side = vertical ? Math.sign(cx - p.x || 1) : Math.sign(cy - p.y || 1);
+      const x = vertical ? cx + side * (d.w / 2 + 4) : cx;
+      const y = vertical ? cy : cy + side * (d.h / 2 + 4);
+      this.thrown.push({ ...base, x, y, timer: DOORCAM.armTime, door: di, dir: vertical ? (side > 0 ? 0 : Math.PI) : (side > 0 ? Math.PI / 2 : -Math.PI / 2) });
+      p.throwLeft = DOORCAM.plantTime;
+    } else {
+      const dist = clamp(p.aimDistance, THROW.minRange, THROW.maxRange);
+      const speed = Math.sqrt(2 * THROW.friction * dist); // slides to a stop right at the crosshair
+      const timer = kind === 'frag' ? FRAG.fuse : kind === 'flash' ? FLASH.fuse : kind === 'smoke' ? SMOKE.fuse
+        : kind === 'sensor' ? SENSOR.armTime : kind === 'alarm' ? ALARM.armTime : DECOY.armTime;
+      this.thrown.push({ ...base, x: p.x, y: p.y, vx: Math.cos(p.aim) * speed, vy: Math.sin(p.aim) * speed, timer });
+      p.throwLeft = THROW.busyTime;
+    }
+    p.gearLeft[slot]--;
+    p.reloadLeft = 0;
+    p.burstLeft = 0;
+  }
+
+  /** Index of the closest door that isn't blown off, within reach, or -1. */
+  private nearestDoor(p: Player, reach: number): number {
+    let best = -1, bestDist = reach;
+    this.doors.forEach((d, i) => {
+      if (d.broken) return;
+      const dist = Math.hypot(d.x + d.w / 2 - p.x, d.y + d.h / 2 - p.y);
+      if (dist < bestDist) { best = i; bestDist = dist; }
+    });
+    return best;
+  }
+
+  private stepThrown(dt: number): void {
+    const rects = this.sightBlockers(); // grenades bounce off walls, crates and closed doors, and fly over low cover and windows
+    const solid = (x: number, y: number) => rects.some((r) => pointInRect(x, y, r, 3));
+    for (const t of [...this.thrown]) {
+      if (!this.thrown.includes(t)) continue; // destroyed earlier this tick
+      // Slide, slow down, bounce off walls.
+      const speed = Math.hypot(t.vx, t.vy);
+      if (speed > 0) {
+        const keep = Math.max(0, speed - THROW.friction * dt) / speed;
+        t.vx *= keep; t.vy *= keep;
+        const nx = t.x + t.vx * dt;
+        if (solid(nx, t.y)) { t.vx *= -THROW.bounce; t.vy *= 0.8; } else t.x = nx;
+        const ny = t.y + t.vy * dt;
+        if (solid(t.x, ny)) { t.vy *= -THROW.bounce; t.vx *= 0.8; } else t.y = ny;
+      }
+      const stopped = Math.hypot(t.vx, t.vy) < 1;
+      if (!t.active) {
+        t.timer -= dt;
+        if (t.timer > 0) continue;
+        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach') { this.detonate(t); continue; }
+        if (!stopped) continue; // smoke, sensor and decoy switch on once they come to rest
+        t.vx = t.vy = 0;
+        t.active = true;
+        t.life = t.kind === 'smoke' ? SMOKE.duration : t.kind === 'sensor' ? SENSOR.duration : t.kind === 'doorcam' ? DOORCAM.duration
+          : t.kind === 'alarm' ? ALARM.duration : DECOY.duration;
+        t.next = 0;
+      }
+      t.life -= dt;
+      if (t.life <= 0) { this.thrown.splice(this.thrown.indexOf(t), 1); continue; }
+      if (t.kind === 'smoke') {
+        const age = SMOKE.duration - t.life;
+        t.radius = SMOKE.radius * Math.min(1, age / SMOKE.growTime, (t.life + 0.3) / SMOKE.fadeTime);
+      } else if (t.kind === 'sensor') {
+        t.next -= dt;
+        if (t.next <= 0) {
+          t.next = SENSOR.scanEvery;
+          for (const o of this.players) {
+            if (!o.alive || o.team === t.team) continue;
+            if (Math.hypot(o.x - t.x, o.y - t.y) > SENSOR.radius) continue;
+            if (!this.clearLine(t.x, t.y, o.x, o.y, false)) continue; // walls block it, smoke doesn't
+            this.pings.push({ team: t.team, x: o.x, y: o.y, time: this.time });
+          }
+        }
+      } else if (t.kind === 'decoy') {
+        this.stepDecoy(t, dt);
+      } else if (t.kind === 'doorcam') {
+        // Looks into the room past the door: marks enemies it can see (a closed door doesn't block it, it's underneath).
+        t.next -= dt;
+        if (t.next <= 0) {
+          t.next = DOORCAM.scanEvery;
+          const walls = this.map.blocks.filter((b) => blocksSight(b.kind));
+          for (const o of this.players) {
+            if (!o.alive || o.team === t.team) continue;
+            const dist = Math.hypot(o.x - t.x, o.y - t.y);
+            const a = Math.atan2(o.y - t.y, o.x - t.x);
+            if (dist > DOORCAM.range || Math.abs(angleDiff(t.dir, a)) > deg(80)) continue;
+            if (castRay(t.x, t.y, a, dist, walls) < dist - 0.01) continue;
+            this.pings.push({ team: t.team, x: o.x, y: o.y, time: this.time, until: this.time + DOORCAM.pingTime });
+          }
+        }
+      } else if (t.kind === 'alarm') {
+        // Trips when an enemy walks close, then marks every enemy nearby for a few seconds. One use.
+        if (t.radius > 0) { // radius doubles as "alert seconds left"
+          t.radius -= dt;
+          if (t.radius <= 0) { this.thrown.splice(this.thrown.indexOf(t), 1); continue; }
+        }
+        t.next -= dt;
+        if (t.next > 0) continue;
+        t.next = ALARM.scanEvery;
+        const near = (r: number) => this.players.filter((o) => o.alive && o.team !== t.team
+          && Math.hypot(o.x - t.x, o.y - t.y) < r && this.clearLine(t.x, t.y, o.x, o.y, false));
+        if (t.radius <= 0 && near(ALARM.radius).length) t.radius = ALARM.alertTime;
+        if (t.radius > 0) {
+          for (const o of near(ALARM.radius * 4)) this.pings.push({ team: t.team, x: o.x, y: o.y, time: this.time, until: this.time + ALARM.scanEvery + 0.1 });
+        }
+      }
+    }
+  }
+
+  /** Fake gunfire: short bursts in random directions with pauses in between, like someone fighting. */
+  private stepDecoy(t: Thrown, dt: number): void {
+    t.next -= dt;
+    if (t.next > 0) return;
+    if (t.burst <= 0) {
+      t.burst = 2 + Math.floor(Math.random() * 4);
+      t.dir = Math.random() * TAU;
+    }
+    t.burst--;
+    t.next = t.burst > 0 ? 0.12 + Math.random() * 0.05 : 0.6 + Math.random() * 1.2;
+    const a = t.dir + (Math.random() - 0.5) * 0.12;
+    const dist = castRay(t.x, t.y, a, 700, this.sightBlockers());
+    const m = Math.min(18, dist);
+    this.tracers.push({
+      x1: t.x + Math.cos(a) * m, y1: t.y + Math.sin(a) * m,
+      x2: t.x + Math.cos(a) * dist, y2: t.y + Math.sin(a) * dist,
+      hitPlayer: false, time: this.time,
+      shooter: -1, shot: ++this.decoyShots, pellet: 0, // decoys aren't players
+    });
+  }
+
+  private detonate(t: Thrown): void {
+    this.thrown.splice(this.thrown.indexOf(t), 1);
+    if (t.kind === 'breach') {
+      const d = this.doors[t.door];
+      if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = d.target = 0; }
+      if (t.hole) this.breach(t.hole);
+    }
+    this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
+    const owner = this.players.find((o) => o.id === t.owner) ?? null;
+    for (const o of this.players) {
+      if (!o.alive) continue;
+      const dist = Math.hypot(o.x - t.x, o.y - t.y);
+      if (t.kind === 'flash') {
+        if (dist > FLASH.radius || !this.clearLine(t.x, t.y, o.x, o.y, true)) continue;
+        // Facing it: blinded. Looking away (or very close either way): a shorter flash.
+        const facing = Math.abs(angleDiff(o.aim, Math.atan2(t.y - o.y, t.x - o.x))) <= this.fov(o) / 2;
+        const near = 1 - 0.5 * (dist / FLASH.radius);
+        const blind = facing || dist < FLASH.closeRange ? FLASH.maxBlind * near : FLASH.lookingAwayBlind;
+        o.blind = Math.max(o.blind, blind);
+        continue;
+      }
+      const spec = t.kind === 'frag' ? FRAG : { ...BREACH, killRadius: 20 };
+      if (dist > spec.radius || !this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
+      const f = dist <= spec.killRadius ? 1 : 1 - (dist - spec.killRadius) / (spec.radius - spec.killRadius);
+      if (t.kind === 'breach') o.blind = Math.max(o.blind, BREACH.stun * f + 0.3);
+      this.damage(o, spec.maxDamage * f, owner, t.kind, t);
+    }
+  }
+
+  showBanner(text: string, seconds: number): void {
     this.banner = text;
     this.bannerUntil = this.time + seconds;
   }
 }
 
-function newPlayer(id: number, name: string, team: number): Player {
+function newPlayer(id: number, name: string, team: number, loadout: Loadout, gear: Gear): Player {
   return {
     id, name, team, x: 0, y: 0, vx: 0, vy: 0, aim: 0, aimDistance: 200,
-    health: PLAYER.maxHealth, alive: true, steady: false, weaponIndex: 0,
-    ammo: LOADOUT.map((w) => w.magazineSize), reloadLeft: 0, equipLeft: 0, cooldown: 0,
-    instability: 0, recoil: 0, hitFlash: 0,
+    health: PLAYER.maxHealth, alive: true, steady: false, cushion: CUSHION.default,
+    loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
+    ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
+    instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9,
+    gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
+    nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
+    respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, escorting: false,
   };
 }
 
-function respawn(p: Player, x: number, y: number, angle: number): void {
-  Object.assign(p, newPlayer(p.id, p.name, p.team));
+/** Back to full health and ammo at a spawn point, carrying the guns you last picked. */
+export function respawn(p: Player, x: number, y: number, angle: number): void {
+  const keep = { nextRoles: p.nextRoles, kills: p.kills, deaths: p.deaths, level: p.level, lives: p.lives, money: p.money, owned: p.owned };
+  Object.assign(p, newPlayer(p.id, p.name, p.team, p.nextLoadout, p.nextGear), keep);
   p.x = x;
   p.y = y;
   p.aim = angle;
 }
 
-/** Builds what `viewerId` is allowed to know. Dead players spectate and see everyone. */
-export function snapshotFor(game: Game, viewerId: number): Snapshot {
+/** Builds what `viewerId` is allowed to know. Dead players see through a teammate's eyes, or float
+ *  as a ghost (see spectate.ts). watchingId is the teammate being watched, GHOST, or -1. */
+export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snapshot {
   const viewer = game.players.find((p) => p.id === viewerId);
+  const team = viewer?.team ?? -1;
+  // Dead and spectating a teammate: you see exactly what they see, fog and all.
+  const watched = viewer && !viewer.alive
+    ? game.players.find((p) => p.id === watchingId && p.alive && p.team === team) : undefined;
+  const ghost = !!viewer && !viewer.alive && !watched && watchingId === GHOST;
+  // Whose vision decides what you're sent. null = everything (e.g. your whole team is down).
+  let eyes: Player[] | null = null;
+  if (viewer?.alive) eyes = [viewer];
+  else if (watched) eyes = [watched];
+  else if (viewer && !(ghost && GHOST_SEES_ALL)) {
+    // Dead (just died, waiting to respawn, or a ghost): your living teammates' eyes, so you can't
+    // call out enemies they haven't seen. Nobody left alive on your team: you see everything.
+    const mates = game.players.filter((p) => p.alive && p.team === team && p.bot !== 'target');
+    if (mates.length) eyes = mates;
+  }
   const players = game.players.filter((p) =>
-    !viewer || !viewer.alive || p === viewer || p.team === viewer.team || game.canSee(viewer, p));
+    !eyes || p === viewer || p.team === team || eyes.some((e) => e === p || game.canSee(e, p)));
+  // Smoke clouds are seen by everyone. Other grenades and gadgets only if they're yours or your
+  // team's, you can see them, or they landed close enough to hear.
+  const thrown = game.thrown.filter((t) =>
+    !eyes || t.team === team || (t.kind === 'smoke' && t.active)
+    || eyes.some((e) => Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius || game.canSeePoint(e, t.x, t.y)));
   return {
     t: 'state',
     you: viewerId,
+    watching: watched ? watched.id : ghost ? GHOST : -1,
     time: game.time,
     round: game.round,
     scores: game.scores,
     banner: game.banner,
     bannerUntil: game.bannerUntil,
-    doors: game.doors.map((d) => d.open),
+    doors: game.doors.map((d) => Math.round(d.angle * 1000) / 1000),
+    broken: game.doors.map((d) => d.broken),
+    breaches: game.breaches,
+    locked: game.doors.map((d) => d.locked),
+    mode: game.mode,
+    objective: objectiveFor(game, viewer, eyes),
+    kills: game.kills,
     players,
     tracers: game.tracers,
-    roster: game.players.map((p) => ({ id: p.id, name: p.name, team: p.team, alive: p.alive })),
+    thrown,
+    blasts: game.blasts,
+    pings: game.pings.filter((p) => p.team === team),
+    roster: game.players.filter((p) => !p.bot).map((p) => ({
+      id: p.id, name: p.name, team: p.team, alive: p.alive, kills: p.kills, deaths: p.deaths, level: p.level, lives: p.lives,
+      // Money is only shown for yourself and teammates.
+      money: game.rules.economy && p.team === team ? p.money : -1,
+    })),
   };
 }
+
+/** The objective as `viewer` may know it: an escorted hostage is only shown to defenders who can see them. */
+function objectiveFor(game: Game, viewer: Player | undefined, eyes: Player[] | null): Objective {
+  const o = game.objective;
+  const h = o.hostage;
+  if (!h || !viewer || !eyes || viewer.team === o.attackers || h.escort < 0) return o;
+  const seen = eyes.some((e) => game.canSeePoint(e, h.x, h.y));
+  return seen ? o : { ...o, hostage: { ...h, x: 0, y: 0, seen: false } };
+}
+
+const overlapsRect = (p: Rect, q: Rect) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
+const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, w: r.w + by * 2, h: r.h + by * 2 });

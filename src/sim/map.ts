@@ -4,14 +4,21 @@ import type { Rect } from './types';
  *  low: waist-high cover, blocks movement only (you can see and shoot over it).
  *  window: glass in an outside wall, blocks movement only (you can see and shoot through it). */
 export type BlockKind = 'wall' | 'crate' | 'low' | 'window';
-/** name says what the block is ("bed", "fridge", "car"...) so the renderer can draw it nicely. */
-export interface Block extends Rect { kind: BlockKind; name?: string }
+/** name says what the block is ("bed", "fridge", "car"...) so the renderer can draw it nicely.
+ *  breakable: a thin inside wall that a breaching charge can blow a hole through (see breach.ts). */
+export interface Block extends Rect { kind: BlockKind; name?: string; breakable?: boolean }
 export interface DoorDef extends Rect { startsOpen: boolean }
 export interface Spawn { x: number; y: number; angle: number }
 
-export type RoomType = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' | 'hallway';
+export type RoomType = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' | 'hallway' | 'concrete';
 /** The floor area of one room, inside its walls. */
 export interface Room extends Rect { type: RoomType }
+
+/** Training range ground: painted under everything else, in order. */
+export type GroundKind = 'grass' | 'mown' | 'path' | 'gravel' | 'concrete' | 'dirt';
+export interface Ground extends Rect { kind: GroundKind }
+/** Words painted on the ground, e.g. "25 m" on the firing range. */
+export interface Label { x: number; y: number; text: string; size?: number }
 
 export interface MapDef {
   seed?: number; // generated maps: the same seed always makes the same house
@@ -22,6 +29,9 @@ export interface MapDef {
   blocks: Block[];
   doors: DoorDef[];
   spawns: Spawn[]; // one per team
+  outdoor?: 'yard' | 'grass'; // what the ground outside looks like (default: concrete yard)
+  ground?: Ground[]; // training range: grass, paths, gravel...
+  labels?: Label[];
 }
 
 /** True if this kind of block stops vision and bullets. */

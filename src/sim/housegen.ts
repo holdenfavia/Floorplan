@@ -29,11 +29,15 @@ const PASS = PLAYER.radius * 2 + 10; // the narrowest gap we leave between furni
 const BORDER = 24; // thickness of the walls around the whole map
 const HALL = 130; // hallway width (wall centre to wall centre)
 
+/** big: the training range's house. Longer and deeper (more rooms down the hallway),
+ *  with a narrow yard and no border walls, because it gets dropped into a bigger map. */
+export interface HouseOptions { big?: boolean }
+
 /** Makes a house from a seed (any whole number). */
-export function generateHouse(seed: number): MapDef {
+export function generateHouse(seed: number, opts: HouseOptions = {}): MapDef {
   // A few seeds make a house that fails the checks; the next seed along is just as random.
   for (let attempt = 0; attempt < 20; attempt++) {
-    const map = tryHouse((seed + attempt * 7919) >>> 0);
+    const map = tryHouse((seed + attempt * 7919) >>> 0, opts);
     if (map) return { ...map, seed };
   }
   throw new Error(`Could not generate a house for seed ${seed}`);
@@ -126,13 +130,14 @@ const interior = (r: Rect): Rect => grow(r, -WALL / 2);
 
 // --- One attempt at a house ----------------------------------------------------------------
 
-function tryHouse(seed: number): MapDef | null {
+function tryHouse(seed: number, opts: HouseOptions): MapDef | null {
   const rng = new Rng(seed);
+  const big = !!opts.big;
 
   // Footprint and yard.
-  const L = snap(rng.float(1150, 1450)); // house length (west to east)
-  const D = snap(rng.float(740, 900)); // house depth (north to south)
-  const yardX = 440, yardY = 280;
+  const L = big ? snap(rng.float(1650, 1850)) : snap(rng.float(1150, 1450)); // house length (west to east)
+  const D = big ? snap(rng.float(960, 1080)) : snap(rng.float(740, 900)); // house depth (north to south)
+  const yardX = big ? 150 : 440, yardY = big ? 150 : 280;
   const width = L + yardX * 2, height = D + yardY * 2;
   const x0 = yardX, y0 = yardY, x1 = x0 + L, y1 = y0 + D;
   const house: Rect = { x: x0, y: y0, w: L, h: D };
@@ -156,8 +161,9 @@ function tryHouse(seed: number): MapDef | null {
   const hall: PlanRoom = { type: 'hallway', x: xa, y: yN, w: xc - xa, h: HALL };
 
   const wing: PlanRoom[] = [];
-  const north = splitStrip(rng, xa, xc).map((s) => ({ type: 'bedroom' as RoomType, x: s.a, y: y0, w: s.b - s.a, h: yN - y0 }));
-  const south = splitStrip(rng, xa, xc).map((s) => ({ type: 'bedroom' as RoomType, x: s.a, y: yS, w: s.b - s.a, h: y1 - yS }));
+  const maxRooms = big ? 4 : 3;
+  const north = splitStrip(rng, xa, xc, maxRooms).map((s) => ({ type: 'bedroom' as RoomType, x: s.a, y: y0, w: s.b - s.a, h: yN - y0 }));
+  const south = splitStrip(rng, xa, xc, maxRooms).map((s) => ({ type: 'bedroom' as RoomType, x: s.a, y: yS, w: s.b - s.a, h: y1 - yS }));
   wing.push(...north, ...south);
   const endRoom: PlanRoom | null = hasEndRoom ? { type: 'bedroom', x: xc, y: y0, w: x1 - xc, h: D } : null;
   // Smallest wing room is the bathroom; sometimes another is a study.
@@ -233,11 +239,11 @@ function tryHouse(seed: number): MapDef | null {
   // --- Walls ---
   const blocks: Block[] = [];
   const doors: DoorDef[] = [];
-  buildWalls(rooms, openings, blocks, doors);
+  buildWalls(rooms, openings, blocks, doors, house);
   const structural = blocks.length;
 
   // Map border.
-  blocks.push(
+  if (!big) blocks.push(
     { x: 0, y: 0, w: width, h: BORDER, kind: 'wall' }, { x: 0, y: height - BORDER, w: width, h: BORDER, kind: 'wall' },
     { x: 0, y: BORDER, w: BORDER, h: height - BORDER * 2, kind: 'wall' }, { x: width - BORDER, y: BORDER, w: BORDER, h: height - BORDER * 2, kind: 'wall' },
   );
@@ -293,6 +299,11 @@ function tryHouse(seed: number): MapDef | null {
   if (rng.chance(0.5)) placeYard('shed', 'wall', 110, 90, rng.chance(0.5) ? northYard : southYard);
   for (let i = rng.int(1, 2); i > 0; i--) placeYard('bins', 'crate', 34, 34, whole);
   for (let i = rng.int(1, 3); i > 0; i--) placeYard('fence', 'low', snap(rng.float(80, 140)), 20, rng.chance(0.5) ? northYard : southYard);
+  // Solid yard cover (stops bullets): stacked crates, oil drums, a wood pile, and a pallet or two.
+  for (let i = rng.int(2, 4); i > 0; i--) placeYard('crates', 'crate', 50, 50, whole);
+  for (let i = rng.int(1, 2); i > 0; i--) placeYard('barrels', 'crate', 50, 50, whole);
+  if (rng.chance(0.6)) { if (rng.chance(0.5)) placeYard('woodpile', 'crate', 100, 34, whole); else placeYard('woodpile', 'crate', 34, 100, whole); }
+  for (let i = rng.int(0, 2); i > 0; i--) placeYard('pallet', 'low', 60, 50, whole);
 
   // --- Make sure everything is reachable; drop furniture that blocks the way ---
   const map: MapDef = {
@@ -306,16 +317,17 @@ function tryHouse(seed: number): MapDef | null {
   while (!allReachable(map, checkPoints)) {
     // Remove the most recently placed furniture first (yard items, then room items).
     const last = map.blocks.length - 1;
-    if (last < structural + 4) return null; // only walls left and still blocked: try another seed
+    if (last < structural + (big ? 0 : 4)) return null; // only walls left and still blocked: try another seed
     map.blocks.splice(last, 1);
   }
   return mirror(map, rng.chance(0.5), rng.chance(0.5));
 }
 
-/** Cuts the strip from a to b into 1-3 rooms, each at least 230 wide. */
-function splitStrip(rng: Rng, a: number, b: number): { a: number; b: number }[] {
+/** Cuts the strip from a to b into 1 to maxRooms rooms, each at least 230 wide. */
+function splitStrip(rng: Rng, a: number, b: number, maxRooms = 3): { a: number; b: number }[] {
   const min = 230, len = b - a;
-  const n = len >= min * 3 + 60 && rng.chance(0.55) ? 3 : len >= min * 2 ? 2 : 1;
+  let n = len >= min * 3 + 60 && rng.chance(0.55) ? 3 : len >= min * 2 ? 2 : 1;
+  if (maxRooms >= 4) n = len >= min * 4 + 60 && rng.chance(0.6) ? 4 : len >= min * 3 ? 3 : n; // big houses: more, smaller rooms
   const weights = Array.from({ length: n }, () => rng.float(0.5, 1.5));
   const total = weights.reduce((s, w) => s + w, 0);
   const spare = len - min * n;
@@ -329,8 +341,9 @@ function splitStrip(rng: Rng, a: number, b: number): { a: number; b: number }[] 
   return out;
 }
 
-/** Turns room outlines into wall blocks, leaving gaps for openings (doors and windows fill theirs). */
-function buildWalls(rooms: PlanRoom[], openings: Opening[], blocks: Block[], doors: DoorDef[]): void {
+/** Turns room outlines into wall blocks, leaving gaps for openings (doors and windows fill theirs).
+ *  Inside walls (not on the house's outline) are drywall: a breaching charge can blow a hole through them. */
+function buildWalls(rooms: PlanRoom[], openings: Opening[], blocks: Block[], doors: DoorDef[], house: Rect): void {
   const lines = new Map<string, { axis: 'h' | 'v'; at: number; spans: [number, number][] }>();
   for (const r of rooms) {
     for (const side of ['n', 's', 'w', 'e'] as Side[]) {
@@ -341,6 +354,8 @@ function buildWalls(rooms: PlanRoom[], openings: Opening[], blocks: Block[], doo
     }
   }
   for (const { axis, at, spans } of lines.values()) {
+    const outside = axis === 'h' ? at === house.y || at === house.y + house.h : at === house.x || at === house.x + house.w;
+    const wall = (r: Rect): Block => (outside ? { ...r, kind: 'wall' } : { ...r, kind: 'wall', breakable: true });
     // Join overlapping pieces of the same wall line.
     spans.sort((p, q) => p[0] - q[0]);
     const merged: [number, number][] = [];
@@ -356,10 +371,10 @@ function buildWalls(rooms: PlanRoom[], openings: Opening[], blocks: Block[], doo
       const b = b0 + WALL / 2;
       for (const h of holes) {
         if (h.b <= a || h.a >= b) continue;
-        if (h.a > a) blocks.push({ ...edgeRect(axis, at, a, h.a), kind: 'wall' });
+        if (h.a > a) blocks.push(wall(edgeRect(axis, at, a, h.a)));
         a = Math.max(a, h.b);
       }
-      if (b > a) blocks.push({ ...edgeRect(axis, at, a, b), kind: 'wall' });
+      if (b > a) blocks.push(wall(edgeRect(axis, at, a, b)));
     }
   }
   for (const o of openings) {
@@ -382,24 +397,33 @@ const ROOM_ITEMS: Record<RoomType, Item[]> = {
     { name: 'coffee table', kind: 'low', along: 70, depth: 40, at: 'center' },
     { name: 'armchair', kind: 'low', along: 44, depth: 44, at: 'center', chance: 0.6 },
     { name: 'dining table', kind: 'low', along: 110, depth: 70, at: 'center', chance: 0.5 },
+    // Solid things to hide behind (they stop bullets): a brick chimney column, a tall shelf
+    // standing out into the room as a divider, and moving boxes stacked head high.
+    { name: 'chimney', kind: 'wall', along: 40, depth: 40, at: 'center', chance: 0.45 },
+    { name: 'shelf divider', kind: 'crate', along: 100, depth: 26, at: 'center', chance: 0.6 },
+    { name: 'boxes', kind: 'crate', along: 50, depth: 44, at: 'center', chance: 0.7 },
   ],
   kitchen: [
     { name: 'counter', kind: 'low', along: 180, depth: 34, at: 'wall' },
     { name: 'fridge', kind: 'crate', along: 44, depth: 40, at: 'wall' },
     { name: 'counter', kind: 'low', along: 110, depth: 34, at: 'wall', chance: 0.6 },
     { name: 'island', kind: 'low', along: 110, depth: 54, at: 'center', chance: 0.7 },
+    { name: 'pantry', kind: 'crate', along: 50, depth: 44, at: 'wall', chance: 0.6 },
+    { name: 'boxes', kind: 'crate', along: 44, depth: 44, at: 'center', chance: 0.4 },
   ],
   bedroom: [
     { name: 'bed', kind: 'low', along: 90, depth: 120, at: 'wall' },
     { name: 'wardrobe', kind: 'crate', along: 90, depth: 32, at: 'wall' },
     { name: 'dresser', kind: 'low', along: 70, depth: 30, at: 'wall', chance: 0.6 },
     { name: 'desk', kind: 'low', along: 80, depth: 40, at: 'wall', chance: 0.35 },
+    { name: 'boxes', kind: 'crate', along: 50, depth: 44, at: 'center', chance: 0.55 },
   ],
   study: [
     { name: 'desk', kind: 'low', along: 100, depth: 44, at: 'wall' },
     { name: 'bookshelf', kind: 'crate', along: 100, depth: 26, at: 'wall' },
     { name: 'bookshelf', kind: 'crate', along: 80, depth: 26, at: 'wall', chance: 0.6 },
     { name: 'filing cabinet', kind: 'crate', along: 40, depth: 30, at: 'wall', chance: 0.6 },
+    { name: 'boxes', kind: 'crate', along: 44, depth: 44, at: 'center', chance: 0.5 },
   ],
   bathroom: [
     { name: 'bathtub', kind: 'low', along: 110, depth: 50, at: 'wall' },
@@ -408,7 +432,9 @@ const ROOM_ITEMS: Record<RoomType, Item[]> = {
   ],
   hallway: [
     { name: 'side table', kind: 'low', along: 60, depth: 24, at: 'wall', chance: 0.4 },
+    { name: 'boxes', kind: 'crate', along: 44, depth: 36, at: 'wall', chance: 0.35 },
   ],
+  concrete: [],
 };
 
 function furnish(rng: Rng, room: PlanRoom, floor: Rect, out: Block[], fits: (b: Rect, area: Rect) => boolean): void {
@@ -453,7 +479,7 @@ function reachPoints(map: MapDef, openings: Opening[]): { x: number; y: number }
 }
 
 /** Flood fills from the first point over the places a player can stand (doors count as open). */
-function allReachable(map: MapDef, points: { x: number; y: number }[]): boolean {
+export function allReachable(map: MapDef, points: { x: number; y: number }[]): boolean {
   const cols = Math.ceil(map.width / GRID), rows = Math.ceil(map.height / GRID);
   const blocked = new Uint8Array(cols * rows);
   const r = PLAYER.radius;

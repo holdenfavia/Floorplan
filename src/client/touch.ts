@@ -1,12 +1,15 @@
-/** On-screen controls for phones and tablets, laid out for a claw grip:
- *  - Thumbs: left stick moves, right stick aims (the stick's direction is your aim, instantly).
- *  - Index fingers on the top edge: FIRE (top right) and STEADY aim (top left),
- *    with RELOAD and SWAP right next to them.
- *  - DOOR sits by the right thumb, above the aim stick, since you use it between fights.
- *  Sticks are "floating": they appear wherever your thumb lands on that half of the screen.
- *  Everything is drawn on the game canvas and only shows up once the screen is touched. */
+import { settings } from './settings';
 
-export type TouchButton = 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'menu';
+/** On-screen controls for phones and tablets, laid out for a claw grip (turn them on in
+ *  Settings > Gameplay > Touch controls; they're off by default):
+ *  - Thumbs: left stick moves, right stick aims (the stick's direction is your aim, instantly).
+ *  - Index fingers in the top corners: FIRE (right) and STEADY aim (left), with SWAP and RELOAD
+ *    just below them.
+ *  - DOOR, GRENADE and GADGET sit by the right thumb, above the aim stick.
+ *  Sticks are "floating": they appear wherever your thumb lands on that half of the screen.
+ *  Everything is drawn on the game canvas. */
+
+export type TouchButton = 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'grenade' | 'gadget' | 'menu';
 
 interface Rect { x: number; y: number; w: number; h: number }
 
@@ -22,66 +25,78 @@ const MOVE_DEADZONE = 0.12;
 const AIM_DEADZONE_PX = 10; // below this the aim stick doesn't change your aim, so a light touch can't flick it
 
 const LABELS: Record<TouchButton, string> = {
-  fire: 'FIRE', steady: 'STEADY', reload: 'RELOAD', swap: 'SWAP', interact: 'DOOR', menu: 'II',
+  fire: 'FIRE', steady: 'STEADY', reload: 'RELOAD', swap: 'SWAP', interact: 'DOOR', grenade: 'NADE', gadget: 'GADGET', menu: 'II',
 };
+const ROUND: TouchButton[] = ['interact', 'grenade', 'gadget'];
 
 export class TouchControls {
-  /** True once the player has touched the screen; stays on until they use a mouse again. */
-  active: boolean;
-  /** Set by main.ts: only grab touches on the canvas while a match is on screen. */
+  /** On when the Touch controls setting is on. */
+  get active(): boolean { return settings.touchControls; }
+  /** Set by main.ts: only grab touches on the canvas while a match is on screen with no menu open. */
   enabled = false;
   onMenu: () => void = () => {};
 
   private w = 1;
   private buttons = new Map<TouchButton, Rect>();
   private held = new Map<number, TouchButton>(); // pointer id -> button it's holding
+  private taps = new Set<TouchButton>(); // pressed since the last read, so a very quick tap still counts
   private move: Stick = { pointer: null, baseX: 0, baseY: 0, x: 0, y: 0, restX: 0, restY: 0 };
   private aim: Stick = { pointer: null, baseX: 0, baseY: 0, x: 0, y: 0, restX: 0, restY: 0 };
 
   constructor(private canvas: HTMLCanvasElement) {
-    this.active = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0;
     canvas.addEventListener('pointerdown', (e) => this.down(e), { passive: false });
     canvas.addEventListener('pointermove', (e) => this.moveEvt(e), { passive: false });
     canvas.addEventListener('pointerup', (e) => this.up(e));
     canvas.addEventListener('pointercancel', (e) => this.up(e));
     canvas.addEventListener('lostpointercapture', (e) => this.up(e));
-    // A real mouse means keyboard + mouse play: hide the touch controls again.
-    window.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && e.movementX + e.movementY !== 0) this.active = false; });
     // Stop iOS from zooming/scrolling the page with pinches or swipes during a match.
     for (const type of ['touchstart', 'touchmove'] as const) {
-      canvas.addEventListener(type, (e) => { if (this.enabled) e.preventDefault(); }, { passive: false });
+      canvas.addEventListener(type, (e) => { if (this.enabled && this.active) e.preventDefault(); }, { passive: false });
     }
-    document.addEventListener('gesturestart', (e) => e.preventDefault());
-    document.addEventListener('dblclick', (e) => e.preventDefault());
+    document.addEventListener('gesturestart', (e) => { if (this.enabled && this.active) e.preventDefault(); });
   }
 
   /** Lays the buttons out for a screen of w x h CSS pixels. */
   layout(w: number, h: number): void {
     this.w = w;
-
     const small = Math.min(w, h) < 500; // phone
-    const pad = small ? 8 : 14;
-    const bh = small ? 54 : 70; // top-edge button height
-    const big = small ? 112 : 150, mid = small ? 88 : 116;
-    this.buttons.set('steady', { x: pad, y: pad, w: big, h: bh });
-    this.buttons.set('reload', { x: pad + big + 8, y: pad, w: mid, h: bh });
-    this.buttons.set('fire', { x: w - pad - big, y: pad, w: big, h: bh });
-    this.buttons.set('swap', { x: w - pad - big - 8 - mid, y: pad, w: mid, h: bh });
-    const door = small ? 64 : 80;
-    this.buttons.set('interact', { x: w - pad - door - (small ? 20 : 40), y: h * 0.42 - door / 2, w: door, h: door });
-    this.buttons.set('menu', { x: w / 2 - 26, y: pad, w: 52, h: 40 });
-    const stickY = h - (small ? 92 : 150);
-    this.move.restX = small ? 120 : 170; this.move.restY = stickY;
-    this.aim.restX = w - (small ? 120 : 170); this.aim.restY = stickY;
+    const pad = small ? 6 : 12;
+    const bw = small ? 100 : 140, bh = small ? 48 : 64; // top corner buttons (index fingers)
+    const sh = small ? 40 : 52; // the smaller button just below each one
+    this.buttons.set('steady', { x: pad, y: pad, w: bw, h: bh });
+    this.buttons.set('reload', { x: pad, y: pad + bh + 6, w: bw * 0.8, h: sh });
+    this.buttons.set('fire', { x: w - pad - bw, y: pad, w: bw, h: bh });
+    this.buttons.set('swap', { x: w - pad - bw * 0.8, y: pad + bh + 6, w: bw * 0.8, h: sh });
+    this.buttons.set('menu', { x: w / 2 - 28, y: 2, w: 56, h: 30 });
+    // Right thumb: a column of round buttons along the right edge, above the aim stick.
+    const d = small ? 50 : 66, gap = small ? 8 : 12;
+    const top = pad + bh + 6 + sh + (small ? 10 : 24);
+    ROUND.forEach((b, i) => this.buttons.set(b, { x: w - pad - d - (small ? 6 : 20), y: top + i * (d + gap), w: d, h: d }));
+    const stickY = h - (small ? 86 : 150);
+    this.move.restX = small ? 110 : 170; this.move.restY = stickY;
+    this.aim.restX = w - (small ? 170 : 260); this.aim.restY = stickY;
   }
 
-  /** Space reserved at the top-left and top-right corners, so the HUD can avoid them. */
+  /** Bottom of the buttons in the top corners, so the HUD can sit below them. */
   get topBarBottom(): number {
-    const r = this.buttons.get('fire');
+    const r = this.buttons.get('swap');
     return r ? r.y + r.h : 0;
   }
 
+  /** Left edge of the right-thumb buttons, so right-aligned HUD text can stay clear of them. */
+  get rightColumnLeft(): number {
+    const r = this.buttons.get('interact');
+    return r ? r.x : this.w;
+  }
+
+  /** Held right now, or tapped since the last time this was asked (so quick taps aren't lost). */
   isHeld(b: TouchButton): boolean {
+    if (this.taps.delete(b)) return true;
+    for (const v of this.held.values()) if (v === b) return true;
+    return false;
+  }
+
+  private showing(b: TouchButton): boolean {
     for (const v of this.held.values()) if (v === b) return true;
     return false;
   }
@@ -113,9 +128,7 @@ export class TouchControls {
   }
 
   private down(e: PointerEvent): void {
-    if (e.pointerType === 'mouse') return;
-    this.active = true;
-    if (!this.enabled) return;
+    if (e.pointerType === 'mouse' || !this.enabled || !this.active) return;
     e.preventDefault(); // no emulated mouse clicks, no text selection
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* not supported */ }
     const p = this.pos(e);
@@ -124,6 +137,7 @@ export class TouchControls {
       if (p.x >= r.x - 6 && p.x <= r.x + r.w + 6 && p.y >= r.y - 6 && p.y <= r.y + r.h + 6) {
         if (name === 'menu') { this.onMenu(); return; }
         this.held.set(e.pointerId, name);
+        this.taps.add(name);
         return;
       }
     }
@@ -135,7 +149,7 @@ export class TouchControls {
   }
 
   private moveEvt(e: PointerEvent): void {
-    if (e.pointerType === 'mouse' || !this.enabled) return;
+    if (e.pointerType === 'mouse' || !this.enabled || !this.active) return;
     e.preventDefault();
     const p = this.pos(e);
     for (const s of [this.move, this.aim]) {
@@ -158,6 +172,7 @@ export class TouchControls {
   /** Lets go of everything, e.g. when the pause menu opens or the match ends. */
   release(): void {
     this.held.clear();
+    this.taps.clear();
     this.move.pointer = null;
     this.aim.pointer = null;
   }
@@ -170,16 +185,16 @@ export class TouchControls {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const [name, r] of this.buttons) {
-      const on = this.isHeld(name);
+      const on = this.showing(name);
       const accent = name === 'fire' ? '255,120,80' : name === 'steady' ? '110,170,255' : '255,255,255';
       ctx.fillStyle = on ? `rgba(${accent},0.45)` : 'rgba(20,22,26,0.45)';
       ctx.strokeStyle = `rgba(${accent},${on ? 0.95 : 0.55})`;
       ctx.lineWidth = 2;
-      roundRect(ctx, r, name === 'interact' ? r.w / 2 : 12);
+      roundRect(ctx, r, ROUND.includes(name) ? r.w / 2 : 12);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = `rgba(255,255,255,${on ? 1 : 0.85})`;
-      ctx.font = `600 ${name === 'menu' ? 16 : Math.min(18, r.h * 0.3)}px system-ui, sans-serif`;
+      ctx.font = `600 ${name === 'menu' ? 15 : ROUND.includes(name) ? Math.min(13, r.w * 0.22) : Math.min(17, r.h * 0.32)}px system-ui, sans-serif`;
       ctx.fillText(LABELS[name], r.x + r.w / 2, r.y + r.h / 2 + 1);
     }
     ctx.restore();

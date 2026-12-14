@@ -8,67 +8,78 @@
     <title>Floorplan</title>
     <meta name="claude:search" content="Floorplan, a slow top-down shooter prototype played online in the browser. Players create a lobby with a 2-digit code that friends enter to join; up to four players, two teams, clear a small two-room building with doors and cover, using vision cones that walls block and guns that kill in one or two hits. Drawn in a grounded style: a concrete yard, a wooden-floored building, crates, counters and top-down operators in helmets." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2326282b'/%3E%3Ccircle cx='5' cy='11' r='2' fill='%234d8cff'/%3E%3Ccircle cx='11' cy='5' r='2' fill='%23ff8c33'/%3E%3C/svg%3E" />
-    <style>
-      html, body { margin: 0; height: 100%; background: #141416; overflow: hidden; overscroll-behavior: none; touch-action: manipulation; -webkit-text-size-adjust: 100%; }
-      canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-      .screen {
-        position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
-        background: radial-gradient(circle at 50% 40%, #2a2d31, #121214 70%);
-        color: #eef0f2; font: 16px/1.5 system-ui, sans-serif; text-align: center;
-      }
-      .screen[hidden] { display: none; }
-      .screen.dim { background: rgba(10, 10, 12, 0.75); }
-      .screen h1 { margin: 0; font-size: 44px; letter-spacing: 0.02em; }
-      .screen h2 { margin: 0; font-size: 22px; }
-      .screen p { margin: 0; color: #a9adb3; max-width: 34em; }
-      .row { display: flex; gap: 8px; justify-content: center; align-items: center; }
-      .screen input, .screen button { font: inherit; font-size: 16px; border-radius: 8px; padding: 10px 14px; min-height: 44px; }
-      .screen input { border: 1px solid #555a61; background: #1c1e21; color: inherit; width: 14em; }
-      .screen button { border: 0; background: #4d8cff; color: #fff; font-weight: 600; cursor: pointer; }
-      .screen button.quiet { background: #33363b; }
-      .screen button:disabled { background: #33363b; color: #7d8187; cursor: default; }
-      .screen input:focus-visible, .screen button:focus-visible { outline: 2px solid #ff8c33; outline-offset: 2px; }
-      #code-input { width: 4.5em; text-align: center; letter-spacing: 0.2em; }
-      .or { color: #6f747a !important; font-size: 14px; }
-      .status { min-height: 1.5em; color: #ff8c33 !important; }
-      .code { font-size: 72px; font-weight: 700; line-height: 1; letter-spacing: 0.08em; color: #fff; }
-      .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 6px 0; }
-      .team { background: #1c1e21; border-radius: 10px; padding: 12px 18px; min-width: 12em; text-align: left; }
-      .team h3 { margin: 0 0 6px; font-size: 16px; }
-      .team ul { margin: 0; padding: 0; list-style: none; min-height: 3.2em; }
-      .team li { color: #eef0f2; }
-      .team li.empty { color: #6f747a; }
-      .team-0 h3 { color: #4d8cff; }
-      .team-1 h3 { color: #ff8c33; }
-      #invite { font-size: 14px; }
-    </style>
+    <script>
+      try { if (JSON.parse(localStorage.getItem('floorplan-settings') || '{}').menuTheme === 'dark') document.documentElement.classList.add('theme-dark'); } catch (e) {}
+    </script>
   </head>
   <body>
     <canvas id="game" tabindex="0"></canvas>
-    <!-- Menu: pick a name, then create a lobby or join one with a friend's code -->
-    <form id="menu" class="screen">
-      <h1>Floorplan</h1>
-      <p>Slow, tactical 2v2 room clearing.</p>
-      <input id="name" maxlength="16" placeholder="Your name" autocomplete="nickname" autofocus />
-      <button type="button" id="create">Create lobby</button>
-      <p class="or">or join a friend's lobby</p>
-      <div class="row">
-        <input id="code-input" maxlength="2" inputmode="numeric" pattern="[0-9]*" placeholder="00" autocomplete="off" aria-label="Lobby code" />
-        <button type="submit" id="join">Join lobby</button>
-      </div>
-      <p class="status" id="menu-status"></p>
-    </form>
+    <!-- Home screen: Play (lobbies and training), Loadouts, Keybinds and Settings -->
+    <div id="menu" class="home">
+      <nav class="home-nav" aria-label="Home">
+        <h1>Floorplan</h1>
+        <p class="tagline">Slow, tactical 2v2 room clearing.</p>
+        <button type="button" data-tab="play" class="picked">Play</button>
+        <button type="button" data-tab="loadouts">Loadouts</button>
+        <button type="button" data-tab="settings">Settings</button>
+      </nav>
+      <main class="home-panel">
+        <!-- Play: pick a name, then create a lobby or join one with a friend's code -->
+        <form id="play-form" class="tab" data-tab="play">
+          <h2>Play</h2>
+          <label class="field">Your name
+            <input id="name" maxlength="16" placeholder="Player" autocomplete="nickname" autofocus />
+          </label>
+          <div class="play-cards">
+            <section class="card">
+              <h3>Host a match</h3>
+              <p>Make a lobby and send friends the code.</p>
+              <button type="button" id="create">Create lobby</button>
+            </section>
+            <section class="card">
+              <h3>Join a friend</h3>
+              <p>Type the 2-digit code they see.</p>
+              <div class="row">
+                <input id="code-input" maxlength="2" inputmode="numeric" pattern="[0-9]*" placeholder="00" autocomplete="off" aria-label="Lobby code" />
+                <button type="submit" id="join">Join</button>
+              </div>
+            </section>
+            <section class="card">
+              <h3>Training range</h3>
+              <p>Practise alone against bots.</p>
+              <button type="button" class="quiet" id="training">Start training</button>
+            </section>
+          </div>
+          <p class="kit">Taking: <span id="menu-kit"></span> <button type="button" class="link" id="menu-loadout">change</button></p>
+          <p class="status" id="menu-status"></p>
+        </form>
+        <section class="tab" data-tab="loadouts" hidden>
+          <h2>Preferred loadouts</h2>
+          <p class="note">Keep three. The one you pick on the left is what you take into every lobby. Click a gun or gadget to swap it.</p>
+          <div id="home-loadout"></div>
+        </section>
+        <section class="tab" data-tab="settings" hidden>
+          <h2>Settings</h2>
+          <div id="settings"></div>
+        </section>
+      </main>
+    </div>
 
     <!-- Lobby: shows the code, who's on which team, and lets the host start -->
     <div id="lobby" class="screen" hidden>
       <p>Lobby code</p>
       <div class="code" id="lobby-code">--</div>
       <p id="invite">Friends enter this code on the menu.</p>
+      <p class="slot-label">Game mode</p>
+      <div class="modes" id="modes"></div>
+      <p id="mode-blurb"></p>
       <div class="teams">
         <div class="team team-0"><h3>Blue</h3><ul id="team-0"></ul></div>
         <div class="team team-1"><h3>Orange</h3><ul id="team-1"></ul></div>
       </div>
+      <p class="kit" id="lobby-kit"></p>
       <div class="row">
+        <button type="button" class="quiet" id="lobby-loadout">Loadout</button>
         <button type="button" class="quiet" id="switch-team">Switch team</button>
         <button type="button" id="start">Start match</button>
         <button type="button" class="quiet" id="leave">Leave</button>
@@ -78,11 +89,44 @@
 
     <!-- In a match: Esc opens this -->
     <div id="pause" class="screen dim" hidden>
-      <h2>Lobby <span id="pause-code"></span></h2>
+      <h2 id="pause-title">Lobby <span id="pause-code"></span></h2>
+      <p class="kit" id="pause-kit"></p>
+      <p class="note" id="pause-note">Loadout changes take effect when you next spawn.</p>
+      <!-- Training range only: the same things the terminals do -->
+      <div id="training-panel" class="training-panel" hidden>
+        <div class="row">
+          <button type="button" data-action="armory">Fill armory</button>
+          <button type="button" data-action="house">Fill house</button>
+          <button type="button" class="quiet" data-action="newhouse">New random house</button>
+          <button type="button" class="quiet" data-action="clear">Clear enemies</button>
+        </div>
+        <div class="row">
+          <button type="button" class="quiet" data-action="mix" id="training-mix">Enemy mix</button>
+          <button type="button" class="quiet" data-action="difficulty" id="training-difficulty">Difficulty</button>
+        </div>
+      </div>
       <div class="row">
         <button type="button" id="resume">Keep playing</button>
+        <button type="button" class="quiet" id="pause-loadout">Loadout</button>
+        <button type="button" class="quiet" id="pause-settings">Settings</button>
+        <button type="button" class="quiet" id="end-match" hidden>End match (back to lobby)</button>
         <button type="button" class="quiet" id="quit">Leave match</button>
       </div>
+    </div>
+
+    <!-- Loadout: main gun, pistol, grenade, gadget. Opens from the menu, the lobby and the Esc menu -->
+    <div id="loadout-screen" class="screen" hidden>
+      <h2>Loadout</h2>
+      <p class="note">Saved in this browser. Changes during a match apply when you next spawn.</p>
+      <div id="loadout-picker"></div>
+      <button type="button" id="loadout-done">Done</button>
+    </div>
+
+    <!-- Keybinds or Settings over a match (from the Esc menu) -->
+    <div id="sheet" class="screen dim" hidden>
+      <h2 id="sheet-title"></h2>
+      <div id="sheet-body"></div>
+      <button type="button" id="sheet-done">Done</button>
     </div>
 
     <script type="module" src="/src/client/main.ts"></script>

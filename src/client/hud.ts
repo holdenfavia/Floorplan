@@ -1,0 +1,293 @@
+import { key } from './keybinds';
+import type { Game, Player } from '../sim/game';
+import { PLAYER } from '../sim/tuning';
+import { MODES } from '../sim/modes';
+import type { WeaponId } from '../sim/weapons';
+import type { GearId } from '../sim/gear';
+
+/** The bottom-centre HUD strip: health, rounds left in the magazine (or a reload/switch bar),
+ *  and both guns with the one in your hands highlighted.
+ *  Bottom corners and the top edge are left free for touch controls. */
+
+type Ctx = CanvasRenderingContext2D;
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const PANEL = 'rgba(12, 14, 18, 0.42)';
+const TEXT = 'rgba(255, 255, 255, 0.95)';
+const TEXT_DIM = 'rgba(255, 255, 255, 0.5)';
+const LOW = '#ffb340';
+const EMPTY = '#ff5a4f';
+
+
+export function drawWeaponHud(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): void {
+  if (!p.alive) return;
+  drawStrip(ctx, game, p, vw, vh);
+}
+
+/** One slim strip along the bottom centre. Health on the left, ammo in the middle,
+ *  both guns as small icons on the right. */
+function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): void {
+  const W = 590, H = 40;
+  // Shrink on narrow (phone) screens so the bottom corners stay free.
+  const s = Math.min(1, Math.max(0.6, (vw - 520) / (W + 20)));
+  const w = game.weapon(p);
+  const mag = p.ammo[p.weaponIndex];
+  ctx.save();
+  ctx.translate(vw / 2, vh - 14 - H * s);
+  ctx.scale(s, s);
+  ctx.shadowBlur = 0;
+  ctx.textBaseline = 'middle';
+  const left = -W / 2;
+  roundRect(ctx, left, 0, W, H, 6);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+
+  // Health: number + thin bar.
+  const hp = Math.max(0, Math.min(1, p.health / PLAYER.maxHealth));
+  ctx.textAlign = 'left';
+  ctx.font = `600 16px ${FONT}`;
+  ctx.fillStyle = hp > 0.25 ? TEXT : EMPTY;
+  ctx.fillText(String(Math.ceil(p.health)), left + 12, H / 2);
+  roundRect(ctx, left + 46, H / 2 - 2, 100, 4, 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  ctx.fill();
+  roundRect(ctx, left + 46, H / 2 - 2, 100 * hp, 4, 2);
+  ctx.fillStyle = hp > 0.5 ? TEXT : hp > 0.25 ? '#ffcf66' : EMPTY;
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.15)';
+  ctx.fillRect(left + 160, 8, 1, H - 16);
+  ctx.fillRect(left + 300, 8, 1, H - 16);
+
+  // Ammo in the middle, replaced by a progress bar while reloading or switching.
+  const mid = left + 230;
+  const busy = p.reloadLeft > 0 ? { t: w.reloadStyle === 'shells' ? `LOADING ${mag} / ${w.magazineSize}` : 'RELOAD', left: p.reloadLeft, total: Math.max(p.reloadTotal, 0.01) }
+    : p.equipLeft > 0 ? { t: 'SWITCH', left: p.equipLeft, total: w.equipTime } : null;
+  if (busy) {
+    ctx.textAlign = 'center';
+    ctx.font = `600 11px ${FONT}`;
+    ctx.fillStyle = TEXT;
+    ctx.fillText(busy.t, mid, H / 2 - 7);
+    roundRect(ctx, mid - 50, H / 2 + 5, 100, 3, 1.5);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fill();
+    roundRect(ctx, mid - 50, H / 2 + 5, 100 * (1 - Math.max(0, busy.left) / busy.total), 3, 1.5);
+    ctx.fillStyle = TEXT;
+    ctx.fill();
+  } else {
+    ctx.textAlign = 'right';
+    ctx.font = `600 24px ${FONT}`;
+    ctx.fillStyle = mag === 0 ? EMPTY : mag <= lowAmmo(w.magazineSize) ? LOW : TEXT;
+    ctx.fillText(String(mag), mid - 4, H / 2 + 1);
+    ctx.textAlign = 'left';
+    ctx.font = `500 14px ${FONT}`;
+    ctx.fillStyle = TEXT_DIM;
+    ctx.fillText(`/ ${w.magazineSize}`, mid + 2, H / 2 + 3);
+    if (mag === 0) {
+      ctx.textAlign = 'center';
+      ctx.font = `600 11px ${FONT}`;
+      ctx.fillStyle = EMPTY;
+      ctx.fillText('RELOAD (R)', mid, -10);
+    }
+  }
+
+  // Both guns, active one bright with a dot underneath.
+  p.loadout.forEach((id, i) => {
+    const x = left + 310 + i * 72;
+    const active = i === p.weaponIndex;
+    ctx.globalAlpha = active ? 1 : 0.35;
+    drawGunIcon(ctx, id, x, 8, 62, 18);
+    if (active) { ctx.fillStyle = TEXT; ctx.beginPath(); ctx.arc(x + 31, H - 6, 2, 0, Math.PI * 2); ctx.fill(); }
+    ctx.globalAlpha = 1;
+  });
+
+  // Grenade and gadget: icon, how many are left, and the key that uses them (not in modes without gear).
+  if (MODES[game.mode].gear) {
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    ctx.fillRect(left + 456, 8, 1, H - 16);
+  }
+  if (MODES[game.mode].gear) p.gear.forEach((id, i) => {
+    const x = left + 466 + i * 62;
+    const left_ = p.gearLeft[i] ?? 0;
+    ctx.globalAlpha = left_ > 0 ? 1 : 0.3;
+    drawGearIcon(ctx, id, x, 10, 22, 20);
+    ctx.textAlign = 'left';
+    ctx.font = `600 14px ${FONT}`;
+    ctx.fillStyle = TEXT;
+    ctx.fillText(`${left_}`, x + 27, H / 2 + 1);
+    ctx.font = `600 9px ${FONT}`;
+    ctx.fillStyle = TEXT_DIM;
+    ctx.fillText(key(i === 0 ? 'grenade' : 'gadget', true), x + 40, H / 2 + 1);
+    ctx.globalAlpha = 1;
+  });
+  ctx.restore();
+}
+
+/** Small silhouettes for the grenade and gadget slots, in a 22 x 20 box. */
+export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: number, h: number, color = TEXT, cut = 'rgba(12,14,18,0.8)'): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(w / 22, h / 20);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  if (id === 'frag') {
+    ctx.ellipse(10, 12, 6.5, 7.5, 0, 0, Math.PI * 2);
+    ctx.rect(7, 2, 6, 3);
+    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(13, 4); ctx.lineTo(18, 8); ctx.stroke(); // spoon
+  } else if (id === 'flash' || id === 'smoke') {
+    ctx.rect(5, 4, 12, 16);
+    ctx.rect(8, 1, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = cut;
+    if (id === 'flash') { for (const yy of [8, 12, 16]) ctx.fillRect(5, yy, 12, 1.2); }
+    else ctx.fillRect(5, 10, 12, 3);
+  } else if (id === 'breach') {
+    ctx.rect(3, 5, 16, 11);
+    ctx.fill();
+    ctx.fillStyle = cut;
+    ctx.fillRect(6, 8, 6, 4);
+    ctx.beginPath(); ctx.moveTo(15, 5); ctx.quadraticCurveTo(18, 0, 21, 2); ctx.stroke(); // wire
+  } else if (id === 'sensor') {
+    ctx.arc(11, 11, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath(); ctx.arc(11, 11, 10, -2.4, -0.7); ctx.stroke();
+  } else if (id === 'doorcam') {
+    ctx.rect(4, 6, 14, 10);
+    ctx.fill();
+    ctx.fillStyle = cut;
+    ctx.beginPath(); ctx.arc(11, 11, 3, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'barricade') {
+    ctx.rect(2, 4, 18, 4);
+    ctx.rect(2, 13, 18, 4);
+    ctx.rect(5, 1, 3, 19);
+    ctx.rect(14, 1, 3, 19);
+    ctx.fill();
+  } else if (id === 'alarm') {
+    ctx.rect(6, 8, 10, 7);
+    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, 11.5); ctx.lineTo(22, 11.5); ctx.stroke();
+    ctx.beginPath(); ctx.arc(11, 6, 5, -2.6, -0.5); ctx.stroke();
+  } else {
+    ctx.rect(3, 7, 12, 9);
+    ctx.rect(15, 10, 6, 2.5);
+    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(17, 6); ctx.lineTo(20, 3); ctx.moveTo(18, 8); ctx.lineTo(22, 7); ctx.stroke(); // "bang" lines
+  }
+  ctx.restore();
+}
+
+function lowAmmo(magazine: number): number {
+  return Math.max(1, Math.floor(magazine / 4));
+}
+
+/** How to sketch each of the other guns side-on in a 100 x 26 box. */
+interface IconSpec {
+  from: number; to: number; // receiver/body, left to right
+  barrel: number; // barrel end
+  stock?: boolean;
+  mag?: 'straight' | 'curved' | 'box' | 'tube';
+  magX?: number;
+  scope?: boolean;
+  dot?: boolean; // small red-dot sight
+  pump?: boolean;
+  double?: boolean; // two barrels stacked
+  pistol?: boolean; // handgun shape, centred
+  cylinder?: boolean;
+}
+
+const ICONS: Partial<Record<WeaponId, IconSpec>> = {
+  smg: { from: 18, to: 62, barrel: 78, stock: true, mag: 'straight', magX: 46, dot: true },
+  pdw: { from: 10, to: 70, barrel: 80, mag: 'straight', magX: 18, dot: true },
+  rifle: { from: 22, to: 70, barrel: 94, stock: true, mag: 'curved', magX: 44, dot: true },
+  lmg: { from: 20, to: 72, barrel: 100, stock: true, mag: 'box', magX: 40 },
+  dmr: { from: 22, to: 72, barrel: 98, stock: true, mag: 'straight', magX: 46, scope: true },
+  shotgun: { from: 20, to: 50, barrel: 98, stock: true, mag: 'tube', pump: true },
+  slug: { from: 20, to: 50, barrel: 98, stock: true, mag: 'tube', pump: true, scope: true },
+  doublebarrel: { from: 22, to: 46, barrel: 96, stock: true, double: true },
+  spas12: { from: 20, to: 54, barrel: 96, stock: true, mag: 'tube', pump: true, dot: true },
+  pistol: { from: 30, to: 70, barrel: 70, pistol: true },
+  revolver: { from: 30, to: 78, barrel: 78, pistol: true, cylinder: true },
+  machinepistol: { from: 30, to: 70, barrel: 72, pistol: true, mag: 'straight', magX: 36 },
+};
+
+function drawSpecIcon(ctx: Ctx, g: IconSpec): void {
+  ctx.beginPath();
+  if (g.pistol) {
+    ctx.rect(g.from, 8, g.to - g.from, 6); // slide
+    ctx.moveTo(g.from + 2, 14); ctx.lineTo(g.from + 12, 14); ctx.lineTo(g.from + 9, 24); ctx.lineTo(g.from, 24); ctx.closePath(); // grip
+    if (g.cylinder) ctx.rect(g.from + 10, 6, 14, 10);
+    if (g.mag) ctx.rect(g.from + 2, 24, 7, 2);
+    ctx.fill();
+    return;
+  }
+  ctx.rect(g.from, 9, g.to - g.from, 7); // body
+  ctx.rect(g.to, g.double ? 8.5 : 10.5, g.barrel - g.to, g.double ? 3 : 2.5); // barrel
+  if (g.double) ctx.rect(g.to, 12.5, g.barrel - g.to, 3);
+  if (g.stock) { ctx.moveTo(g.from, 10); ctx.lineTo(0, 12); ctx.lineTo(0, 20); ctx.lineTo(g.from, 16); ctx.closePath(); }
+  ctx.moveTo(g.from + 8, 16); ctx.lineTo(g.from + 15, 16); ctx.lineTo(g.from + 12, 23); ctx.lineTo(g.from + 6, 23); ctx.closePath(); // grip
+  const mx = g.magX ?? g.to - 12;
+  if (g.mag === 'straight') ctx.rect(mx, 16, 6, 9);
+  if (g.mag === 'box') ctx.rect(mx, 16, 14, 8);
+  if (g.mag === 'curved') { ctx.moveTo(mx, 16); ctx.lineTo(mx + 7, 16); ctx.quadraticCurveTo(mx + 10, 21, mx + 13, 25); ctx.lineTo(mx + 7, 26); ctx.quadraticCurveTo(mx + 4, 21, mx, 16); ctx.closePath(); }
+  if (g.mag === 'tube') ctx.rect(g.to, 14, (g.barrel - g.to) * 0.75, 2.5);
+  if (g.pump) ctx.rect(g.to + 6, 13, 18, 5);
+  if (g.scope) { ctx.rect(g.from + 8, 3, 24, 4); ctx.rect(g.from + 14, 7, 3, 2); ctx.rect(g.from + 24, 7, 3, 2); }
+  if (g.dot) ctx.rect(g.from + 14, 5, 8, 4);
+  ctx.fill();
+}
+
+/** Side-on gun silhouettes for the slots, drawn from simple shapes. */
+export function drawGunIcon(ctx: Ctx, weapon: WeaponId, x: number, y: number, w: number, h: number, color = TEXT): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(w / 100, h / 26);
+  ctx.fillStyle = color;
+  const spec = ICONS[weapon];
+  if (spec) { drawSpecIcon(ctx, spec); ctx.restore(); return; }
+  ctx.beginPath();
+  if (weapon === 'marksman') {
+    // Marksman rifle: long barrel, thumbhole stock, scope, short box mag.
+    ctx.moveTo(0, 13); ctx.lineTo(4, 10); ctx.lineTo(22, 10); ctx.lineTo(30, 11);
+    ctx.lineTo(70, 11); ctx.lineTo(70, 12.5); ctx.lineTo(100, 12.5); ctx.lineTo(100, 14.5);
+    ctx.lineTo(62, 14.5); ctx.lineTo(62, 16); ctx.lineTo(44, 16); ctx.lineTo(40, 22);
+    ctx.lineTo(35, 22); ctx.lineTo(37, 16); ctx.lineTo(24, 16); ctx.lineTo(16, 20);
+    ctx.lineTo(2, 21); ctx.closePath();
+    ctx.fill();
+    ctx.beginPath(); // stock cut-out
+    ctx.moveTo(9, 14); ctx.lineTo(18, 14); ctx.lineTo(14, 17); ctx.lineTo(9, 17); ctx.closePath();
+    // scope
+    ctx.rect(32, 4, 26, 4);
+    ctx.rect(29, 3, 5, 6);
+    ctx.rect(56, 2.5, 6, 7);
+    ctx.rect(40, 8, 3, 3);
+    ctx.rect(50, 8, 3, 3);
+    // magazine
+    ctx.rect(47, 16, 7, 5);
+    ctx.fill('evenodd');
+  } else {
+    // Carbine: collapsible stock, short handguard, suppressor, curved mag, top rail.
+    ctx.moveTo(0, 9); ctx.lineTo(6, 9); ctx.lineTo(20, 11); ctx.lineTo(28, 9);
+    ctx.lineTo(70, 9); ctx.lineTo(70, 10.5); ctx.lineTo(80, 10.5); ctx.lineTo(80, 9);
+    ctx.lineTo(98, 9); ctx.lineTo(98, 15); ctx.lineTo(80, 15); ctx.lineTo(80, 13.5);
+    ctx.lineTo(70, 13.5); ctx.lineTo(70, 16); ctx.lineTo(44, 16); ctx.lineTo(40, 23);
+    ctx.lineTo(34, 23); ctx.lineTo(36, 16); ctx.lineTo(20, 16); ctx.lineTo(6, 19);
+    ctx.lineTo(0, 19); ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    // curved magazine
+    ctx.moveTo(47, 16); ctx.lineTo(54, 16); ctx.quadraticCurveTo(57, 21, 60, 25);
+    ctx.lineTo(54, 26); ctx.quadraticCurveTo(51, 21, 47, 16); ctx.closePath();
+    // rail and sight
+    ctx.rect(30, 7, 32, 2);
+    ctx.rect(36, 4, 8, 3);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
+}

@@ -74,8 +74,12 @@ The server goes to sleep when nobody is playing, so a small game like this costs
 | Reload | R | X / Square |
 | Switch gun | Q | Y / Triangle |
 | Open / close door | E | A / Cross |
+| Throw grenade | G | RB / R1 |
+| Use gadget | F | LB / L1 |
 
-**Phone and iPad (claw grip):** hold the device sideways with both hands. Thumbs: the left stick moves, the right stick aims (push it further to look further; let go and your aim stays put). Index fingers on the top edge: FIRE top right, STEADY top left, with SWAP and RELOAD next to them. DOOR sits by your right thumb. The II button at the top opens the menu. The touch controls appear as soon as you touch the screen during a match.
+These are the default keys. Change any of them on the home screen's **Keybinds** tab (or Esc → **Keybinds** during a match); they're saved in your browser.
+
+**Phone and iPad (claw grip):** turn on **Settings → Gameplay → Touch controls** (off by default). Hold the device sideways with both hands. Thumbs: the left stick moves, the right stick aims (push it further to look further; let go and your aim stays put). Index fingers in the top corners: FIRE (right) and STEADY (left), with SWAP and RELOAD just below them. DOOR, NADE and GADGET sit by your right thumb. The II button at the top opens the menu.
 
 Click the game once so it gets your keyboard. For a gamepad, press any button on it after the page loads so the browser notices it.
 
@@ -85,14 +89,57 @@ Click the game once so it gets your keyboard. For a gamepad, press any button on
 - When a whole team is down, the other team scores and a new round starts 3 seconds later. Dead players spectate and can see everyone.
 - If you join between rounds, you spawn at the start of the next round.
 
+## Training range (play alone)
+
+Click **Training range** on the menu. You start on a concrete plaza between three areas:
+
+- **Firing range** (west): five lanes of paper targets at 10, 20 and 30 m, plus one that walks side to side. They pop back up 2 seconds after you drop them.
+- **Armory** (north east): a hand-made building with a garage, a gun cage you can see into through the mesh, a vault, a long corridor, a lobby, a briefing room and an office.
+- **House** (south east): a big random house, about 10 rooms. **New random house** builds a different one.
+
+Walk up to a **green terminal** and press **E** (or use the buttons in the **Esc** menu) to fill a building with enemies, clear them,
+or change the settings. A clock runs until the building is clear, and your best time is kept.
+
+| Enemy | Moves? | What it does |
+|---|---|---|
+| Paper target | no | Range only. Never shoots. |
+| Guard | no | Holds an angle on a door, scanning a little. Shoots when it sees you. |
+| Patrol | yes | Walks a route (e.g. the armory corridor). Stops and shoots when it sees you. |
+| Hunter | yes | Wanders near its spot; hears your shots and comes looking, opening doors. |
+
+**Enemy mix**: *Still only* (all guards), *Mixed* (guards, patrols and a few hunters) or *Moving only*.
+**Difficulty** changes how fast they react, turn and aim (tuning in `BOT_LEVELS` in `src/sim/training.ts`).
+Loadout changes in training apply right away, and grenades refill each time you fill a building.
+
+## Game modes
+
+The host picks a mode in the lobby (and can end a match from the Esc menu to go back and pick another).
+
+- **Elimination**: one life each, last team standing wins the round. Plays forever.
+- **Search and Destroy**: one life per round, first to 4 round wins. You start with $1000 and earn money each round (win, loss, kills); your loadout is bought at the start of each round, and survivors keep their guns.
+- **Bomb Defuse**: attackers hold E inside site A or B for 3s to plant; the bomb goes off after 40s unless a defender holds E on it for 5s. Sides swap every round. First to 4.
+- **Hostage Rescue**: attackers press E next to the hostage to lead them, then walk them to the WAY OUT circle. Sides swap every round. First to 4.
+- **Gun Game**: every kill moves you to the next of the 14 guns. A kill with the last gun wins. Respawns on.
+- **One in the Chamber**: a pistol with one bullet that always kills; a kill gives you another. Out of bullets, left click knifes. 3 lives each.
+- **Last Stand** (co-op): everyone starts in the house and holds it against waves of bots (the training range bots, in `src/sim/bots.ts`) coming in from the yard. Each wave has more bots, better guns and sharper aim. Clear a wave and everyone gets back up. If you're all down at once, you're overrun and it starts again from wave 1.
+
+In Bomb Defuse and Hostage Rescue attackers and defenders get different gadgets: attackers pick from the breaching charge, decoy and **door camera** (slide it under a door to mark enemies on the other side for 8s); defenders pick from the motion sensor, **barricade** (boards up a door so only a breaching charge gets through) and **trip alarm** (marks enemies who walk past it).
+
+All mode tuning (round times, money, prices, the Gun Game ladder) is in `src/sim/modes.ts`.
+
 ## How the combat works
 
 - **Slow movement.** You walk at a deliberate pace, slower still while steadying your aim. Your gun has a maximum turn speed, so you can't snap 180° instantly.
 - **Vision.** You only see inside your vision cone (plus a small circle right around you). Walls, crates and closed doors block vision. Enemies you can't see aren't shown (the server doesn't even send them). Gunfire tracers are always visible, so shooting gives away your position.
 - **Accuracy settles.** Moving, turning and shooting make you unsteady; stand still for a moment and your aim settles. The circle at your crosshair shows where your next bullet can land.
 - **Lethal guns.** Everyone has 100 health.
-  - **Carbine**: 55 damage (two hits), 8 rounds, 2 s reload.
-  - **Marksman rifle**: 100 damage (one hit), 4 rounds, 3 s reload, very inaccurate on the move.
+  - **Loadout**: pick a main gun, a pistol, a grenade and a gadget on the Loadout screen. Open it from the home screen's **Loadouts** tab, the lobby or the Esc menu. You can keep three preferred loadouts; the one you pick is what you take into every lobby. They're saved in your browser; during a match it applies when you next spawn. Q swaps guns.
+  - **Main guns**: Carbine, Marksman rifle, SMG, Burst PDW, Assault rifle, LMG, DMR, Pump shotgun, Slug shotgun, Double barrel, SPAS-12.
+  - **Pistols**: Service pistol, Revolver, Machine pistol.
+  - Every gun's numbers (damage, magazine, reload, accuracy, recoil, pellets, bursts, how much it slows you) are in `src/sim/weapons.ts`.
+- **Grenades** (G, thrown to your crosshair, they bounce off walls and fly over low cover and windows): **Frag** explodes after 2.5s (walls stop the blast, it hurts teammates too). **Flashbang** blinds anyone who can see it; look away to shrug it off. **Smoke** makes a cloud nobody can see through for 14s (bullets still go through).
+- **Gadgets** (F): **Breaching charge** sticks to the door or inside wall you're next to and after 2.5s blows the door off or a walk-through hole in the wall, hurting and stunning whoever is behind it (inside walls are paler drywall; outside brick walls can't be breached). **Motion sensor** marks enemies near it for your team every 1.5s (enemies can shoot it). **Decoy** fakes bursts of gunfire for 8s.
+- Grenade and gadget numbers are in `src/sim/gear.ts`.
 - **Recoil** kicks your aim sideways each shot and recovers over a fraction of a second.
 - **Cover.** Grey walls, brown crates and doors block everything. Green counters are **low cover**: they block movement but you can see and shoot over them.
 
@@ -104,7 +151,8 @@ Open the folder in a code editor (VS Code is free: https://code.visualstudio.com
 - **Player speed, turn speed, vision**: `src/sim/tuning.ts`.
 - **Random houses**: `src/sim/housegen.ts`. The server makes a new house from a random number (the seed) every round and prints the seed. Room sizes, the furniture each room gets (`ROOM_ITEMS`) and the yard are all in there. Windows block walking but not seeing or shooting; tall furniture blocks seeing, low furniture doesn't.
 - **The old hand-made test map**: `src/sim/map.ts` (also where the map format is described).
-- **Controls**: `src/client/input.ts`.
+- **Controls**: `src/client/input.ts`; default keys in `src/client/keybinds.ts`.
+- **Home screen** (Play, Loadouts, Keybinds, Settings): `index.html`, `src/client/home.ts`, settings in `src/client/settings.ts`.
 
 ## Project layout
 
@@ -114,12 +162,14 @@ src/sim/                The game rules, shared by the server and the browser. No
   game.ts               Movement, shooting, health, doors, rounds, line of sight, what each player may see
   protocol.ts           The messages the browser and server send each other
   housegen.ts           Random house generator (rooms, hallway, doors, windows, furniture, yard, spawns)
+  trainingmap.ts        The training range map: firing range, hand-made armory, big random house, terminals
+  training.ts           Training mode: enemy bots (guard, patrol, hunter, target), their path finding, terminals
   weapons.ts tuning.ts map.ts geometry.ts types.ts
 src/client/             The browser side
   main.ts               Connects, sends your input, smooths movement, camera
   net.ts                The WebSocket connection
   input.ts              Keyboard / mouse / gamepad / touch -> InputState
-  touch.ts              On-screen claw-grip controls for phones and tablets
+  touch.ts              On-screen claw-grip controls for phones and tablets (Settings toggle)
   render.ts             Drawing: map, players, fog of war, HUD, scoreboard
 server/index.ts         The game server: runs the match 60 times a second, sends each player 30 updates a second
 Dockerfile, fly.toml    How Fly.io builds and runs it

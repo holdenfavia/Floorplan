@@ -16,12 +16,23 @@ import { Game, snapshotFor } from '../src/sim/game';
 import { generateHouse, randomSeed } from '../src/sim/housegen';
 import type { MapDef } from '../src/sim/map';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
+import { Training } from '../src/sim/training';
+import { LastStand } from '../src/sim/laststand';
+import type { TrainingAction } from '../src/sim/trainingmap';
 import { emptyInput, type InputState } from '../src/sim/types';
+import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
+import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
+import { cleanMode, DEFAULT_MODE, MODES, type ModeId } from '../src/sim/modes';
+import { CUSHION } from '../src/sim/tuning';
+import { newSpectateState, updateSpectate, type SpectateState } from '../src/sim/spectate';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const TICK = 1 / 60; // simulation steps per second: 60
 const SEND_EVERY = 2; // send state every 2nd tick: 30 updates per second
 const MAX_QUEUED_INPUTS = 6;
+/** Inputs wait in a little queue so uneven network timing doesn't make you stutter. If the queue
+ *  never empties for a while, it's only adding delay, so we trim it back down to one. */
+const QUEUE_CHECK_TICKS = 30;
 const DIST = join(process.cwd(), 'dist');
 
 const MAX_PER_TEAM = 2;
@@ -33,10 +44,18 @@ interface Client {
   memberId: number; // this browser's id in its lobby
   name: string;
   team: number;
+  loadout: Loadout; // the guns this player picked
+  gear: Gear; // their grenade and gadget
+  roles: RoleGadgets; // their gadgets for attacking and defending
+  cushion: number; // movement cushion, 0 snappy .. 100 fluid
   lobby: Lobby | null;
   playerId: number | null; // the player this browser controls, once the match has started
   inputs: InputState[]; // inputs waiting to be used, one per tick
   last: InputState; // reused when no new input arrived in time
+  ack: number; // seq of the last input used, sent back in snapshots
+  minQueue: number; // smallest queue length seen since the last check
+  queueTicks: number;
+  spectate: SpectateState; // dead: which teammate this player is watching
 }
 
 /** A group of friends who share a 2-digit code. Each lobby runs its own match. */
@@ -45,8 +64,12 @@ interface Lobby {
   members: Client[];
   host: Client;
   game: Game | null; // null until the host starts the match
+  mode: ModeId; // the game mode the host picked
   sentMap: MapDef | null; // the house every player in the match has been sent
+  training: Training | null; // set for a solo training range "lobby" (nobody else can join it)
 }
+
+const TRAINING_ACTIONS: TrainingAction[] = ['armory', 'house', 'newhouse', 'clear', 'mix', 'difficulty'];
 
 /** Every round is played in a new, randomly generated house. */
 function newHouse(): MapDef {
@@ -92,7 +115,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 
 wss.on('connection', (ws) => {
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, lobby: null, playerId: null, inputs: [], last: emptyInput(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(), ack: 0, minQueue: Infinity, queueTicks: 0, spectate: newSpectateState(),
   };
 
   ws.on('message', (data) => {
@@ -106,24 +129,45 @@ wss.on('connection', (ws) => {
       const code = freeCode();
       if (!code) { send(ws, { t: 'error', message: 'Every lobby code is in use right now. Try again in a minute.' }); return; }
       client.name = cleanName(msg.name);
-      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null };
+      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, training: null };
       lobbies.set(code, lobby);
       addToLobby(client, lobby);
       console.log(`${client.name} created lobby ${code} (${lobbies.size} lobbies)`);
     } else if (msg.t === 'join' && !client.lobby) {
       const code = String(msg.code ?? '').trim();
       const lobby = lobbies.get(code);
-      if (!lobby) { send(ws, { t: 'error', message: `No lobby with code ${code || '??'}. Check the code with your friend.` }); return; }
+      if (!lobby || lobby.training) { send(ws, { t: 'error', message: `No lobby with code ${code || '??'}. Check the code with your friend.` }); return; }
       if (lobby.members.length >= MAX_LOBBY) { send(ws, { t: 'error', message: `Lobby ${code} is full (2 vs 2).` }); return; }
       client.name = cleanName(msg.name);
       addToLobby(client, lobby);
       console.log(`${client.name} joined lobby ${code}`);
-    } else if (msg.t === 'team' && client.lobby && !client.lobby.game) {
+    } else if (msg.t === 'team' && client.lobby && !client.lobby.game && !MODES[client.lobby.mode].coop) {
       const team = msg.team === 1 ? 1 : 0;
       if (teamCount(client.lobby, team) < MAX_PER_TEAM) client.team = team;
       sendLobby(client.lobby);
+    } else if (msg.t === 'loadout') {
+      client.loadout = cleanLoadout(msg.loadout?.[0], msg.loadout?.[1]);
+      if (msg.gear) client.gear = cleanGear(msg.gear[0], msg.gear[1]);
+      if (msg.roles) client.roles = cleanRoleGadgets(msg.roles[0], msg.roles[1]);
+      if (client.lobby?.game && client.playerId !== null) client.lobby.game.setLoadout(client.playerId, client.loadout, client.gear, client.roles);
+      if (client.lobby) sendLobby(client.lobby);
+    } else if (msg.t === 'cushion') {
+      const c = Number(msg.cushion);
+      client.cushion = Number.isFinite(c) ? Math.min(100, Math.max(0, Math.round(c))) : CUSHION.default;
+      if (client.lobby?.game && client.playerId !== null) client.lobby.game.setCushion(client.playerId, client.cushion);
     } else if (msg.t === 'start' && client.lobby && client.lobby.host === client && !client.lobby.game) {
       startMatch(client.lobby);
+    } else if (msg.t === 'mode' && client.lobby && client.lobby.host === client && !client.lobby.game) {
+      client.lobby.mode = cleanMode(msg.mode);
+      if (MODES[client.lobby.mode].coop) for (const m of client.lobby.members) m.team = 0; // co-op: everyone together
+      sendLobby(client.lobby);
+    } else if (msg.t === 'end' && client.lobby && client.lobby.host === client && client.lobby.game) {
+      endMatch(client.lobby);
+    } else if (msg.t === 'training' && !client.lobby) {
+      client.name = cleanName(msg.name);
+      startTraining(client);
+    } else if (msg.t === 'training-action' && client.lobby?.training && TRAINING_ACTIONS.includes(msg.action)) {
+      client.lobby.training.action(msg.action);
     } else if (msg.t === 'leave' && client.lobby) {
       leaveLobby(client);
       send(ws, { t: 'left' });
@@ -150,7 +194,7 @@ function teamCount(lobby: Lobby, team: number): number {
 
 function addToLobby(client: Client, lobby: Lobby): void {
   client.lobby = lobby;
-  client.team = teamCount(lobby, 0) <= teamCount(lobby, 1) ? 0 : 1; // the smaller team
+  client.team = MODES[lobby.mode].coop ? 0 : teamCount(lobby, 0) <= teamCount(lobby, 1) ? 0 : 1; // the smaller team
   lobby.members.push(client);
   sendLobby(lobby);
   if (lobby.game) joinGame(client, lobby.game); // match already running: jump straight in
@@ -166,7 +210,7 @@ function leaveLobby(client: Client): void {
   client.inputs = [];
   if (lobby.members.length === 0) {
     lobbies.delete(lobby.code); // empty: the code is free again
-    console.log(`Lobby ${lobby.code} closed (${lobbies.size} lobbies)`);
+    console.log(`${lobby.training ? 'Training range' : 'Lobby'} ${lobby.code} closed (${lobbies.size} lobbies)`);
     return;
   }
   if (lobby.host === client) lobby.host = lobby.members[0];
@@ -174,45 +218,96 @@ function leaveLobby(client: Client): void {
 }
 
 function sendLobby(lobby: Lobby): void {
-  const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team }));
+  if (lobby.training) return; // no lobby screen in training
+  const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout, gear: m.gear, roles: m.roles }));
   for (const m of lobby.members) {
-    send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game });
+    send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode });
   }
 }
 
 function startMatch(lobby: Lobby): void {
-  const game = new Game(newHouse());
+  const game = new Game(newHouse(), lobby.mode);
   lobby.game = game;
-  lobby.sentMap = game.map;
+  lobby.sentMap = game.baseMap;
   for (const m of lobby.members) joinGame(m, game);
   game.resetMatch(); // everyone to their spawn, round 1
-  game.nextMap = newHouse; // from round 2 on, every round gets a new house
+  if (lobby.mode === 'laststand') new LastStand(game); // co-op against bots: one house for the whole game
+  else game.nextMap = newHouse; // from round 2 on, every round gets a new house
   sendLobby(lobby);
   console.log(`Lobby ${lobby.code} started a match with ${lobby.members.length} players`);
 }
 
+/** Host ended the match: everyone goes back to the lobby, where the host can pick another mode. */
+function endMatch(lobby: Lobby): void {
+  lobby.game = null;
+  lobby.sentMap = null;
+  for (const m of lobby.members) {
+    m.playerId = null;
+    m.inputs = [];
+    send(m.ws, { t: 'ended' });
+  }
+  sendLobby(lobby);
+  console.log(`Lobby ${lobby.code} ended its match`);
+}
+
+/** Training range: a private lobby with just you and the bots. Its code isn't a number, so nobody can join it. */
+function startTraining(client: Client): void {
+  const game = new Game();
+  const training = new Training(game);
+  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE };
+  lobbies.set(lobby.code, lobby);
+  client.lobby = lobby;
+  client.team = 0;
+  const p = game.addPlayer(client.name, 1, 0, client.loadout, client.gear)!;
+  client.playerId = p.id;
+  client.spectate = newSpectateState();
+  p.cushion = client.cushion;
+  client.inputs = [];
+  client.last = emptyInput(p.aim);
+  send(client.ws, { t: 'started', id: p.id, team: 0, training: true });
+  send(client.ws, { t: 'map', map: game.baseMap });
+  console.log(`${client.name} opened the training range (${lobbies.size} lobbies)`);
+}
+
 function joinGame(client: Client, game: Game): void {
-  const p = game.addPlayer(client.name, MAX_PER_TEAM, client.team) ?? game.addPlayer(client.name, MAX_PER_TEAM);
+  const perTeam = MODES[game.mode].coop ? MAX_LOBBY : MAX_PER_TEAM;
+  const p = game.addPlayer(client.name, perTeam, client.team, client.loadout, client.gear, client.roles)
+    ?? game.addPlayer(client.name, perTeam, undefined, client.loadout, client.gear, client.roles);
   if (!p) return;
   client.team = p.team;
   client.playerId = p.id;
+  client.spectate = newSpectateState();
+  p.cushion = client.cushion;
   client.inputs = [];
   client.last = emptyInput(p.aim);
   send(client.ws, { t: 'started', id: p.id, team: p.team });
-  send(client.ws, { t: 'map', map: game.map });
+  send(client.ws, { t: 'map', map: game.baseMap });
 }
 
 function queueInput(client: Client, input: InputState): void {
   client.inputs.push(input);
-  if (client.inputs.length > MAX_QUEUED_INPUTS) {
-    // Falling behind: drop the oldest input but keep any button presses it had.
-    const dropped = client.inputs.shift()!;
-    const next = client.inputs[0];
-    next.firePressed ||= dropped.firePressed;
-    next.reloadPressed ||= dropped.reloadPressed;
-    next.swapPressed ||= dropped.swapPressed;
-    next.interactPressed ||= dropped.interactPressed;
-  }
+  if (client.inputs.length > MAX_QUEUED_INPUTS) dropOldestInput(client);
+}
+
+/** Falling behind: drop the oldest input but keep any button presses it had. */
+function dropOldestInput(client: Client): void {
+  const dropped = client.inputs.shift()!;
+  const next = client.inputs[0];
+  next.firePressed ||= dropped.firePressed;
+  next.reloadPressed ||= dropped.reloadPressed;
+  next.steadyPressed ||= dropped.steadyPressed;
+  next.swapPressed ||= dropped.swapPressed;
+  next.interactPressed ||= dropped.interactPressed;
+  next.grenadePressed ||= dropped.grenadePressed;
+  next.gadgetPressed ||= dropped.gadgetPressed;
+}
+
+function trimInputQueue(c: Client): void {
+  c.minQueue = Math.min(c.minQueue, c.inputs.length);
+  if (++c.queueTicks < QUEUE_CHECK_TICKS) return;
+  for (let extra = c.minQueue - 1; extra > 0 && c.inputs.length > 1; extra--) dropOldestInput(c);
+  c.minQueue = Infinity;
+  c.queueTicks = 0;
 }
 
 // --- The game loop ---------------------------------------------------------------
@@ -234,19 +329,28 @@ setInterval(() => {
       const inputs = new Map<number, InputState>();
       for (const c of lobby.members) {
         if (c.playerId === null) continue;
+        trimInputQueue(c);
         const next = c.inputs.shift();
-        if (next) c.last = next;
-        else c.last = { ...c.last, firePressed: false, reloadPressed: false, swapPressed: false, interactPressed: false };
+        if (next) { c.last = next; if (typeof next.seq === 'number') c.ack = next.seq; }
+        else c.last = { ...c.last, firePressed: false, steadyPressed: false, reloadPressed: false, swapPressed: false, interactPressed: false, grenadePressed: false, gadgetPressed: false };
         inputs.set(c.playerId, next ?? c.last);
       }
       game.step(inputs, TICK);
-      if (game.map !== lobby.sentMap) {
+      // Dead players click (or tap) to watch the next living teammate, right click for the previous one.
+      for (const c of lobby.members) {
+        const p = c.playerId === null ? undefined : game.players.find((q) => q.id === c.playerId);
+        if (!p) continue;
+        const input = inputs.get(p.id);
+        updateSpectate(game, p, c.spectate, input?.firePressed ? 1 : input?.steadyPressed ? -1 : 0);
+      }
+      if (game.baseMap !== lobby.sentMap) {
         // A new round started in a new house: everyone needs it before the next snapshot.
-        lobby.sentMap = game.map;
-        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { t: 'map', map: game.map });
+        lobby.sentMap = game.baseMap;
+        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { t: 'map', map: game.baseMap });
       }
       if (sendNow) {
-        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, snapshotFor(game, c.playerId));
+        const training = lobby.training?.view();
+        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { ...snapshotFor(game, c.playerId, c.spectate.watching), training, ack: c.ack });
       }
     }
   }

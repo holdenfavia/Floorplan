@@ -1,6 +1,11 @@
+import { drawGunTop } from './gunart';
+import { key } from './keybinds';
 import type { Door, Player, Tracer } from '../sim/game';
-import type { Block, MapDef } from '../sim/map';
+import type { Rect } from '../sim/types';
+import type { Block, Ground, Label, MapDef } from '../sim/map';
+import type { StationView } from '../sim/training';
 import { PLAYER } from '../sim/tuning';
+import { WEAPONS, type WeaponId } from '../sim/weapons';
 
 /** All of the game's art, drawn with code (no image files). The look is "grounded tactical":
  *  a concrete yard, a wooden-floored building, concrete walls with soft shadows, wooden crates,
@@ -10,14 +15,12 @@ import { PLAYER } from '../sim/tuning';
  *  (bakeMap) and then copied to the screen every frame, which keeps drawing cheap. */
 
 const TEAM_ACCENT = ['#4d8cff', '#ff8c33']; // bright team colours: armbands, rings, names
-const TEAM_VEST = ['#34465f', '#6b5438']; // plate carrier: navy for Blue, coyote brown for Orange
-const TEAM_HELMET = ['#2c3a4c', '#5a4a33'];
-const SLEEVE = '#3a3d38';
-const GLOVE = '#1d1e1c';
-const GUN = '#18191b';
-const GUN_LIGHT = '#34363a';
 const LIGHT = { x: 5, y: 7 }; // shadow offset: light comes from the top left
 const BAKE_SCALE = 2; // map texture pixels per world unit (sharp on high-DPI screens)
+// Big maps (the training range) get a slightly softer texture so they fit in memory on phones,
+// and are split into tiles because iPhones refuse canvases over about 16 million pixels.
+const BAKE_BUDGET = 26e6; // pixels for the whole map
+const BAKE_TILE = 4000; // pixels per tile side
 
 // ---------------------------------------------------------------- small helpers
 
@@ -103,35 +106,80 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
 
 // ---------------------------------------------------------------- the baked map
 
-let baked: { map: MapDef; canvas: HTMLCanvasElement } | null = null;
+interface Tile { x: number; y: number; w: number; h: number; scale: number; canvas: HTMLCanvasElement } // x..h in world units
+let baked: { base: MapDef; map: MapDef; holes: Rect[]; tiles: Tile[] } | null = null;
 
-/** Draws the floors, walls, crates and counters (everything except doors). */
-export function drawMapArt(ctx: Ctx, map: MapDef): void {
-  if (!baked || baked.map !== map) baked = { map, canvas: bakeMap(map) };
-  ctx.drawImage(baked.canvas, 0, 0, map.width, map.height);
+/** Draws the floors, walls, crates and counters (everything except doors).
+ *  base is the map as it was made; map is the same with breached holes cut out of its walls, and `holes` lists them.
+ *  When a hole is added, only the tiles around it are redrawn. */
+export function drawMapArt(ctx: Ctx, base: MapDef, map: MapDef = base, holes: Rect[] = []): void {
+  if (!baked || baked.base !== base || holes.length < baked.holes.length || !sameStart(baked.holes, holes)) {
+    baked = { base, map, holes: [...holes], tiles: bakeMap(map, holes) };
+  } else if (holes.length > baked.holes.length || baked.map !== map) {
+    const fresh = holes.slice(baked.holes.length);
+    baked.map = map;
+    baked.holes = [...holes];
+    for (const t of baked.tiles) {
+      if (!fresh.some((h) => h.x - 60 < t.x + t.w && t.x < h.x + h.w + 60 && h.y - 60 < t.y + t.h && t.y < h.y + h.h + 60)) continue;
+      paintTile(t, map, holes);
+    }
+  }
+  for (const t of baked.tiles) ctx.drawImage(t.canvas, t.x, t.y, t.w, t.h);
 }
 
-function bakeMap(map: MapDef): HTMLCanvasElement {
-  const [canvas, ctx] = makeCanvas(map.width * BAKE_SCALE, map.height * BAKE_SCALE);
-  ctx.scale(BAKE_SCALE, BAKE_SCALE);
+const sameStart = (a: Rect[], b: Rect[]) => a.every((h, i) => b[i] && h.x === b[i].x && h.y === b[i].y && h.w === b[i].w && h.h === b[i].h);
 
-  drawYard(ctx, map);
+function bakeMap(map: MapDef, holes: Rect[]): Tile[] {
+  const scale = Math.min(BAKE_SCALE, Math.sqrt(BAKE_BUDGET / (map.width * map.height)));
+  const step = BAKE_TILE / scale; // tile size in world units
+  const tiles: Tile[] = [];
+  for (let y = 0; y < map.height; y += step) {
+    for (let x = 0; x < map.width; x += step) {
+      const w = Math.min(step, map.width - x), h = Math.min(step, map.height - y);
+      const [canvas] = makeCanvas(w * scale, h * scale);
+      const t = { x, y, w, h, scale, canvas };
+      paintTile(t, map, holes);
+      tiles.push(t);
+    }
+  }
+  return tiles;
+}
+
+function paintTile(t: Tile, map: MapDef, holes: Rect[]): void {
+  const ctx = t.canvas.getContext('2d')!;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, t.canvas.width, t.canvas.height);
+  ctx.scale(t.scale, t.scale);
+  ctx.translate(-t.x, -t.y);
+  paintMap(ctx, map, holes);
+}
+
+function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = []): void {
+  if (map.outdoor === 'grass') drawGrassland(ctx, map);
+  else drawYard(ctx, map);
   for (const r of map.indoor) drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 11);
   // Generated houses: kitchens and bathrooms get tiles, other rooms their own boards.
   map.rooms?.forEach((r, i) => {
-    if (r.type === 'kitchen' || r.type === 'bathroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, r.type === 'bathroom' ? 22 : 34, 40 + i);
+    if (r.type === 'concrete') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 60 + i);
+    else if (r.type === 'kitchen' || r.type === 'bathroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, r.type === 'bathroom' ? 22 : 34, 40 + i);
     else drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 20 + i);
   });
+
+  // Blown-open walls: scorch and plaster on the floor, under everything that's still standing.
+  holes.forEach((h, i) => drawBreachRubble(ctx, h, i));
 
   // Shadows first, so every block sits on top of every shadow.
   for (const b of map.blocks) if (b.kind !== 'window') drawBlockShadow(ctx, b);
   map.blocks.forEach((b, i) => {
+    if (drawNamedBlock(ctx, b, i)) return;
     if (b.kind === 'window') drawWindow(ctx, b);
     else if (b.kind === 'crate') drawCrate(ctx, b, i);
     else if (b.kind === 'low') drawCounter(ctx, b, i);
     else drawWall(ctx, b, i);
   });
-  return canvas;
+  // Trees last: their leaves hang over everything around them.
+  map.blocks.forEach((b, i) => { if (b.name === 'tree') drawTree(ctx, b, i); });
+  for (const l of map.labels ?? []) drawGroundLabel(ctx, l);
 }
 
 /** Outdoors: a worn concrete yard with slab joints, cracks, oil stains and a pavement apron
@@ -197,6 +245,520 @@ function drawYard(ctx: Ctx, map: MapDef) {
   ctx.setLineDash([]);
 
   grain(ctx, 0, 0, W, H, 0.12, 3);
+}
+
+/** Training range outdoors: grass with mown stripes, gravel paths, a concrete plaza. */
+function drawGrassland(ctx: Ctx, map: MapDef) {
+  const { width: W, height: H } = map;
+  ctx.fillStyle = '#4a6a31';
+  ctx.fillRect(0, 0, W, H);
+  blotches(ctx, 0, 0, W, H, 90, 'rgba(20,40,10,0.18)', 220, 11);
+  blotches(ctx, 0, 0, W, H, 60, 'rgba(190,200,110,0.07)', 180, 12);
+  grassTufts(ctx, 0, 0, W, H, 13);
+  for (const g of map.ground ?? []) drawGround(ctx, g);
+  // Concrete apron around every building.
+  for (const r of map.indoor) {
+    const m = 34;
+    ctx.fillStyle = '#626360';
+    ctx.fillRect(r.x - m, r.y - m, r.w + m * 2, r.h + m * 2);
+    grain(ctx, r.x - m, r.y - m, r.w + m * 2, r.h + m * 2, 0.1, 5);
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(r.x - m, r.y - m, r.w + m * 2, r.h + m * 2);
+  }
+  grain(ctx, 0, 0, W, H, 0.1, 14);
+}
+
+/** Little blades of grass so it doesn't look like green paint. */
+function grassTufts(ctx: Ctx, x: number, y: number, w: number, h: number, seed: number) {
+  const r = rng(seed);
+  const n = Math.floor((w * h) / 900);
+  ctx.lineWidth = 1;
+  for (const color of ['rgba(25,45,12,0.45)', 'rgba(150,185,90,0.35)']) {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i < n / 2; i++) {
+      const gx = x + r() * w, gy = y + r() * h;
+      ctx.moveTo(gx, gy); ctx.lineTo(gx + (r() - 0.5) * 3, gy - 2 - r() * 3);
+    }
+    ctx.stroke();
+  }
+}
+
+function drawGround(ctx: Ctx, g: Ground) {
+  const seed = Math.round(g.x * 3 + g.y * 7);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(g.x, g.y, g.w, g.h);
+  ctx.clip();
+  switch (g.kind) {
+    case 'mown':
+    case 'grass': {
+      // Firing lanes: mown stripes running down range.
+      ctx.fillStyle = g.kind === 'mown' ? '#557a37' : '#4c6f31';
+      ctx.fillRect(g.x, g.y, g.w, g.h);
+      for (let sy = g.y, i = 0; sy < g.y + g.h; sy += 35, i++) {
+        ctx.fillStyle = i % 2 ? 'rgba(255,255,220,0.05)' : 'rgba(0,0,0,0.04)';
+        ctx.fillRect(g.x, sy, g.w, 35);
+      }
+      grassTufts(ctx, g.x, g.y, g.w, g.h, seed);
+      ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(g.x, g.y, g.w, g.h);
+      break;
+    }
+    case 'path':
+    case 'gravel':
+    case 'dirt': {
+      ctx.fillStyle = g.kind === 'path' ? '#8a7c62' : g.kind === 'gravel' ? '#6e6b64' : '#6a5437';
+      ctx.fillRect(g.x, g.y, g.w, g.h);
+      blotches(ctx, g.x, g.y, g.w, g.h, Math.max(3, Math.floor((g.w * g.h) / 20000)), 'rgba(0,0,0,0.12)', 60, seed);
+      // Pebbles.
+      const r = rng(seed + 1);
+      const n = Math.floor((g.w * g.h) / (g.kind === 'gravel' ? 60 : 160));
+      for (let i = 0; i < n; i++) {
+        ctx.fillStyle = r() < 0.5 ? 'rgba(255,250,235,0.22)' : 'rgba(20,15,10,0.3)';
+        ctx.fillRect(g.x + r() * g.w, g.y + r() * g.h, 1.5 + r() * 1.5, 1.5 + r() * 1.5);
+      }
+      grain(ctx, g.x, g.y, g.w, g.h, 0.15, seed + 2);
+      // Soft grassy edge.
+      ctx.strokeStyle = 'rgba(60,85,35,0.6)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(g.x, g.y, g.w, g.h);
+      break;
+    }
+    case 'concrete': {
+      ctx.fillStyle = '#6b6c69';
+      ctx.fillRect(g.x, g.y, g.w, g.h);
+      blotches(ctx, g.x, g.y, g.w, g.h, Math.max(3, Math.floor((g.w * g.h) / 15000)), 'rgba(0,0,0,0.08)', 70, seed);
+      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let x = g.x + 100; x < g.x + g.w; x += 100) { ctx.moveTo(x, g.y); ctx.lineTo(x, g.y + g.h); }
+      for (let y = g.y + 100; y < g.y + g.h; y += 100) { ctx.moveTo(g.x, y); ctx.lineTo(g.x + g.w, y); }
+      ctx.stroke();
+      grain(ctx, g.x, g.y, g.w, g.h, 0.12, seed + 2);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(g.x, g.y, g.w, g.h);
+      break;
+    }
+  }
+  ctx.restore();
+}
+
+/** Garage, gun cage and vault: smooth sealed concrete with yellow safety lines along the walls. */
+function drawConcreteFloor(ctx: Ctx, x: number, y: number, w: number, h: number, seed: number) {
+  ctx.fillStyle = '#6c6e6e';
+  ctx.fillRect(x, y, w, h);
+  blotches(ctx, x, y, w, h, 12, 'rgba(0,0,0,0.1)', 80, seed);
+  blotches(ctx, x, y, w, h, 6, 'rgba(10,8,6,0.18)', 30, seed + 1); // oil stains
+  ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let gx = x + 120; gx < x + w; gx += 120) { ctx.moveTo(gx, y); ctx.lineTo(gx, y + h); }
+  for (let gy = y + 120; gy < y + h; gy += 120) { ctx.moveTo(x, gy); ctx.lineTo(x + w, gy); }
+  ctx.stroke();
+  grain(ctx, x, y, w, h, 0.1, seed + 2);
+  ctx.strokeStyle = 'rgba(214,176,48,0.55)';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([18, 10]);
+  ctx.strokeRect(x + 14, y + 14, w - 28, h - 28);
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
+}
+
+/** Words painted on the ground ("10 m", "ARMORY"). */
+function drawGroundLabel(ctx: Ctx, l: Label) {
+  ctx.save();
+  ctx.font = `800 ${l.size ?? 16}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(240,235,220,0.55)';
+  ctx.fillText(l.text, l.x, l.y);
+  ctx.restore();
+}
+
+/** Blocks with a name get their own look (training range props). Returns false to use the default look. */
+function drawNamedBlock(ctx: Ctx, b: Block, seed: number): boolean {
+  const r = rng(seed * 7 + 3);
+  const horizontal = b.w >= b.h;
+  switch (b.name) {
+    case 'tree': return true; // drawn later, on top
+    case 'bush': {
+      const n = Math.max(2, Math.round(Math.max(b.w, b.h) / 22));
+      for (const [color, grow, off] of [['rgba(0,0,0,0.25)', 2, 4], ['#2f4f22', 2, 0], ['#3f6a2b', -2, -1]] as [string, number, number][]) {
+        ctx.fillStyle = color;
+        for (let i = 0; i < n; i++) {
+          const t = (i + 0.5) / n;
+          const cx = horizontal ? b.x + b.w * t : b.x + b.w / 2, cy = horizontal ? b.y + b.h / 2 : b.y + b.h * t;
+          const rad = Math.min(b.w, b.h) / 2 + 5 + grow;
+          ctx.beginPath(); ctx.arc(cx + off, cy + off, rad, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.fillStyle = 'rgba(160,200,110,0.25)';
+      for (let i = 0; i < n * 3; i++) {
+        ctx.beginPath(); ctx.arc(b.x + r() * b.w, b.y + r() * b.h, 2 + r() * 3, 0, Math.PI * 2); ctx.fill();
+      }
+      return true;
+    }
+    case 'berm': {
+      // An earth bank that stops the bullets.
+      const g = ctx.createLinearGradient(b.x, 0, b.x + b.w, 0);
+      g.addColorStop(0, '#4a3b26'); g.addColorStop(0.5, '#7a6343'); g.addColorStop(1, '#5c4a30');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 14); ctx.fill();
+      grain(ctx, b.x, b.y, b.w, b.h, 0.25, seed);
+      ctx.fillStyle = 'rgba(80,110,45,0.5)';
+      ctx.fillRect(b.x + 4, b.y + 6, b.w * 0.3, b.h - 12);
+      return true;
+    }
+    case 'fence': {
+      if (b.kind === 'wall') {
+        // Chain-link fence with posts.
+        ctx.fillStyle = 'rgba(40,45,40,0.35)';
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.strokeStyle = 'rgba(200,205,200,0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        const len = Math.max(b.w, b.h);
+        for (let t = 0; t < len; t += 8) {
+          if (horizontal) { ctx.moveTo(b.x + t, b.y); ctx.lineTo(b.x + t + b.h, b.y + b.h); ctx.moveTo(b.x + t + b.h, b.y); ctx.lineTo(b.x + t, b.y + b.h); }
+          else { ctx.moveTo(b.x, b.y + t); ctx.lineTo(b.x + b.w, b.y + t + b.w); ctx.moveTo(b.x + b.w, b.y + t); ctx.lineTo(b.x, b.y + t + b.w); }
+        }
+        ctx.stroke();
+        ctx.fillStyle = '#9a9d9a';
+        for (let t = 0; t < len; t += 120) {
+          ctx.beginPath(); ctx.arc(horizontal ? b.x + t : b.x + b.w / 2, horizontal ? b.y + b.h / 2 : b.y + t, 5, 0, Math.PI * 2); ctx.fill();
+        }
+      } else {
+        // Wooden post-and-rail fence.
+        ctx.fillStyle = '#7a5a36';
+        if (horizontal) { ctx.fillRect(b.x, b.y + b.h * 0.2, b.w, 3); ctx.fillRect(b.x, b.y + b.h * 0.7, b.w, 3); }
+        else { ctx.fillRect(b.x + b.w * 0.2, b.y, 3, b.h); ctx.fillRect(b.x + b.w * 0.7, b.y, 3, b.h); }
+        ctx.fillStyle = '#5a4026';
+        for (let t = 0; t <= Math.max(b.w, b.h); t += 90) {
+          ctx.fillRect(horizontal ? b.x + t - 4 : b.x + b.w / 2 - 5, horizontal ? b.y + b.h / 2 - 5 : b.y + t - 4, 9, 9);
+        }
+      }
+      return true;
+    }
+    case 'cage': {
+      // Wire mesh: you can see and shoot through it.
+      ctx.fillStyle = '#2c2e30';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(190,195,200,0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let t = 0; t < Math.max(b.w, b.h); t += 5) {
+        if (horizontal) { ctx.moveTo(b.x + t, b.y); ctx.lineTo(b.x + t + 5, b.y + b.h); } else { ctx.moveTo(b.x, b.y + t); ctx.lineTo(b.x + b.w, b.y + t + 5); }
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#55595d';
+      if (horizontal) { ctx.fillRect(b.x, b.y, b.w, 2); ctx.fillRect(b.x, b.y + b.h - 2, b.w, 2); }
+      else { ctx.fillRect(b.x, b.y, 2, b.h); ctx.fillRect(b.x + b.w - 2, b.y, 2, b.h); }
+      return true;
+    }
+    case 'terminal': {
+      ctx.fillStyle = '#25292d';
+      ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 4); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      const glow = ctx.createRadialGradient(b.x + b.w / 2, b.y + b.h / 2, 2, b.x + b.w / 2, b.y + b.h / 2, 40);
+      glow.addColorStop(0, 'rgba(60,255,140,0.25)'); glow.addColorStop(1, 'rgba(60,255,140,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(b.x - 30, b.y - 30, b.w + 60, b.h + 60);
+      ctx.fillStyle = '#3cff8a';
+      ctx.fillRect(b.x + 5, b.y + 5, b.w - 10, b.h - 12);
+      ctx.fillStyle = 'rgba(0,60,20,0.6)';
+      for (let i = 0; i < 3; i++) ctx.fillRect(b.x + 8, b.y + 7 + i * 3.5, (b.w - 16) * (0.5 + r() * 0.5), 1.5);
+      return true;
+    }
+    case 'truck': {
+      const c = ['#4b5034', '#3d4640', '#5a4b33'][seed % 3];
+      ctx.save();
+      ctx.translate(b.x + b.w / 2, b.y + b.h / 2);
+      if (!horizontal) ctx.rotate(Math.PI / 2);
+      const L = Math.max(b.w, b.h), S = Math.min(b.w, b.h);
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.roundRect(-L / 2, -S / 2, L, S, 8); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.fillRect(-L / 2 + L * 0.3, -S / 2, 3, S); // cab / bed join
+      ctx.fillStyle = '#2b3a44';
+      ctx.fillRect(-L / 2 + 6, -S / 2 + 8, L * 0.12, S - 16); // windscreen
+      ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = -L / 2 + L * 0.36; x < L / 2 - 6; x += 12) { ctx.moveTo(x, -S / 2 + 6); ctx.lineTo(x, S / 2 - 6); } // canvas cover ribs
+      ctx.stroke();
+      ctx.restore();
+      return true;
+    }
+    case 'container': {
+      const c = ['#8a3a2c', '#2f5a7a', '#5b6b3a', '#8a6a2c'][seed % 4];
+      ctx.fillStyle = c;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let t = 6; t < Math.max(b.w, b.h); t += 7) {
+        if (horizontal) { ctx.moveTo(b.x + t, b.y + 3); ctx.lineTo(b.x + t, b.y + b.h - 3); } else { ctx.moveTo(b.x + 3, b.y + t); ctx.lineTo(b.x + b.w - 3, b.y + t); }
+      }
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      return true;
+    }
+    case 'sandbags': {
+      const along = Math.max(b.w, b.h), across = Math.min(b.w, b.h);
+      const bag = 22;
+      for (let row = 0; row < 2; row++) {
+        for (let t = row ? bag / 2 : 0; t < along - 4; t += bag) {
+          const len = Math.min(bag - 2, along - t);
+          const cx = horizontal ? b.x + t + len / 2 : b.x + across * (row ? 0.72 : 0.28);
+          const cy = horizontal ? b.y + across * (row ? 0.72 : 0.28) : b.y + t + len / 2;
+          ctx.fillStyle = `rgb(${Math.round(150 + r() * 20)},${Math.round(132 + r() * 15)},${Math.round(95 + r() * 10)})`;
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, horizontal ? len / 2 : across * 0.3, horizontal ? across * 0.3 : len / 2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(60,50,30,0.5)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
+      return true;
+    }
+    case 'gun rack': {
+      ctx.fillStyle = '#2e3134';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = '#121314';
+      // Rifles standing in the rack, seen from above.
+      for (let t = 8; t < Math.max(b.w, b.h) - 4; t += 13) {
+        if (horizontal) { ctx.fillRect(b.x + t, b.y + 3, 3, b.h - 6); ctx.fillStyle = '#4a3a28'; ctx.fillRect(b.x + t - 1, b.y + b.h - 9, 5, 6); ctx.fillStyle = '#121314'; }
+        else { ctx.fillRect(b.x + 3, b.y + t, b.w - 6, 3); ctx.fillStyle = '#4a3a28'; ctx.fillRect(b.x + b.w - 9, b.y + t - 1, 6, 5); ctx.fillStyle = '#121314'; }
+      }
+      ctx.strokeStyle = '#55595d';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      return true;
+    }
+    case 'ammo crate': {
+      // Olive drab boxes with yellow stencil stripes.
+      const n = Math.max(1, Math.round(Math.max(b.w, b.h) / Math.max(Math.min(b.w, b.h), 36)));
+      for (let i = 0; i < n; i++) {
+        const cw = horizontal ? b.w / n : b.w, ch = horizontal ? b.h : b.h / n;
+        const cx = horizontal ? b.x + i * cw : b.x, cy = horizontal ? b.y : b.y + i * ch;
+        ctx.fillStyle = '#4d5532';
+        ctx.fillRect(cx + 1, cy + 1, cw - 2, ch - 2);
+        ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx + 2, cy + 2, cw - 4, ch - 4);
+        ctx.fillStyle = 'rgba(220,190,60,0.75)';
+        ctx.fillRect(cx + cw * 0.2, cy + ch / 2 - 2, cw * 0.6, 4);
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(cx + 1, cy + 1, cw - 2, 2);
+      }
+      return true;
+    }
+    case 'lockers':
+    case 'filing cabinet':
+    case 'safe':
+    case 'tool chest': {
+      const color = b.name === 'tool chest' ? '#8c2b23' : b.name === 'safe' ? '#3b3e42' : '#6f777d';
+      ctx.fillStyle = color;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+      ctx.lineWidth = 1;
+      const unit = b.name === 'lockers' ? 30 : Math.max(b.w, b.h);
+      ctx.beginPath();
+      for (let t = unit; t < Math.max(b.w, b.h); t += unit) {
+        if (horizontal) { ctx.moveTo(b.x + t, b.y); ctx.lineTo(b.x + t, b.y + b.h); } else { ctx.moveTo(b.x, b.y + t); ctx.lineTo(b.x + b.w, b.y + t); }
+      }
+      ctx.stroke();
+      ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.fillRect(b.x, b.y, b.w, 2);
+      if (b.name === 'safe') { ctx.fillStyle = '#9a9d9f'; ctx.beginPath(); ctx.arc(b.x + b.w / 2, b.y + b.h / 2, 6, 0, Math.PI * 2); ctx.fill(); }
+      return true;
+    }
+    case 'boxes': {
+      // Cardboard moving boxes, a few stacked, each with a strip of tape across the top.
+      const cells: [number, number, number, number][] = b.w >= 44 && b.h >= 44
+        ? [[0, 0, 0.55, 0.55], [0.5, 0.05, 0.5, 0.5], [0.05, 0.5, 0.5, 0.5], [0.48, 0.48, 0.52, 0.52]]
+        : [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]];
+      for (const [fx, fy, fw, fh] of cells) {
+        const cx = b.x + b.w * fx, cy = b.y + b.h * fy, cw = b.w * fw, ch = b.h * fh;
+        const tone = 0.88 + r() * 0.2;
+        ctx.fillStyle = `rgb(${Math.round(176 * tone)},${Math.round(136 * tone)},${Math.round(88 * tone)})`;
+        ctx.fillRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1);
+        ctx.strokeStyle = 'rgba(70,45,20,0.6)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1);
+        ctx.fillStyle = 'rgba(225,205,160,0.8)'; // tape
+        if (cw >= ch) ctx.fillRect(cx + 1, cy + ch / 2 - 2, cw - 2, 4); else ctx.fillRect(cx + cw / 2 - 2, cy + 1, 4, ch - 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.15)';
+        ctx.fillRect(cx + 1, cy + 1, cw - 2, 1.5);
+      }
+      return true;
+    }
+    case 'chimney': {
+      // A brick column: rows of bricks with a dark flue in the middle.
+      ctx.fillStyle = '#7a3a2c';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(210,190,170,0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let y = b.y + 6, row = 0; y < b.y + b.h; y += 6, row++) {
+        ctx.moveTo(b.x, y); ctx.lineTo(b.x + b.w, y);
+        for (let x = b.x + (row % 2 ? 6 : 12); x < b.x + b.w; x += 12) { ctx.moveTo(x, y - 6); ctx.lineTo(x, y); }
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#1d1714';
+      ctx.fillRect(b.x + b.w * 0.3, b.y + b.h * 0.3, b.w * 0.4, b.h * 0.4);
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      return true;
+    }
+    case 'shelf divider': {
+      // A tall open shelf seen from above: a wooden frame with rows of book spines.
+      ctx.fillStyle = '#5c4027';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      const along = horizontal ? b.w : b.h;
+      const colors = ['#8c2b23', '#2f4f7a', '#c9b27a', '#3e5a38', '#6b3f6b', '#d8d2c4'];
+      for (let t = 3; t < along - 3;) {
+        const bw = 3 + r() * 4;
+        ctx.fillStyle = colors[Math.floor(r() * colors.length)];
+        if (horizontal) ctx.fillRect(b.x + t, b.y + 4, Math.min(bw, along - 3 - t), b.h - 8);
+        else ctx.fillRect(b.x + 4, b.y + t, b.w - 8, Math.min(bw, along - 3 - t));
+        t += bw + 0.6;
+      }
+      ctx.strokeStyle = '#3a2716';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(b.x + 1.5, b.y + 1.5, b.w - 3, b.h - 3);
+      return true;
+    }
+    case 'pantry': {
+      // A tall kitchen cupboard: two painted doors with handles.
+      ctx.fillStyle = '#d6d1c4';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      ctx.beginPath();
+      if (horizontal) { ctx.moveTo(b.x + b.w / 2, b.y); ctx.lineTo(b.x + b.w / 2, b.y + b.h); } else { ctx.moveTo(b.x, b.y + b.h / 2); ctx.lineTo(b.x + b.w, b.y + b.h / 2); }
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillRect(b.x, b.y, b.w, 2);
+      return true;
+    }
+    case 'woodpile': {
+      // Split logs stacked in a row: round ends with growth rings.
+      ctx.fillStyle = '#4a3420';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      const rad = Math.min(b.w, b.h) / 4;
+      for (let t = rad; t < Math.max(b.w, b.h) - rad / 2; t += rad * 1.7) {
+        for (const f of [0.27, 0.73]) {
+          const cx = horizontal ? b.x + t : b.x + b.w * f, cy = horizontal ? b.y + b.h * f : b.y + t;
+          ctx.fillStyle = '#b08a5a';
+          ctx.beginPath(); ctx.arc(cx, cy, rad * 0.95, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = 'rgba(80,50,25,0.7)'; ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.beginPath(); ctx.arc(cx, cy, rad * 0.45, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      return true;
+    }
+    case 'barrels': {
+      const rad = Math.min(b.w, b.h) / 4;
+      for (const [fx, fy] of [[0.27, 0.27], [0.73, 0.27], [0.27, 0.73], [0.73, 0.73]]) {
+        const cx = b.x + b.w * fx, cy = b.y + b.h * fy;
+        ctx.fillStyle = seed % 2 ? '#2f4f7a' : '#7a2f2a';
+        ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, cy, rad * 0.6, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.beginPath(); ctx.arc(cx + rad * 0.35, cy - rad * 0.3, 1.5, 0, Math.PI * 2); ctx.fill();
+      }
+      return true;
+    }
+    case 'bench':
+    case 'park bench':
+    case 'pallet':
+    case 'workbench': {
+      ctx.fillStyle = b.name === 'pallet' ? '#a88a5c' : '#7d5a34';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(40,25,10,0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const gap = b.name === 'pallet' ? 12 : 7;
+      for (let t = gap; t < Math.min(b.w, b.h); t += gap) {
+        if (horizontal) { ctx.moveTo(b.x, b.y + t); ctx.lineTo(b.x + b.w, b.y + t); } else { ctx.moveTo(b.x + t, b.y); ctx.lineTo(b.x + t, b.y + b.h); }
+      }
+      ctx.stroke();
+      ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      grain(ctx, b.x, b.y, b.w, b.h, 0.15, seed);
+      if (b.name === 'workbench') {
+        ctx.fillStyle = '#2a2a2a';
+        ctx.fillRect(b.x + 6, b.y + 20, b.w - 14, 6); // a wrench
+        ctx.fillRect(b.x + 10, b.y + 60, 8, 22); // a tool box
+      }
+      return true;
+    }
+    case 'rail': {
+      ctx.fillStyle = '#8d9194';
+      ctx.fillRect(b.x, b.y + b.h / 2 - 1.5, b.w, 3);
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A tree seen from above: a big leafy canopy with a soft shadow. */
+function drawTree(ctx: Ctx, b: Block, seed: number) {
+  const r = rng(seed * 11);
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2, rad = Math.max(b.w, b.h) * 0.85;
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath(); ctx.arc(cx + 10, cy + 13, rad, 0, Math.PI * 2); ctx.fill();
+  const clumps = 7;
+  for (const [color, scale] of [['#24401c', 1], ['#2f5424', 0.8], ['#3d6a2c', 0.55]] as [string, number][]) {
+    ctx.fillStyle = color;
+    for (let i = 0; i < clumps; i++) {
+      const a = (i / clumps) * Math.PI * 2 + r();
+      const d = rad * 0.45 * scale;
+      ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d - 3 * (1 - scale), cy + Math.sin(a) * d - 4 * (1 - scale), rad * 0.55 * scale, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.fillStyle = 'rgba(190,220,120,0.18)';
+  for (let i = 0; i < 12; i++) {
+    const a = r() * Math.PI * 2, d = r() * rad * 0.7;
+    ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d - 4, cy + Math.sin(a) * d - 5, 2 + r() * 4, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+/** Training terminal sign, floating above the terminal. near: you're close enough to press E. */
+export function drawStationLabel(ctx: Ctx, s: StationView, near: boolean): void {
+  ctx.save();
+  ctx.font = '700 13px system-ui, sans-serif';
+  const sub = near ? `Press ${key('interact')}` : s.sub;
+  const w = Math.max(ctx.measureText(s.title).width, 70) + 20;
+  const x = s.x - w / 2, y = s.y - 62;
+  ctx.fillStyle = near ? 'rgba(20,60,35,0.92)' : 'rgba(10,12,14,0.78)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, 38, 6); ctx.fill();
+  ctx.strokeStyle = near ? '#3cff8a' : 'rgba(60,255,140,0.35)';
+  ctx.lineWidth = near ? 2 : 1;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.fillText(s.title, s.x, y + 13);
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.fillStyle = '#3cff8a';
+  ctx.fillText(sub, s.x, y + 28);
+  ctx.restore();
 }
 
 /** Kitchens and bathrooms: square tiles with grout lines. */
@@ -285,6 +847,7 @@ function drawWoodFloor(ctx: Ctx, x: number, y: number, w: number, h: number, see
 }
 
 function drawBlockShadow(ctx: Ctx, b: Block) {
+  if (b.name === 'tree' || b.name === 'bush') return; // drawn with their own soft shadows
   // A soft shadow from a few stacked, growing rectangles (canvas blur filters are slow and patchy).
   const off = b.kind === 'low' ? 0.5 : 1;
   const strength = b.kind === 'low' ? 0.1 : 0.14;
@@ -299,6 +862,7 @@ function drawBlockShadow(ctx: Ctx, b: Block) {
 
 /** Walls: poured concrete seen from above, with a bevelled top edge. */
 function drawWall(ctx: Ctx, b: Block, seed: number) {
+  if (b.breakable) { drawDrywall(ctx, b, seed); return; }
   ctx.fillStyle = '#7d7f80';
   ctx.fillRect(b.x, b.y, b.w, b.h);
   ctx.save();
@@ -322,6 +886,70 @@ function drawWall(ctx: Ctx, b: Block, seed: number) {
   if (b.w > b.h) { ctx.moveTo(b.x, b.y + b.h / 2); ctx.lineTo(b.x + b.w, b.y + b.h / 2); }
   else { ctx.moveTo(b.x + b.w / 2, b.y); ctx.lineTo(b.x + b.w / 2, b.y + b.h); }
   ctx.stroke();
+}
+
+/** Inside walls a breaching charge can blow through: paler plaster on studs, no block-wall cap line. */
+function drawDrywall(ctx: Ctx, b: Block, seed: number) {
+  ctx.fillStyle = '#9b9892';
+  ctx.fillRect(b.x, b.y, b.w, b.h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(b.x, b.y, b.w, b.h);
+  ctx.clip();
+  grain(ctx, b.x, b.y, b.w, b.h, 0.14, seed * 17);
+  // Studs every 40 units, seen from above as faint ticks across the wall.
+  ctx.strokeStyle = 'rgba(70,60,45,0.22)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (b.w > b.h) for (let x = Math.ceil(b.x / 40) * 40; x < b.x + b.w; x += 40) { ctx.moveTo(x, b.y + 3); ctx.lineTo(x, b.y + b.h - 3); }
+  else for (let y = Math.ceil(b.y / 40) * 40; y < b.y + b.h; y += 40) { ctx.moveTo(b.x + 3, y); ctx.lineTo(b.x + b.w - 3, y); }
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.fillRect(b.x, b.y, b.w, 1.5);
+  ctx.fillRect(b.x, b.y, 1.5, b.h);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(b.x, b.y + b.h - 1.5, b.w, 1.5);
+  ctx.fillRect(b.x + b.w - 1.5, b.y, 1.5, b.h);
+}
+
+/** A wall blown open: scorch on the floor, broken plaster chunks and splintered stud ends on both sides. */
+function drawBreachRubble(ctx: Ctx, h: Rect, seed: number) {
+  const r = rng(9001 + seed * 131 + Math.round(h.x + h.y));
+  const vertical = h.h > h.w; // the hole runs along a vertical wall
+  const cx = h.x + h.w / 2, cy = h.y + h.h / 2;
+  const along = vertical ? h.h : h.w;
+  // Scorch mark.
+  const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, along * 0.75);
+  g.addColorStop(0, 'rgba(20,16,12,0.55)');
+  g.addColorStop(1, 'rgba(20,16,12,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(cx, cy, along * 0.75, 0, Math.PI * 2); ctx.fill();
+  // Plaster dust and chunks thrown out both ways.
+  for (let i = 0; i < 46; i++) {
+    const u = (r() - 0.5) * along * 1.1; // along the wall
+    const side = r() < 0.5 ? -1 : 1;
+    const v = side * (4 + Math.pow(r(), 1.6) * 46); // away from the wall
+    const x = vertical ? cx + v : cx + u, y = vertical ? cy + u : cy + v;
+    const s = 1.5 + r() * (i < 14 ? 6 : 3);
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(80,72,60,0.8)' : r() < 0.5 ? 'rgba(196,190,178,0.9)' : 'rgba(160,154,144,0.9)';
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(r() * Math.PI);
+    ctx.fillRect(-s / 2, -s / 2, s, s * (0.6 + r() * 0.8));
+    ctx.restore();
+  }
+  // Ragged plaster edges where the wall was torn.
+  ctx.fillStyle = '#8a867f';
+  for (const end of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const u = end * (along / 2 - r() * 7);
+      const v = (r() - 0.5) * 14;
+      const s = 3 + r() * 4;
+      const x = vertical ? cx + v : cx + u, y = vertical ? cy + u : cy + v;
+      ctx.fillRect(x - s / 2, y - s / 2, s, s);
+    }
+  }
 }
 
 /** Crates: wooden boxes with a frame, planks and a diagonal brace. Long ones become a row of crates. */
@@ -414,8 +1042,8 @@ function drawCounter(ctx: Ctx, b: Block, seed: number) {
 
 // ---------------------------------------------------------------- doors
 
-/** Closed: a wooden door filling the gap. Open: the door swung 90 degrees on its hinge,
- *  with a faint swing arc, like on an architect's floor plan. An open door never blocks anything. */
+/** Closed: a wooden door filling the gap. Open: the door swung on its hinge by d.angle (as far as
+ *  someone held E), with a faint arc showing how far it swung, like on an architect's floor plan. */
 export function drawDoorArt(ctx: Ctx, d: Door): void {
   const vertical = d.h >= d.w;
   const len = vertical ? d.h : d.w;
@@ -432,17 +1060,32 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
   ctx.fillRect(0, -thick / 2, len, 1.5);
   ctx.fillRect(0, thick / 2 - 1.5, len, 1.5);
 
+  if (d.broken) {
+    // Blown off its hinges: a scorch mark and splinters where the door was.
+    ctx.fillStyle = 'rgba(15,12,10,0.55)';
+    ctx.beginPath(); ctx.ellipse(len / 2, 0, len * 0.55, thick * 1.6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#6a4629';
+    const r = rng(Math.round(d.x * 31 + d.y * 17));
+    for (let i = 0; i < 9; i++) {
+      ctx.save();
+      ctx.translate(r() * len, (r() - 0.5) * thick * 4);
+      ctx.rotate(r() * Math.PI);
+      ctx.fillRect(-4 - r() * 4, -1.2, 8 + r() * 6, 2.4);
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
   const panel = 6;
-  if (d.open) {
-    // Swing arc.
+  if (d.open && Math.abs(d.angle) > 0.02) {
+    // Swing arc: from shut to where the door is now.
     ctx.strokeStyle = 'rgba(230,220,200,0.22)';
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
-    ctx.beginPath(); ctx.arc(0, 0, len - 2, 0, -Math.PI / 2, true); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, len - 2, 0, d.angle, d.angle < 0); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.rotate(-Math.PI / 2);
-    ctx.globalAlpha = 0.85;
   }
+  ctx.rotate(d.angle);
   // The door panel.
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.fillRect(3, -panel / 2 + 3, len - 4, panel);
@@ -457,18 +1100,104 @@ export function drawDoorArt(ctx: Ctx, d: Door): void {
   ctx.beginPath(); ctx.arc(len - 10, -panel / 2 - 1.5, 2, 0, Math.PI * 2); ctx.arc(len - 10, panel / 2 + 1.5, 2, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#2b2b2b';
   ctx.beginPath(); ctx.arc(2, 0, 2.5, 0, Math.PI * 2); ctx.fill();
+  if (d.locked) {
+    // Barricaded: planks nailed across both sides of the door.
+    for (const f of [0.22, 0.5, 0.78]) {
+      ctx.save();
+      ctx.translate(len * f, 0);
+      ctx.rotate(0.5);
+      ctx.fillStyle = 'rgba(0,0,0,0.4)';
+      ctx.fillRect(-4, -13, 9, 27);
+      ctx.fillStyle = '#a07a4a';
+      ctx.fillRect(-5, -14, 9, 27);
+      ctx.fillStyle = '#d8d2c4';
+      ctx.fillRect(-2, -11, 2, 2); ctx.fillRect(-2, 8, 2, 2);
+      ctx.restore();
+    }
+  }
   ctx.restore();
 }
 
 // ---------------------------------------------------------------- players
 
-/** A top-down operator: helmet, shoulders in a plate carrier, arms holding the gun.
- *  `weapon` is 0 for the carbine, 1 for the marksman rifle. */
-export function drawPlayerArt(ctx: Ctx, p: Player, weapon: number): void {
+/** How each team's operators look. Blue is a SWAT entry team (navy uniform, black armour, high-cut
+ *  helmet with a face visor, blue shoulder guards). Orange is light recon (ball cap and headset,
+ *  chest rig, rolled sleeves with bare forearms, rifle sling). */
+interface Kit {
+  sleeve: string; skin: string | null; glove: string; vest: string; head: 'swat' | 'cap'; hat: string; outline: number;
+}
+const KITS: Kit[] = [
+  { sleeve: '#26303f', skin: null, glove: '#121314', vest: '#1c1f24', head: 'swat', hat: '#1b1e22', outline: 1 },
+  { sleeve: '#5a5f4e', skin: '#b98a68', glove: '#2b2a27', vest: '#6e5f45', head: 'cap', hat: '#6a5a40', outline: 0 },
+];
+const OUTLINE = '#0b0c0d';
+
+/** Per-player animation memory on this screen: how far they've walked (for the step cycle)
+ *  and when they last fired (for the recoil kick). */
+const anim = new Map<number, { x: number; y: number; dist: number; shots: number; kickAt: number; now: number }>();
+const STRIDE = 34; // units walked per full step cycle (left + right foot)
+const KICK_TIME = 0.13;
+
+function animFor(p: Player, now: number) {
+  let a = anim.get(p.id);
+  if (!a) { a = { x: p.x, y: p.y, dist: 0, shots: p.shots, kickAt: -9, now }; anim.set(p.id, a); }
+  if (now !== a.now) {
+    const d = Math.hypot(p.x - a.x, p.y - a.y);
+    if (d < 60) a.dist += d; // a bigger jump is a respawn, not a step
+    a.x = p.x; a.y = p.y;
+    if (p.shots > a.shots) a.kickAt = now;
+    a.shots = p.shots;
+    a.now = now;
+  }
+  if (p.shots < a.shots) a.shots = p.shots; // reset on respawn
+  return a;
+}
+
+/** Elbow position for an arm from shoulder (sx, sy) to hand (hx, hy); bend = which side the elbow goes. */
+function elbow(sx: number, sy: number, hx: number, hy: number, l1: number, l2: number, bend: number): [number, number] {
+  const dx = hx - sx, dy = hy - sy;
+  const d = Math.max(0.01, Math.min(Math.hypot(dx, dy), l1 + l2 - 0.01));
+  const ang = Math.atan2(dy, dx);
+  const A = Math.acos(Math.max(-1, Math.min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d))));
+  return [sx + Math.cos(ang + bend * A) * l1, sy + Math.sin(ang + bend * A) * l1];
+}
+
+/** A two-jointed arm (upper arm, forearm, glove). Player space, facing +x. */
+function arm(ctx: Ctx, kit: Kit, sx: number, sy: number, hx: number, hy: number, bend: number) {
+  const [ex, ey] = elbow(sx, sy, hx, hy, 7.5, 8.5, bend);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (kit.outline) {
+    ctx.strokeStyle = OUTLINE; ctx.lineWidth = 5.2 + kit.outline * 2;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+  }
+  ctx.strokeStyle = kit.sleeve; ctx.lineWidth = 5.2;
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+  ctx.strokeStyle = kit.skin ?? kit.sleeve; ctx.lineWidth = kit.skin ? 4 : 4.6;
+  ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+  if (kit.skin) { // rolled-up sleeve at the elbow
+    ctx.strokeStyle = kit.sleeve; ctx.lineWidth = 5.6;
+    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex + (hx - ex) * 0.15, ey + (hy - ey) * 0.15); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.moveTo(sx, sy - 1); ctx.lineTo(ex, ey - 1); ctx.stroke();
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  ctx.fillStyle = kit.glove;
+  ctx.beginPath(); ctx.arc(hx, hy, 2.6, 0, Math.PI * 2); ctx.fill();
+}
+
+/** A top-down operator, animated: shoulders sway while walking, chest breathes,
+ *  the gun kicks back on each shot, the support hand swaps the magazine on reloads, the gun
+ *  comes up from low on a weapon swap, and the head drops onto the stock when steadying.
+ *  `weapon` is the gun in their hands, `now` the game time. */
+export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): void {
   const r = PLAYER.radius;
   const team = p.team % TEAM_ACCENT.length;
-  if (!p.alive) { drawBody(ctx, p, team); return; }
+  if (p.bot === 'target') { drawPaperTarget(ctx, p); return; }
+  if (!p.alive) { drawBody(ctx, p, team, now); return; }
+  const kit = KITS[team];
   const a = p.aim + p.recoil;
+  const st = animFor(p, now);
+  const w = WEAPONS[weapon];
 
   // Team ring on the ground and a soft shadow.
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -479,40 +1208,143 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: number): void {
   ctx.beginPath(); ctx.arc(p.x, p.y, r + 3, 0, Math.PI * 2); ctx.stroke();
   ctx.globalAlpha = 1;
 
+  // Animation inputs.
+  const speed = Math.min(1, Math.hypot(p.vx, p.vy) / PLAYER.moveSpeed);
+  const phase = (st.dist / STRIDE) * Math.PI * 2;
+  const stride = Math.sin(phase) * Math.min(1, speed * 1.6);
+  const kick = Math.max(0, 1 - (now - st.kickAt) / KICK_TIME);
+  const breath = 0.5 + 0.5 * Math.sin(now * 2.4 + p.id);
+  const steady = p.steady;
+  const sway = (team === 1 ? 0.08 : 0.045) * stride;
+  const reloading = p.reloadLeft > 0 && p.reloadTotal > 0;
+  const reloadT = reloading ? 1 - p.reloadLeft / p.reloadTotal : 0;
+  const equipT = p.equipLeft > 0 ? 1 - p.equipLeft / Math.max(w.equipTime, 0.01) : 1;
+  const raise = 1 - (1 - equipT) * (1 - equipT); // gun comes up fast, then settles
+
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(a);
+
+  ctx.save();
+  ctx.rotate(sway + (steady ? 0.1 : 0));
+  ctx.translate(-kick * 1.3, 0);
+  ctx.scale(1, 1 + breath * 0.025);
+
+  // Torso and kit.
+  if (kit.outline) {
+    roundRect(ctx, -7 - kit.outline, -12.5 - kit.outline, 13 + kit.outline * 2, 25 + kit.outline * 2, 6.5 + kit.outline);
+    ctx.fillStyle = OUTLINE; ctx.fill();
+  }
+  roundRect(ctx, -7, -12.5, 13, 25, 6.5);
+  ctx.fillStyle = kit.sleeve; ctx.fill();
+  if (kit.head === 'swat') {
+    roundRect(ctx, -6.5, -10, 12.5, 20, 3);
+    ctx.fillStyle = kit.vest; ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    ctx.fillRect(-2, -9, 6, 18);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; // mag pouches on the front
+    ctx.fillRect(2, -7, 2.8, 3.6); ctx.fillRect(2, -2, 2.8, 3.6); ctx.fillRect(2, 3, 2.8, 3.6);
+    ctx.fillStyle = TEAM_ACCENT[team]; // shoulder guards and a back panel
+    roundRect(ctx, -4, -13, 8, 4.2, 2); ctx.fill();
+    roundRect(ctx, -4, 8.8, 8, 4.2, 2); ctx.fill();
+    roundRect(ctx, -7.4, -5, 2.6, 10, 1); ctx.fill();
+  } else {
+    roundRect(ctx, -3.5, -8.5, 9, 17, 2.5);
+    ctx.fillStyle = kit.vest; ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    for (const yy of [-7, -2.5, 2]) ctx.fillRect(1.5, yy, 3.2, 3.6);
+    ctx.fillStyle = TEAM_ACCENT[team]; // armbands
+    ctx.fillRect(-5.5, -12.5, 4, 2.5); ctx.fillRect(-5.5, 10, 4, 2.5);
+    ctx.strokeStyle = '#1e1f1b'; ctx.lineWidth = 1.3; // rifle sling across the chest
+    ctx.beginPath(); ctx.moveTo(-6, -10.5); ctx.lineTo(5, 10); ctx.stroke();
+  }
+
+  // The gun, with its pose for recoil, reloads and weapon swaps.
+  const [grip, front] = HANDS[weapon] ?? HANDS.carbine;
+  const pistol = grip === front;
+  let gx = steady ? 1 : 0, gr = 0;
+  const gy = 0;
+  gx -= kick * 2.4;
+  if (reloading) {
+    const tilt = Math.min(1, reloadT * 6, (1 - reloadT) * 6); // tilt in, hold, tilt back
+    gr -= 0.4 * tilt; gx -= 3 * tilt;
+  }
+  gr += (1 - raise) * 1.0; gx -= (1 - raise) * 7; // swapping: gun swings up from low on the right
+  ctx.save();
+  ctx.translate(gx, gy); ctx.rotate(gr);
   drawGun(ctx, weapon);
-  // Arms: right hand on the grip, left hand forward on the handguard.
-  limb(ctx, -1, 11, 9, 2.5);
-  limb(ctx, -1, -11, weapon === 1 ? 19 : 17, -1);
-  // Torso: shoulders and plate carrier.
-  roundRect(ctx, -8, -r + 1, 15, (r - 1) * 2, 7);
-  ctx.fillStyle = SLEEVE;
-  ctx.fill();
-  roundRect(ctx, -6.5, -9, 12, 18, 3);
-  ctx.fillStyle = TEAM_VEST[team];
-  ctx.fill();
-  // Pouches on the carrier.
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.fillRect(1.5, -7, 3, 4); ctx.fillRect(1.5, -2, 3, 4); ctx.fillRect(1.5, 3, 3, 4);
-  // Team armbands on both shoulders.
-  ctx.fillStyle = TEAM_ACCENT[team];
-  ctx.fillRect(-3, -r + 1, 5, 3);
-  ctx.fillRect(-3, r - 4, 5, 3);
-  // Helmet with a highlight and a team stripe.
-  ctx.fillStyle = TEAM_HELMET[team];
-  ctx.beginPath(); ctx.arc(-0.5, 0, 7.2, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.beginPath(); ctx.arc(-2, -2, 3.5, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = TEAM_ACCENT[team];
-  ctx.fillRect(-6, -1, 5, 2);
-  // Night-vision mount at the front of the helmet.
-  ctx.fillStyle = '#111';
-  ctx.fillRect(5, -1.5, 2.5, 3);
+  ctx.restore();
+  const G = (lx: number, ly: number): [number, number] =>
+    [gx + lx * Math.cos(gr) - ly * Math.sin(gr), gy + lx * Math.sin(gr) + ly * Math.cos(gr)];
+  const gripHand = G(grip, 2.5);
+  let frontHand = G(front, pistol ? 0.5 : -1);
+  let mag: [number, number] | null = null;
+  if (reloading) {
+    // Support hand: to the gun, down to a pouch for a fresh mag (or shell), and back.
+    const well = G(pistol ? grip : Math.min(grip + 4, front - 2), -3);
+    const pouch: [number, number] = [2, -6.5];
+    const shells = w.reloadStyle === 'shells';
+    const t = shells ? (reloadT * 2) % 1 : reloadT;
+    const lerp = (p0: [number, number], p1: [number, number], k: number): [number, number] =>
+      [p0[0] + (p1[0] - p0[0]) * k, p0[1] + (p1[1] - p0[1]) * k];
+    if (t < 0.25) frontHand = lerp(frontHand, well, t / 0.25);
+    else if (t < 0.5) { frontHand = lerp(well, pouch, (t - 0.25) / 0.25); }
+    else if (t < 0.8) { frontHand = lerp(pouch, well, (t - 0.5) / 0.3); mag = frontHand; }
+    else frontHand = lerp(well, G(front, -1), (t - 0.8) / 0.2);
+  }
+  if (raise < 0.6) frontHand = [3, -7]; // off-hand waits at the chest while the gun comes up
+  arm(ctx, kit, 3, 9.5, gripHand[0], gripHand[1], 1);
+  arm(ctx, kit, 3, -9.5, frontHand[0], frontHand[1], -1);
+  if (mag) {
+    ctx.fillStyle = '#2a2b2e';
+    ctx.fillRect(mag[0] - 1.5, mag[1] - 5.5, 3, 5.5);
+    ctx.fillStyle = kit.glove;
+    ctx.beginPath(); ctx.arc(mag[0], mag[1], 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Head: drops onto the stock when steadying; recon turns their head into the aim.
+  ctx.save();
+  ctx.translate(steady ? 2 : 0.5, steady ? 1.5 : 0);
+  if (team === 1) ctx.rotate((steady ? 0.2 : 0) - sway);
+  if (kit.head === 'swat') {
+    ctx.fillStyle = OUTLINE;
+    ctx.beginPath(); ctx.arc(0, 0, 6.8 + kit.outline, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = kit.hat;
+    ctx.beginPath(); ctx.arc(0, 0, 6.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.13)';
+    ctx.beginPath(); ctx.arc(-1.3, -1.6, 3.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#34373b'; // ear cups
+    roundRect(ctx, -2.5, -8.2, 5, 3, 1.2); ctx.fill();
+    roundRect(ctx, -2.5, 5.2, 5, 3, 1.2); ctx.fill();
+    ctx.fillStyle = TEAM_ACCENT[team]; // team stripe
+    roundRect(ctx, -5.5, -1.1, 6, 2.2, 1); ctx.fill();
+    ctx.strokeStyle = 'rgba(170,200,230,0.55)'; // face visor
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0, 0, 6.6, -0.9, 0.9); ctx.stroke();
+  } else {
+    ctx.fillStyle = '#4b3a2b'; // hair showing at the back
+    ctx.beginPath(); ctx.arc(-0.6, 0, 6.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = kit.hat;
+    ctx.beginPath(); ctx.arc(0, 0, 5.9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath(); ctx.arc(-1.5, -1.6, 2.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1f2224'; // brim
+    ctx.beginPath(); ctx.ellipse(5.2, 0, 4.4, 4.8, 0, -Math.PI / 2, Math.PI / 2); ctx.fill();
+    ctx.fillStyle = '#1a1a1a'; // headset
+    roundRect(ctx, -2.5, -8, 4.5, 3, 1.2); ctx.fill();
+    roundRect(ctx, -2.5, 5, 4.5, 3, 1.2); ctx.fill();
+    ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(-0.3, 0, 6.6, -Math.PI * 0.6, Math.PI * 0.6, true); ctx.stroke();
+    ctx.fillStyle = TEAM_ACCENT[team];
+    ctx.beginPath(); ctx.arc(-0.5, 0, 1.3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  if (team === 1) { // light catching the side that faces the gun
+    ctx.strokeStyle = 'rgba(255,236,200,0.3)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(-0.5, 0, 12.5, -1.1, 1.1); ctx.stroke();
+  }
+  ctx.restore();
+
   if (p.hitFlash > 0) {
     ctx.globalAlpha = Math.min(1, p.hitFlash * 6) * 0.7;
     ctx.fillStyle = '#ffe9e6';
@@ -522,66 +1354,99 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: number): void {
   ctx.restore();
 }
 
-/** One arm from the shoulder to a hand at (hx, hy). Draws in player space (facing +x). */
-function limb(ctx: Ctx, sx: number, sy: number, hx: number, hy: number) {
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = SLEEVE;
-  ctx.lineWidth = 5.5;
-  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(hx, hy); ctx.stroke();
-  ctx.lineCap = 'butt';
-  ctx.fillStyle = GLOVE;
-  ctx.beginPath(); ctx.arc(hx, hy, 2.8, 0, Math.PI * 2); ctx.fill();
-}
-
-/** Guns seen from above, pointing along +x. They end where the game puts the muzzle. */
-function drawGun(ctx: Ctx, weapon: number) {
-  const r = PLAYER.radius;
-  const muzzle = r + 16;
-  if (weapon === 1) {
-    // Marksman rifle: long barrel, fixed stock, big scope.
-    ctx.fillStyle = GUN;
-    ctx.fillRect(-2, 0, muzzle - 6, 4);
-    ctx.fillRect(muzzle - 8, 1, 8, 2);
-    ctx.fillStyle = GUN_LIGHT;
-    ctx.fillRect(6, -0.5, 13, 5);
-    ctx.fillStyle = '#0c0c0d';
-    ctx.fillRect(8, 0.2, 9, 3.6);
-    ctx.fillStyle = 'rgba(120,170,255,0.6)';
-    ctx.fillRect(18, 1, 1.2, 2);
-  } else {
-    // Carbine: short barrel, rail on top, stubby suppressor.
-    ctx.fillStyle = GUN;
-    ctx.fillRect(-1, -0.5, muzzle - 8, 5);
-    ctx.fillStyle = GUN_LIGHT;
-    ctx.fillRect(muzzle - 10, 0, 10, 4);
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    for (let x = 4; x < muzzle - 12; x += 2.5) ctx.fillRect(x, 0.5, 1, 3);
-  }
-}
-
-/** A downed player: slumped body and a pool of blood that grows for a moment. */
-function drawBody(ctx: Ctx, p: Player, team: number) {
-  const r = rng(p.id * 97 + 13);
+/** A paper target on a wooden stand, seen from above, facing the firing line (east).
+ *  When it's knocked down it lies flat behind its stand until it pops back up. */
+function drawPaperTarget(ctx: Ctx, p: Player) {
   ctx.save();
   ctx.translate(p.x, p.y);
-  ctx.fillStyle = 'rgba(95,10,8,0.75)';
-  ctx.beginPath();
-  ctx.ellipse(r() * 6 - 3, r() * 6 - 3, 17 + r() * 4, 13 + r() * 4, r() * Math.PI, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.rotate(p.aim + 2.6);
-  roundRect(ctx, -10, -12, 20, 24, 8);
-  ctx.fillStyle = SLEEVE;
-  ctx.fill();
-  roundRect(ctx, -7, -8, 13, 16, 3);
-  ctx.fillStyle = TEAM_VEST[team];
-  ctx.fill();
-  ctx.fillStyle = TEAM_HELMET[team];
-  ctx.beginPath(); ctx.arc(10, 2, 6.5, 0, Math.PI * 2); ctx.fill();
-  limb(ctx, -2, 11, -14, 18);
-  ctx.translate(-6, -22);
-  ctx.rotate(0.5);
-  drawGun(ctx, 0);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(-4, -15, 12, 34);
+  ctx.fillStyle = '#5b4a35'; // stand legs
+  ctx.fillRect(-7, -17, 14, 4);
+  ctx.fillRect(-7, 13, 14, 4);
+  if (p.alive) {
+    ctx.fillStyle = '#e9e1ca'; // the paper board, seen from above
+    ctx.fillRect(-4.5, -PLAYER.radius - 2, 9, PLAYER.radius * 2 + 4);
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-4.5, -PLAYER.radius - 2, 9, PLAYER.radius * 2 + 4);
+    ctx.fillStyle = '#2d2d2d'; // silhouette
+    ctx.beginPath(); ctx.roundRect(-4.5, -9, 9, 18, 3); ctx.fill();
+    ctx.fillStyle = '#d8402f'; // bullseye
+    ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill();
+    if (p.hitFlash > 0) {
+      ctx.globalAlpha = Math.min(1, p.hitFlash * 6);
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(0, 0, PLAYER.radius + 4, 0, Math.PI * 2); ctx.fill();
+    }
+  } else {
+    ctx.fillStyle = 'rgba(233,225,202,0.8)'; // fallen flat
+    ctx.fillRect(-22, -PLAYER.radius, 18, PLAYER.radius * 2);
+    ctx.fillStyle = 'rgba(45,45,45,0.8)';
+    ctx.beginPath(); ctx.arc(-13, 0, 5, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.restore();
+}
+
+/** Where the hands go on each gun: [grip x, front hand x]. Player space, facing +x. */
+const HANDS: Record<WeaponId, [number, number]> = {
+  carbine: [9, 20], marksman: [9, 19], smg: [8, 18], pdw: [7, 16], rifle: [9, 21], lmg: [9, 22],
+  shotgun: [9, 20.5], slug: [9, 21.5], doublebarrel: [9, 19], spas12: [9, 20.5], dmr: [9, 21], pistol: [15, 15], revolver: [16, 16], machinepistol: [15, 15],
+};
+
+/** Guns seen from above, pointing along +x. They end where the game puts the muzzle. */
+function drawGun(ctx: Ctx, id: WeaponId) {
+  drawGunTop(ctx, id, PLAYER.radius + (WEAPONS[id].barrelLength ?? 16));
+}
+
+/** A downed player. They topple over away from whatever hit them (p.fallAngle) in about a third
+ *  of a second, the gun flies out of their hands, and a pool of blood spreads under them. */
+const FALL_TIME = 0.35;
+function drawBody(ctx: Ctx, p: Player, team: number, now: number) {
+  const r = rng(p.id * 97 + 13);
+  const since = Math.max(0, now - (p.diedAt ?? -9));
+  const t = Math.min(1, since / FALL_TIME);
+  const e = 1 - (1 - t) * (1 - t) * (1 - t); // fast at first, settling at the end
+  const fall = p.fallAngle ?? p.aim + Math.PI;
+  const twist = (r() - 0.5) * 0.7; // nobody lands perfectly straight
+  const slide = 9 * e; // knocked back a little
+  ctx.save();
+  ctx.translate(p.x + Math.cos(fall) * slide, p.y + Math.sin(fall) * slide);
+  // Blood spreads once they're down.
+  const pool = Math.min(1, Math.max(0, (since - 0.2) / 1.2));
+  if (pool > 0) {
+    ctx.fillStyle = 'rgba(95,10,8,0.75)';
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(fall) * 4, Math.sin(fall) * 4, (8 + r() * 4) * (0.4 + 0.6 * pool) + 9 * pool, (7 + r() * 4) * (0.4 + 0.6 * pool) + 6 * pool, fall, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Turn from where they were facing to lying along the fall line, head furthest from the shooter.
+  let from = p.aim - fall;
+  from = Math.atan2(Math.sin(from), Math.cos(from));
+  ctx.rotate(fall + twist * e + from * (1 - e) * 0.3);
+  const stretch = 0.75 + 0.25 * e; // upright shoulders flatten out into a body lying down
+  roundRect(ctx, -10 * stretch, -12, 20 * stretch, 24, 8);
+  ctx.fillStyle = KITS[team].sleeve;
+  ctx.fill();
+  roundRect(ctx, -7 * stretch, -8, 13 * stretch, 16, 3);
+  ctx.fillStyle = KITS[team].vest;
+  ctx.fill();
+  // Arms flung out to the sides and back.
+  arm(ctx, KITS[team], -2, 10, -4 - 9 * e, 12 + 11 * e, 1);
+  arm(ctx, KITS[team], -2, -10, 2 - 8 * e, -12 - 12 * e, -1);
+  ctx.fillStyle = KITS[team].hat;
+  ctx.beginPath(); ctx.arc(10 * e, 2 * e, 6.5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // The gun lands a little to one side of the body.
+  ctx.save();
+  const side = r() < 0.5 ? -1 : 1;
+  const gx = Math.cos(fall + side * 1.2) * 22 * e, gy = Math.sin(fall + side * 1.2) * 22 * e;
+  ctx.translate(p.x + gx, p.y + gy);
+  ctx.rotate(p.aim + (r() - 0.5) * 2 * e + side * 1.5 * e);
+  ctx.translate(-14, -2);
+  drawGun(ctx, p.loadout?.[p.weaponIndex] ?? p.loadout?.[0] ?? 'carbine');
+  ctx.restore();
+  if (t < 1) return;
   ctx.fillStyle = 'rgba(255,255,255,0.5)';
   ctx.font = '12px system-ui, sans-serif';
   ctx.textAlign = 'center';
@@ -598,7 +1463,8 @@ let decalRound = -1;
 export function drawShotDecals(ctx: Ctx, tracers: Tracer[], round: number): void {
   if (round !== decalRound) { decalRound = round; decals.length = 0; seenShots.clear(); }
   for (const t of tracers) {
-    const key = `${t.time}:${t.x2.toFixed(1)}:${t.y2.toFixed(1)}`;
+    if (t.local) continue; // wait for the server to say where it really landed
+    const key = `${t.shooter}:${t.shot}:${t.pellet}`;
     if (seenShots.has(key)) continue;
     seenShots.add(key);
     decals.push({ x: t.x2, y: t.y2, blood: t.hitPlayer, rot: (t.x2 * 7 + t.y2 * 13) % 6.28 });

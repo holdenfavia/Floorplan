@@ -1,5 +1,9 @@
 import { emptyInput, type InputState } from '../sim/types';
-import type { TouchControls } from './touch';
+import { binds, clickFires } from './keybinds';
+import { settings } from './settings';
+import { findAssist, type AssistTarget } from '../sim/aimassist';
+import type { Weapon } from '../sim/weapons';
+import type { TouchControls, TouchButton } from './touch';
 
 /** Tracks raw keyboard, mouse and gamepad state for the whole page. */
 export class RawInput {
@@ -12,7 +16,7 @@ export class RawInput {
     window.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return; // typing your name
       this.keys.add(e.code);
-      if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+      if (e.target === canvas && (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Tab')) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); this.mouseButtons.clear(); });
@@ -21,13 +25,19 @@ export class RawInput {
       this.mouseX = e.clientX - r.left;
       this.mouseY = e.clientY - r.top;
     });
-    canvas.addEventListener('mousedown', (e) => { this.mouseButtons.add(e.button); canvas.focus(); });
+    canvas.addEventListener('mousedown', (e) => { this.mouseButtons.add(e.button); canvas.focus(); if (e.button > 2) e.preventDefault(); });
+    canvas.addEventListener('mouseup', (e) => { if (e.button > 2) e.preventDefault(); }); // side buttons: don't go Back a page
     window.addEventListener('mouseup', (e) => this.mouseButtons.delete(e.button));
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right click = steady aim
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right click = steady aim (double barrel: fire both)
   }
 
   key(code: string): boolean {
     return this.keys.has(code);
+  }
+
+  /** True while a key or mouse button is held. Mouse buttons are "Mouse0", "Mouse2", ... */
+  down(code: string): boolean {
+    return code.startsWith('Mouse') ? this.mouseButtons.has(Number(code.slice(5))) : this.keys.has(code);
   }
 
   /** First connected gamepad, if any. */
@@ -38,26 +48,33 @@ export class RawInput {
 }
 
 /** Which buttons a player has. "Held" values are read each tick; "pressed" ones fire once per press. */
-interface Buttons { fire: boolean; steady: boolean; reload: boolean; swap: boolean; interact: boolean }
+interface Buttons { fire: boolean; steady: boolean; reload: boolean; swap: boolean; interact: boolean; grenade: boolean; gadget: boolean }
 
 /** Turns raw input into one player's InputState, once per simulation tick. */
 export abstract class PlayerController {
   protected aimAngle: number;
-  private prev: Buttons = { fire: false, steady: false, reload: false, swap: false, interact: false };
+  private prev: Buttons = { fire: false, steady: false, reload: false, swap: false, interact: false, grenade: false, gadget: false };
 
   constructor(startAngle: number) {
     this.aimAngle = startAngle;
   }
 
-  /** Where you're aiming right now, straight from your mouse or stick. */
+  /** Where you're aiming right now: your mouse or stick, plus any aim assist pull. */
   get aim(): number {
-    return this.aimAngle;
+    return this.aimAngle + this.assistOffset;
   }
 
   lastAimDistance = 200;
 
+  /** Set by main.ts each frame: enemies you can see, your gun and position. Null = no aim assist. */
+  assist: { me: { x: number; y: number }; targets: AssistTarget[]; weapon: Weapon } | null = null;
+  /** Who aim assist is locked onto right now (-1 = nobody), for drawing the lock marker. */
+  lockedId = -1;
+  private assistOffset = 0; // eased, so locking on and letting go are smooth instead of a snap
+
   resetAim(angle: number): void {
     this.aimAngle = angle;
+    this.assistOffset = 0;
   }
 
   protected abstract readButtons(): Buttons;
@@ -73,12 +90,24 @@ export abstract class PlayerController {
     s.fireHeld = b.fire;
     s.firePressed = b.fire && !this.prev.fire;
     s.steady = b.steady;
+    s.steadyPressed = b.steady && !this.prev.steady;
     s.reloadPressed = b.reload && !this.prev.reload;
     s.swapPressed = b.swap && !this.prev.swap;
     s.interactPressed = b.interact && !this.prev.interact;
+    s.interactHeld = b.interact;
+    s.grenadePressed = b.grenade && !this.prev.grenade;
+    s.gadgetPressed = b.gadget && !this.prev.gadget;
     s.aimDistance = this.updateAim(dt, b.steady);
+    const a = this.assist && settings.aimAssist !== 'off'
+      ? findAssist(this.aimAngle, this.assist.me, this.assist.targets, this.assist.weapon, settings.aimAssist)
+      : null;
+    const wanted = a ? a.angle - this.aimAngle : 0;
+    this.assistOffset += (wanted - this.assistOffset) * (1 - Math.exp(-14 * dt));
+    this.lockedId = a && a.pull > 0.25 ? a.targetId : -1;
+    // While locked on, the crosshair sits on the enemy (grenades still use where you point).
+    if (a && a.pull > 0.25 && !b.grenade && !b.gadget) s.aimDistance = a.distance;
     this.lastAimDistance = s.aimDistance;
-    s.aimAngle = this.aimAngle;
+    s.aimAngle = this.aim;
     this.prev = b;
     return s;
   }
@@ -97,12 +126,17 @@ export class LocalController extends PlayerController {
   }
 
   protected readMove() {
-    const k = (c: string) => (this.raw.key(c) ? 1 : 0);
-    let x = k('KeyD') - k('KeyA'), y = k('KeyS') - k('KeyW');
-    const t = this.touch?.active ? this.touch.moveVector() : null;
-    if (t) { x = t.x; y = t.y; }
+    const k = (c: string) => (this.raw.down(c) ? 1 : 0);
+    let x = k(binds.right) - k(binds.left), y = k(binds.down) - k(binds.up);
+    if (settings.movement === 'facing' && (x || y)) {
+      // Setting "Relative to your character": W walks toward your aim, A/D strafe, S backs up.
+      const a = this.aimAngle, forward = -y, strafe = x;
+      [x, y] = [Math.cos(a) * forward - Math.sin(a) * strafe, Math.sin(a) * forward + Math.cos(a) * strafe];
+    }
     const g = this.raw.gamepad();
     if (g && Math.hypot(g.axes[0] ?? 0, g.axes[1] ?? 0) > DEADZONE) { x = g.axes[0]; y = g.axes[1]; }
+    const t = this.touch?.active ? this.touch.moveVector() : null; // touch stick: always screen directions
+    if (t) { x = t.x; y = t.y; }
     return { x, y };
   }
 
@@ -110,14 +144,16 @@ export class LocalController extends PlayerController {
     const g = this.raw.gamepad();
     const btn = (i: number) => !!g && (g.buttons[i]?.value ?? 0) > 0.4;
     const t = this.touch?.active ? this.touch : null;
-    const tb = (name: Parameters<TouchControls['isHeld']>[0]) => !!t && t.isHeld(name);
-    const mouse = (b: number) => !t && this.raw.mouseButtons.has(b); // ignore fake mouse clicks from taps
+    const tb = (b: TouchButton) => !!t && t.isHeld(b);
     return {
-      fire: mouse(0) || btn(7) || tb('fire'), // RT
-      steady: mouse(2) || btn(6) || tb('steady'), // LT
-      reload: this.raw.key('KeyR') || btn(2) || tb('reload'), // X / Square
-      swap: this.raw.key('KeyQ') || btn(3) || tb('swap'), // Y / Triangle
-      interact: this.raw.key('KeyE') || btn(0) || tb('interact'), // A / Cross
+      // Your keys come from the Keybinds screen (keybinds.ts); gamepad buttons are fixed.
+      fire: this.raw.down(binds.fire) || (clickFires() && this.raw.down('Mouse0')) || btn(7) || tb('fire'), // RT; left click always fires too
+      steady: this.raw.down(binds.steady) || btn(6) || tb('steady'), // LT
+      reload: this.raw.down(binds.reload) || btn(2) || tb('reload'), // X / Square
+      swap: this.raw.down(binds.swap) || btn(3) || tb('swap'), // Y / Triangle
+      interact: this.raw.down(binds.interact) || btn(0) || tb('interact'), // A / Cross
+      grenade: this.raw.down(binds.grenade) || btn(5) || tb('grenade'), // RB / R1
+      gadget: this.raw.down(binds.gadget) || btn(4) || tb('gadget'), // LB / L1
     };
   }
 
@@ -133,7 +169,8 @@ export class LocalController extends PlayerController {
         this.aimAngle = a.angle;
         return 140 + 260 * a.tilt;
       }
-      return this.lastAimDistance;
+      const g = this.raw.gamepad();
+      if (!g || Math.hypot(g.axes[2] ?? 0, g.axes[3] ?? 0) <= 0.3) return this.lastAimDistance; // don't follow a stale mouse
     }
     // Use the right stick while it's pushed; otherwise follow the mouse.
     const g = this.raw.gamepad();

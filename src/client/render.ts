@@ -1,12 +1,18 @@
-import type { Game, Player } from '../sim/game';
+import type { Door, Game, Player } from '../sim/game';
 import type { RosterEntry } from '../sim/protocol';
-import { PLAYER, TEAM_NAMES } from '../sim/tuning';
-import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects } from './art';
+import type { TrainingView } from '../sim/training';
+import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
+import { drawWeaponHud } from './hud';
+import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects, drawStationLabel } from './art';
+import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
+import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
+import { GUN_GAME_ORDER, MODES } from '../sim/modes';
 
 export interface View { x: number; y: number; w: number; h: number; scale: number; camX: number; camY: number }
 
 const TEAM_COLORS = ['#4d8cff', '#ff8c33'];
-const FOG = 'rgba(6, 8, 12, 0.78)';
+// Fog over what you can't see: light enough to read the map, dark enough that someone could be hiding there.
+const FOG = 'rgba(8, 12, 20, 0.5)';
 
 /** World position to screen position inside a view. */
 export function worldToScreen(v: View, x: number, y: number) {
@@ -18,8 +24,7 @@ export function screenToWorld(v: View, sx: number, sy: number) {
 }
 
 /** Draws what one player sees into their part of the screen. */
-/** hudTop: on touch screens the HUD goes at the top centre (the corners hold buttons, the bottom holds sticks). */
-export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, hudTop = false): void {
+export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, training?: TrainingView, lockedId = -1): void {
   ctx.save();
   ctx.beginPath();
   ctx.rect(v.x, v.y, v.w, v.h);
@@ -36,20 +41,48 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   drawTracers(ctx, game);
   // The server only sends players this viewer can see, so draw them all.
   for (const p of game.players) drawPlayer(ctx, game, p);
-  if (viewer.alive) {
-    drawFog(ctx, game, viewer, v);
-    drawAim(ctx, game, viewer);
-  }
+  drawThrownItems(ctx, game, viewer);
+  if (viewer.alive) drawFog(ctx, game, viewer, v);
+  // Smoke, explosions and sensor pings show through the fog.
+  drawSmoke(ctx, game);
+  drawObjectiveOverFog(ctx, game);
+  drawBlasts(ctx, game.blasts, game.time);
+  drawPings(ctx, game.pings, game.time);
+  // Terminal labels stay readable through the fog.
+  for (const s of training?.stations ?? []) drawStationLabel(ctx, s, Math.hypot(s.x - viewer.x, s.y - viewer.y) < 70);
+  const locked = game.players.find((p) => p.id === lockedId && p.alive);
+  if (viewer.alive && locked) drawLock(ctx, locked);
+  if (viewer.alive) drawAim(ctx, game, viewer);
   ctx.restore();
 
-  drawHud(ctx, game, viewer, v, hint, hudTop);
+  drawBlindness(ctx, viewer, v.w, v.h);
+  drawHud(ctx, game, viewer, v, hint, training);
   ctx.restore();
 }
 
 function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
-  drawMapArt(ctx, game.map);
+  drawMapArt(ctx, game.baseMap, game.map, game.breaches);
   drawShotDecals(ctx, game.tracers, game.round);
-  for (const d of game.doors) drawDoorArt(ctx, d);
+  const now = performance.now(), dt = Math.min((now - lastDoorFrame) / 1000, 0.1);
+  lastDoorFrame = now;
+  for (const d of game.doors) {
+    const a = shownDoorAngle(d, dt);
+    drawDoorArt(ctx, a === d.angle ? d : { ...d, angle: a, open: a !== 0 });
+  }
+  drawObjectiveFloor(ctx, game);
+}
+
+/** Doors arrive from the server in steps (30 updates a second). Draw them swinging smoothly
+ *  toward where the server says they are, a little faster than they really swing so they keep up. */
+const shownDoors = new WeakMap<Door, number>();
+let lastDoorFrame = 0;
+function shownDoorAngle(d: Door, dt: number): number {
+  const prev = shownDoors.get(d);
+  const step = ((DOOR.swingDegPerSec * 1.3) * Math.PI / 180) * dt;
+  const diff = prev === undefined || d.broken ? 0 : d.angle - prev;
+  const a = Math.abs(diff) <= step ? d.angle : prev! + Math.sign(diff) * step;
+  shownDoors.set(d, a);
+  return a;
 }
 
 function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {
@@ -58,12 +91,27 @@ function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {
 
 function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   const r = PLAYER.radius;
-  drawPlayerArt(ctx, p, p.weaponIndex);
-  if (!p.alive) return;
+  drawPlayerArt(ctx, p, game.weapon(p).id, game.time);
+  if (!p.alive || p.bot === 'target') return;
+  // One in the Chamber knife swing: a quick white arc in front.
+  const swing = game.time - p.knifeAt;
+  if (swing >= 0 && swing < 0.2) {
+    ctx.strokeStyle = `rgba(255,255,255,${0.8 * (1 - swing / 0.2)})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r + 22, p.aim - 1, p.aim + 1); ctx.stroke();
+  }
+  // Just respawned: can't be hurt yet.
+  if (game.time < p.protectedUntil) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath(); ctx.arc(p.x, p.y, r + 10, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   // Reload / weapon switch progress ring.
   const w = game.weapon(p);
-  const progress = p.reloadLeft > 0 ? 1 - p.reloadLeft / w.reloadTime : p.equipLeft > 0 ? 1 - p.equipLeft / w.equipTime : -1;
+  const progress = p.reloadLeft > 0 ? 1 - p.reloadLeft / Math.max(p.reloadTotal, 0.01) : p.equipLeft > 0 ? 1 - p.equipLeft / w.equipTime : -1;
   if (progress >= 0) {
     ctx.strokeStyle = 'rgba(255,255,255,0.8)';
     ctx.lineWidth = 2;
@@ -91,6 +139,21 @@ function drawFog(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: V
   ctx.fill('evenodd');
 }
 
+/** Four small corner brackets around the enemy your aim assist is locked onto. */
+function drawLock(ctx: CanvasRenderingContext2D, p: Player): void {
+  const r = 22, l = 7;
+  ctx.strokeStyle = 'rgba(255,90,80,0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const cx = p.x + sx * r, cy = p.y + sy * r;
+    ctx.moveTo(cx - sx * l, cy);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx, cy - sy * l);
+  }
+  ctx.stroke();
+}
+
 /** Two faint lines show the cone of fire; the circle at the crosshair is where bullets can land. */
 function drawAim(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   const spread = game.spread(p);
@@ -112,7 +175,7 @@ function drawAim(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   circle(ctx, cx, cy, 1.5, 'rgba(255,255,255,0.9)');
 }
 
-function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, hint: string, top: boolean): void {
+function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, hint: string, training?: TrainingView): void {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.shadowColor = 'black';
@@ -121,35 +184,45 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
   ctx.font = '13px system-ui, sans-serif';
   hint.split('\n').forEach((line, i) => ctx.fillText(line, v.x + 14, v.y + 10 + i * 18));
 
-  const w = game.weapon(p);
-  let status = '';
-  if (p.reloadLeft > 0) status = `   reloading ${Math.floor(100 * (1 - p.reloadLeft / w.reloadTime))}%`;
-  else if (p.equipLeft > 0) status = '   switching';
-  const lines = [
-    `${p.name}  ·  ${TEAM_NAMES[p.team]} team`,
-    p.alive ? `Health ${Math.ceil(p.health)}` : 'DOWN - wait for the next round',
-    `${w.name}   ${p.ammo[p.weaponIndex]} / ${w.magazineSize}${status}`,
-    `Score   Blue ${game.scores[0]} : ${game.scores[1]} Orange   ·   Round ${game.round}`,
+  const mode = MODES[game.mode];
+  const lines = training ? [p.name] : [
+    `${p.name}  ·  ${mode.coop ? 'Co-op' : `${TEAM_NAMES[p.team]} team`}`,
+    mode.rounds ? `Round ${game.round}` : `Kills ${p.kills}  ·  Deaths ${p.deaths}`,
   ];
-  ctx.fillStyle = '#fff';
-  if (top) {
-    ctx.font = '600 13px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    lines.slice(1).forEach((line, i) => ctx.fillText(line, v.x + v.w / 2, v.y + 56 + i * 17));
-    ctx.shadowBlur = 0;
-    ctx.textBaseline = 'alphabetic';
-    return;
-  }
-  ctx.font = '17px system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.font = '14px system-ui, sans-serif';
   ctx.textBaseline = 'bottom';
-  lines.forEach((line, i) => ctx.fillText(line, v.x + 14, v.y + v.h - 14 - (lines.length - 1 - i) * 24));
+  lines.forEach((line, i) => ctx.fillText(line, v.x + 14, v.y + v.h - 14 - (lines.length - 1 - i) * 20));
   ctx.shadowBlur = 0;
   ctx.textBaseline = 'alphabetic';
+
+  drawWeaponHud(ctx, game, p, v.w, v.h);
+  if (!training) drawModeHud(ctx, game, p, v.w, v.h);
+
+  // Training: enemies left and the clock, top centre.
+  if (training?.info) {
+    ctx.font = '600 16px system-ui, sans-serif';
+    const w = ctx.measureText(training.info).width + 28;
+    ctx.fillStyle = 'rgba(12,14,18,0.55)';
+    ctx.beginPath(); ctx.roundRect(v.x + v.w / 2 - w / 2, v.y + 52, w, 30, 6); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(training.info, v.x + v.w / 2, v.y + 67);
+    ctx.textBaseline = 'alphabetic';
+  }
 }
 
-/** Top-right list of everyone in the match, grouped by team. */
-export function drawRoster(ctx: CanvasRenderingContext2D, roster: RosterEntry[], you: number, x: number, y: number, align: CanvasTextAlign = 'right'): void {
-  ctx.textAlign = align;
+/** Top-right list of everyone in the match, grouped by team, with what matters in this mode
+ *  (Gun Game level, lives, money). Returns how many rows it used. */
+export function drawRoster(ctx: CanvasRenderingContext2D, game: Game, roster: RosterEntry[], you: number, x: number, y: number): number {
+  const extra = (r: RosterEntry): string => {
+    if (game.mode === 'gungame') return `  ${r.level + 1}/${GUN_GAME_ORDER.length}`;
+    if (game.mode === 'chamber') return `  ${'●'.repeat(Math.max(0, r.lives))}`;
+    if (r.money >= 0) return `  $${r.money}`;
+    return '';
+  };
+  ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
   ctx.font = '14px system-ui, sans-serif';
   ctx.shadowColor = 'black';
@@ -158,15 +231,16 @@ export function drawRoster(ctx: CanvasRenderingContext2D, roster: RosterEntry[],
   for (const team of [0, 1]) {
     for (const r of roster.filter((e) => e.team === team)) {
       ctx.fillStyle = r.alive ? TEAM_COLORS[team] : 'rgba(255,255,255,0.35)';
-      ctx.fillText(`${r.id === you ? '> ' : ''}${r.name}${r.alive ? '' : '  (down)'}`, x, y + row++ * 20);
+      ctx.fillText(`${r.id === you ? '> ' : ''}${r.name}${r.alive ? '' : '  (down)'}${extra(r)}`, x, y + row++ * 20);
     }
   }
-  if (roster.length < 2) {
+  if (roster.length < 2 && !MODES[game.mode].coop) {
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
-    ctx.fillText('Waiting for an opponent...', x, y + row * 20 + 6);
+    ctx.fillText('Waiting for an opponent...', x, y + row++ * 20 + 6);
   }
   ctx.shadowBlur = 0;
   ctx.textBaseline = 'alphabetic';
+  return row;
 }
 
 function circle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string): void {
@@ -174,4 +248,49 @@ function circle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, 
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/** Dead and spectating: a pill above the weapon strip saying whose eyes you're seeing through,
+ *  or that you're a ghost. mates = living teammates you could watch. */
+export function drawSpectating(ctx: CanvasRenderingContext2D, watched: Player | null, mates: number, seesAll: boolean, w: number, h: number): void {
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const click = touch ? 'Tap' : 'Click';
+  const title = watched ? `SPECTATING  ${watched.name}` : `GHOST  ·  ${seesAll ? 'seeing everything' : 'seeing what your team sees'}`;
+  const sub = watched
+    ? `${click}: ${mates > 1 ? 'next teammate' : 'ghost'}${touch ? '' : '  ·  Right click: back'}`
+    : `${touch ? 'Drag' : 'WASD'} to float through walls${mates ? `  ·  ${click}: watch a teammate` : ''}`;
+  ctx.save();
+  ctx.font = '600 16px system-ui, sans-serif';
+  const tw = ctx.measureText(title).width;
+  ctx.font = '12px system-ui, sans-serif';
+  const bw = Math.max(tw, ctx.measureText(sub).width) + 36, bh = 50;
+  const x = w / 2 - bw / 2, y = h - 90 - bh;
+  ctx.fillStyle = 'rgba(12,14,18,0.6)';
+  ctx.beginPath(); ctx.roundRect(x, y, bw, bh, 6); ctx.fill();
+  ctx.fillStyle = watched ? TEAM_COLORS[watched.team] ?? '#fff' : 'rgba(220,230,255,0.8)';
+  ctx.fillRect(x, y + 6, 3, bh - 12);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.font = '600 16px system-ui, sans-serif';
+  ctx.fillText(title, w / 2, y + 16);
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.font = '12px system-ui, sans-serif';
+  ctx.fillText(sub, w / 2, y + 36);
+  ctx.restore();
+}
+
+/** The ghost: a faint glowing wisp at the middle of the screen. Only you can see it. */
+export function drawGhost(ctx: CanvasRenderingContext2D, at: { x: number; y: number }): void {
+  ctx.save();
+  const g = ctx.createRadialGradient(at.x, at.y, 2, at.x, at.y, 22);
+  g.addColorStop(0, 'rgba(230,240,255,0.55)');
+  g.addColorStop(1, 'rgba(230,240,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(at.x, at.y, 22, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(230,240,255,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.arc(at.x, at.y, 14, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
 }

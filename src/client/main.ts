@@ -1,25 +1,44 @@
+import '@fontsource/barlow-condensed/700.css';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
+import '@fontsource/ibm-plex-mono/600.css';
+import './menus.css';
 import { Game, type Player } from '../sim/game';
 import { angleDiff } from '../sim/geometry';
 import { LocalController, RawInput } from './input';
+import { kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
 import { Connection, type ReceivedSnapshot } from './net';
-import { drawRoster, drawView, screenToWorld, type View } from './render';
+import { Predictor } from './predict';
+import { drawGhost, drawRoster, drawSpectating, drawView, screenToWorld, worldToScreen, type View } from './render';
+import { GHOST, GHOST_SEES_ALL, GHOST_SPEED } from '../sim/spectate';
+import { drawKillFeed } from './modehud';
+import { MODE_LIST, MODES } from '../sim/modes';
+import { WEAPONS } from '../sim/weapons';
+import { buildSettings } from './home';
+import { controlsHint, isMenuKey, key } from './keybinds';
+import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
 import { TouchControls } from './touch';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
- *  server says you can see. Other players are shown slightly in the past (INTERP_DELAY) so they
- *  move smoothly between the server's 30 updates per second. */
+ *  server says you can see. Your own player is predicted (see predict.ts) so moving and shooting
+ *  react instantly. Other players are shown slightly in the past (INTERP_DELAY) so they move
+ *  smoothly between the server's 30 updates per second. */
 
 const TICK = 1 / 60;
-const INTERP_DELAY = 100; // ms
+const INTERP_DELAY = 75; // ms: a bit over two server updates, enough to hide uneven arrival
 const WORLD_HEIGHT_ON_SCREEN = 900;
-const CAMERA_LOOKAHEAD = 110;
-const HINT = 'Esc menu · WASD move · Mouse aim · Left click fire · Right click steady aim · R reload · Q swap gun · E door   (gamepad works too)';
-
+/** The line of controls at the top left, built from your keybinds (empty if turned off in Settings). */
+function hint(training: boolean): string {
+  if (!settings.showHint) return '';
+  if (training) return `Training range · ${key('interact')} at a green terminal: spawn enemies, change enemy mix or difficulty · Esc or \`: menu & loadout\n${controlsHint()}`;
+  return `Esc or \`: menu & loadout · ${controlsHint()}   (gamepad works too)`;
+}
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const menu = $<HTMLFormElement>('menu');
+const menu = $<HTMLDivElement>('menu');
+const playForm = $<HTMLFormElement>('play-form');
 const nameInput = $<HTMLInputElement>('name');
 const codeInput = $<HTMLInputElement>('code-input');
 const createButton = $<HTMLButtonElement>('create');
@@ -34,15 +53,140 @@ const startButton = $<HTMLButtonElement>('start');
 const lobbyStatus = $<HTMLParagraphElement>('lobby-status');
 
 const pauseScreen = $<HTMLDivElement>('pause');
+const modeButtons = $<HTMLDivElement>('modes');
+const modeBlurb = $<HTMLParagraphElement>('mode-blurb');
+const endMatchButton = $<HTMLButtonElement>('end-match');
+
+// Game mode buttons in the lobby. Only the host can click them; everyone sees the pick.
+for (const m of MODE_LIST) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = m.name;
+  b.dataset.id = m.id;
+  b.title = m.blurb;
+  b.addEventListener('click', () => conn?.send({ t: 'mode', mode: m.id }));
+  modeButtons.append(b);
+}
+const loadoutScreen = $<HTMLDivElement>('loadout-screen');
+const trainingPanel = $<HTMLDivElement>('training-panel');
+
+// --- Loadout ---------------------------------------------------------------------------
+// One loadout screen, opened from the menu, the lobby or the Esc menu. Done goes back.
+
+const picker = new LoadoutPicker($('loadout-picker'), (k) => { showKit(k); sendKit(k); }, savedKit());
+function sendKit(k: Kit): void {
+  conn?.send({ t: 'loadout', loadout: k.guns, gear: k.gear, roles: k.roles });
+}
+// Movement cushion is applied by the server, so tell it whenever the setting changes.
+let sentCushion = -1;
+onSettingsChange(() => {
+  if (conn?.open && settings.cushion !== sentCushion) { sentCushion = settings.cushion; conn.send({ t: 'cushion', cushion: settings.cushion }); }
+});
+function showKit(k: Kit): void {
+  for (const id of ['menu-kit', 'lobby-kit', 'pause-kit']) $(id).textContent = kitLabel(k.guns, k.gear);
+}
+showKit(picker.value);
+
+// The picker is one block of the page: it sits in the home screen's Loadouts tab, and moves
+// into the loadout overlay when that opens from the lobby or the Esc menu.
+const pickerBox = $('loadout-picker');
+let loadoutReturn: HTMLElement | null = null; // the screen to go back to
+function openLoadout(from: HTMLElement): void {
+  loadoutReturn = from;
+  from.hidden = true;
+  $('loadout-done').before(pickerBox);
+  loadoutScreen.classList.toggle('dim', from === pauseScreen); // over the match: see-through
+  loadoutScreen.hidden = false;
+  $<HTMLButtonElement>('loadout-done').focus({ preventScroll: true });
+}
+function closeLoadout(): void {
+  loadoutScreen.hidden = true;
+  $('home-loadout').append(pickerBox);
+  if (loadoutReturn) loadoutReturn.hidden = false;
+  else if (conn?.inMatch) canvas.focus(); // the match started while you were picking: straight back in
+  loadoutReturn = null;
+}
+$('home-loadout').append(pickerBox);
+$('menu-loadout').addEventListener('click', () => showTab('loadouts'));
+$('lobby-loadout').addEventListener('click', () => openLoadout(lobbyScreen));
+$('pause-loadout').addEventListener('click', () => openLoadout(pauseScreen));
+$('loadout-done').addEventListener('click', closeLoadout);
+
+// --- Home screen tabs: Play, Loadouts, Settings (keybinds are a section of Settings) -------------------------------
+
+type Tab = 'play' | 'loadouts' | 'settings';
+const navButtons = [...menu.querySelectorAll<HTMLButtonElement>('.home-nav button[data-tab]')];
+function showTab(tab: Tab): void {
+  for (const b of navButtons) {
+    b.classList.toggle('picked', b.dataset.tab === tab);
+    b.setAttribute('aria-current', String(b.dataset.tab === tab));
+  }
+  for (const t of menu.querySelectorAll<HTMLElement>('.tab')) t.hidden = t.dataset.tab !== tab;
+  try { localStorage.setItem('floorplan-tab', tab); } catch { /* private mode */ }
+}
+for (const b of navButtons) b.addEventListener('click', () => showTab(b.dataset.tab as Tab));
+buildSettings($('settings'));
+
+// Settings (with keybinds inside) can also be opened over a match from the Esc menu.
+const sheet = $<HTMLDivElement>('sheet');
+let sheetPanel: HTMLElement | null = null;
+function openSheet(): void {
+  sheetPanel = $('settings');
+  $('sheet-title').textContent = 'Settings';
+  $('sheet-body').append(sheetPanel);
+  pauseScreen.hidden = true;
+  sheet.hidden = false;
+  $<HTMLButtonElement>('sheet-done').focus({ preventScroll: true });
+}
+function closeSheet(): void {
+  if (sheetPanel) menu.querySelector(`.tab[data-tab="${sheetPanel.id}"]`)!.append(sheetPanel);
+  sheetPanel = null;
+  sheet.hidden = true;
+  if (conn?.inMatch) pauseScreen.hidden = false;
+}
+$('pause-settings').addEventListener('click', openSheet);
+$('sheet-done').addEventListener('click', closeSheet);
 
 const raw = new RawInput(canvas);
 const touch = new TouchControls(canvas);
 const controller = new LocalController(raw, 0, touch);
+/** The II button on the touch controls: same as pressing Esc in a match. */
+function togglePause(): void {
+  pauseScreen.hidden = !pauseScreen.hidden;
+  if (pauseScreen.hidden) canvas.focus();
+}
+touch.onMenu = () => { if (conn?.inMatch && sheet.hidden && loadoutScreen.hidden) togglePause(); };
 const game = new Game(); // a local copy, filled from the server's snapshots, used for drawing
 let conn: Connection | null = null;
 let view: View = { x: 0, y: 0, w: 1, h: 1, scale: 1, camX: 0, camY: 0 };
 const camera = { x: 800, y: 500 };
 let lastRound = -1;
+let lastWatched = -1; // the teammate you were spectating last frame
+// A quick tap on a phone or iPad can press and release before the next input is read, so remember it.
+// A drag (finger moved) pans the ghost instead.
+let spectateDir = 0; // +1 next, -1 previous, 0 nothing
+let ghost: { x: number; y: number } | null = null; // dead and floating as a ghost: where the camera is
+const touchDrag = { id: -1, x: 0, y: 0, moved: 0 };
+canvas.addEventListener('pointerdown', (e) => {
+  // A quick mouse click can also come and go between two input reads.
+  if (e.pointerType === 'mouse') { if (e.button === 0) spectateDir = 1; if (e.button === 2) spectateDir = -1; return; }
+  if (e.pointerType !== 'touch' || settings.touchControls) return; // touch controls: FIRE = next, STEADY = back, left stick floats
+  Object.assign(touchDrag, { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 });
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== touchDrag.id) return;
+  const dx = e.clientX - touchDrag.x, dy = e.clientY - touchDrag.y;
+  touchDrag.moved += Math.hypot(dx, dy);
+  touchDrag.x = e.clientX; touchDrag.y = e.clientY;
+  if (ghost) { ghost.x -= dx / view.scale; ghost.y -= dy / view.scale; } // drag the map like a photo
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (e.pointerId !== touchDrag.id) return;
+  touchDrag.id = -1;
+  if (touchDrag.moved < 12) spectateDir = 1;
+});
+// Your own player, run ahead of the server so keys and the trigger respond right away.
+const predictor = new Predictor();
 let accumulator = 0;
 let lastTime = performance.now();
 
@@ -52,29 +196,23 @@ type Screen = 'menu' | 'lobby' | 'game';
 function show(screen: Screen): void {
   menu.hidden = screen !== 'menu';
   lobbyScreen.hidden = screen !== 'lobby';
+  if (!sheet.hidden) closeSheet();
   pauseScreen.hidden = true;
-  touch.enabled = screen === 'game';
-  touch.release();
+  if (loadoutScreen.hidden === false) {
+    // Something moved us on (e.g. the match started): leave the loadout open, but come back to the new screen.
+    loadoutReturn = screen === 'menu' ? menu : screen === 'lobby' ? lobbyScreen : null;
+    loadoutScreen.classList.toggle('dim', screen === 'game');
+    if (loadoutReturn) loadoutReturn.hidden = true;
+    return;
+  }
   if (screen === 'game') canvas.focus();
 }
 
-function togglePause(): void {
-  pauseScreen.hidden = !pauseScreen.hidden;
-  touch.enabled = pauseScreen.hidden;
-  touch.release();
-  if (pauseScreen.hidden) canvas.focus();
-}
-touch.onMenu = () => { if (conn?.inMatch) togglePause(); };
-
-/** On phones, go full screen and sideways when a match starts (Android; iPhone Safari can't). */
-function goFullscreenOnTouch(): void {
-  if (!touch.active || document.fullscreenElement) return;
-  document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
-    .then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape'))
-    .catch(() => { /* not supported here, that's fine */ });
-}
-
 nameInput.value = localStorage.getItem('floorplan-name') ?? '';
+{
+  const tab = localStorage.getItem('floorplan-tab');
+  showTab(new URLSearchParams(location.search).has('code') ? 'play' : tab === 'loadouts' ? tab : tab === 'keybinds' || tab === 'settings' ? 'settings' : 'play');
+}
 // A link like floorplan.fly.dev/?code=47 fills in the code for you.
 codeInput.value = new URLSearchParams(location.search).get('code')?.replace(/\D/g, '').slice(0, 2) ?? '';
 codeInput.addEventListener('input', () => { codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 2); });
@@ -96,6 +234,8 @@ async function connectAndSend(msg: Parameters<Connection['send']>[0]): Promise<v
       conn = null;
       return;
     }
+    sendKit(picker.value); // the server needs your loadout before the match starts
+    conn.send({ t: 'cushion', cushion: settings.cushion });
   }
   conn.send(msg);
 }
@@ -111,6 +251,19 @@ function wire(c: Connection): void {
     invite.replaceChildren('Friends type this code on the menu, or send them this link:', document.createElement('br'), link);
     const iAmHost = lobby.host === lobby.you;
     const me = lobby.members.find((m) => m.id === lobby.you);
+    const mode = MODES[lobby.mode];
+    for (const b of modeButtons.querySelectorAll('button')) {
+      const on = b.dataset.id === lobby.mode;
+      b.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !iAmHost;
+    }
+    modeBlurb.textContent = mode.blurb + (iAmHost ? '' : '  (the host picks the mode)');
+    picker.setMode(lobby.mode);
+    endMatchButton.hidden = !iAmHost;
+    $('team-1').parentElement!.hidden = !!mode.coop;
+    $('team-1').parentElement!.parentElement!.style.gridTemplateColumns = mode.coop ? '1fr' : '';
+    $('team-0').parentElement!.querySelector('h3')!.textContent = mode.coop ? 'Your squad' : 'Blue';
     for (const team of [0, 1]) {
       const list = teamLists[team];
       list.replaceChildren();
@@ -118,9 +271,13 @@ function wire(c: Connection): void {
       for (const m of members) {
         const li = document.createElement('li');
         li.textContent = m.name + (m.id === lobby.host ? '  (host)' : '') + (m.id === lobby.you ? '  (you)' : '');
+        const guns = document.createElement('span');
+        guns.className = 'member-guns';
+        guns.textContent = kitLabel(m.loadout, m.gear);
+        li.append(guns);
         list.append(li);
       }
-      for (let i = members.length; i < 2; i++) {
+      for (let i = members.length; i < (mode.coop ? 4 : 2); i++) {
         const li = document.createElement('li');
         li.className = 'empty';
         li.textContent = 'open slot';
@@ -129,13 +286,24 @@ function wire(c: Connection): void {
     }
     const other = me ? 1 - me.team : 0;
     switchButton.disabled = lobby.members.filter((m) => m.team === other).length >= 2;
+    switchButton.hidden = !!mode.coop;
     startButton.hidden = !iAmHost;
     lobbyStatus.textContent = iAmHost
       ? (lobby.members.length < 2 ? 'You can start alone to look around, or wait for friends.' : '')
       : 'Waiting for the host to start the match...';
   };
-  c.onStarted = () => { lastRound = -1; show('game'); };
+  c.onStarted = () => {
+    lastRound = -1;
+    predictor.reset();
+    show('game');
+    // The Esc menu is a little different on the training range.
+    trainingPanel.hidden = !c.training;
+    $('pause-title').replaceChildren(...(c.training ? ['Training range'] : ['Lobby ', $('pause-code')]));
+    $('pause-note').textContent = c.training ? 'Loadout changes are yours right away. Grenades and gadgets refill each time you fill a building.' : 'Loadout changes take effect when you next spawn.';
+    $('quit').textContent = c.training ? 'Leave training' : 'Leave match';
+  };
   c.onLeft = () => show('menu');
+  c.onEnded = () => { if (c.lobby) c.onLobby(c.lobby); show('lobby'); };
   c.onError = (message) => { menuStatus.textContent = message; };
   c.onClosed = () => {
     if (conn !== c) return;
@@ -145,15 +313,24 @@ function wire(c: Connection): void {
   };
 }
 
+$('training').addEventListener('click', () => {
+  void connectAndSend({ t: 'training', name: playerName() });
+});
+for (const b of trainingPanel.querySelectorAll<HTMLButtonElement>('button[data-action]')) {
+  b.addEventListener('click', () => {
+    conn?.send({ t: 'training-action', action: b.dataset.action as never });
+    // Spawning: close the menu and go. Settings: stay so you can click again.
+    if (b.dataset.action !== 'mix' && b.dataset.action !== 'difficulty') { pauseScreen.hidden = true; canvas.focus(); }
+  });
+}
+
 createButton.addEventListener('click', () => {
-  goFullscreenOnTouch();
   void connectAndSend({ t: 'create', name: playerName() });
 });
-menu.addEventListener('submit', (e) => {
+playForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const code = codeInput.value.trim();
   if (code.length !== 2) { menuStatus.textContent = 'Enter the 2-digit lobby code your friend sees.'; codeInput.focus(); return; }
-  goFullscreenOnTouch();
   void connectAndSend({ t: 'join', name: playerName(), code });
 });
 
@@ -164,10 +341,30 @@ switchButton.addEventListener('click', () => {
 });
 startButton.addEventListener('click', () => conn?.send({ t: 'start' }));
 $('leave').addEventListener('click', () => conn?.send({ t: 'leave' }));
-$('resume').addEventListener('click', () => { if (!pauseScreen.hidden) togglePause(); });
-$('quit').addEventListener('click', () => conn?.send({ t: 'leave' }));
+$('resume').addEventListener('click', () => { pauseScreen.hidden = true; canvas.focus(); });
+let quitArmed = false;
+$('quit').addEventListener('click', () => {
+  if (settings.confirmLeave && !quitArmed) {
+    // Setting "Ask before leaving": the first click asks, the second leaves.
+    quitArmed = true;
+    const b = $('quit'), text = b.textContent;
+    b.textContent = 'Click again to leave';
+    setTimeout(() => { quitArmed = false; b.textContent = text; }, 3000);
+    return;
+  }
+  quitArmed = false;
+  conn?.send({ t: 'leave' });
+});
+endMatchButton.addEventListener('click', () => conn?.send({ t: 'end' }));
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && conn?.inMatch) togglePause();
+  if (!isMenuKey(e)) return; // Esc, or ` / ~ for iPad keyboards without Esc
+  if (e.repeat) return;
+  const t = e.target as HTMLElement | null;
+  if (e.code !== 'Escape' && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; // typing a ` in a text box
+  if (pickerBox.isConnected && pickerBox.offsetParent !== null && picker.back()) return; // close the gun grid first
+  if (!loadoutScreen.hidden) { closeLoadout(); return; }
+  if (!sheet.hidden) { closeSheet(); return; }
+  if (conn?.inMatch) togglePause();
 });
 
 function layout(): void {
@@ -179,8 +376,9 @@ function layout(): void {
   touch.layout(window.innerWidth, window.innerHeight);
 }
 
-/** Copies the server's view of the world into our local Game, smoothing movement. */
-function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): Player | undefined {
+/** Copies the server's view of the world into our local Game, smoothing other players' movement.
+ *  You are added afterwards, from the predictor. */
+function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): void {
   const latest = snaps[snaps.length - 1];
   const renderAt = now - INTERP_DELAY;
   let older = snaps[0], newer = latest;
@@ -196,29 +394,41 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): P
     if (!a) { players.push(p); continue; }
     players.push({ ...p, x: a.x + (p.x - a.x) * f, y: a.y + (p.y - a.y) * f, aim: a.aim + angleDiff(a.aim, p.aim) * f });
   }
-  // You: the newest data, nudged forward by your velocity so it feels responsive.
-  const meNow = latest.s.players.find((p) => p.id === myId);
-  if (meNow) {
-    const ahead = Math.min(now - latest.at, 100) / 1000;
-    // Your aim is drawn from your own mouse/stick right away instead of waiting for the server.
-    players.push({
-      ...meNow, x: meNow.x + meNow.vx * ahead, y: meNow.y + meNow.vy * ahead,
-      aim: controller.aim, aimDistance: controller.lastAimDistance,
-    });
-  }
-
   const s = latest.s;
   game.players.length = 0;
   game.players.push(...players);
   game.tracers.length = 0;
-  game.tracers.push(...s.tracers);
-  s.doors.forEach((open, i) => { if (game.doors[i]) game.doors[i].open = open; });
+  game.tracers.push(...s.tracers); // your own shots are swapped for your predicted ones later
+  game.thrown.length = 0;
+  game.thrown.push(...s.thrown);
+  game.blasts.length = 0;
+  game.blasts.push(...s.blasts);
+  game.pings.length = 0;
+  game.pings.push(...s.pings);
+  s.doors.forEach((angle, i) => { if (game.doors[i]) { game.doors[i].angle = angle; game.doors[i].open = angle !== 0; game.doors[i].broken = s.broken[i]; game.doors[i].locked = s.locked[i]; } });
+  game.syncBreaches(s.breaches ?? []); // holes blown through walls
+  game.mode = s.mode;
+  game.objective = s.objective;
+  game.kills.length = 0;
+  game.kills.push(...s.kills);
   game.scores = s.scores;
   game.round = s.round;
   game.banner = s.banner;
   game.bannerUntil = s.bannerUntil;
   game.time = s.time + (now - latest.at) / 1000;
-  return players.find((p) => p.id === myId);
+}
+
+/** You, as drawn this frame: the prediction, eased over any correction, with your live aim. */
+function shownMe(): Player | undefined {
+  const p = predictor.me;
+  if (!p) return undefined;
+  // Prediction moves in 1/60 s steps; slide on by the part-step since, so fast screens stay smooth.
+  const ahead = p.alive ? accumulator : 0;
+  return {
+    ...p,
+    x: p.x + p.vx * ahead + predictor.offsetX, y: p.y + p.vy * ahead + predictor.offsetY,
+    aim: controller.aim, aimDistance: controller.lastAimDistance,
+  };
 }
 
 function frame(now: number): void {
@@ -228,40 +438,97 @@ function frame(now: number): void {
   ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
 
   const snaps = conn?.snapshots ?? [];
-  const me = conn?.inMatch && snaps.length ? applySnapshots(snaps, conn.myId, now) : undefined;
+  let me: Player | undefined;
+  if (conn?.inMatch && snaps.length) {
+    applySnapshots(snaps, conn.myId, now);
+    predictor.reconcile(game, snaps[snaps.length - 1].s, conn.myId, TICK);
+    predictor.settle(dt);
+    me = shownMe();
+  }
 
   if (conn && me) {
-    if (!pauseScreen.hidden) raw.keys.clear(); // don't walk while the Esc menu is open
+    const menuOpen = !pauseScreen.hidden || !loadoutScreen.hidden || !sheet.hidden;
+    if (menuOpen) { raw.keys.clear(); raw.mouseButtons.clear(); } // don't walk while a menu is open
+    if (touch.enabled === menuOpen) { touch.enabled = !menuOpen; touch.release(); }
     // Send input at a steady 60 per second.
     controller.mouseWorld = screenToWorld(view, raw.mouseX, raw.mouseY);
-    controller.playerPos = { x: me.x, y: me.y };
+    controller.playerPos = ghost ? { ...ghost } : { x: me.x, y: me.y };
+    // Aim assist: only enemies the server sent us (so ones you can see), and not while flashed.
+    const myTeam = me.team, myId = me.id;
+    controller.assist = me.alive && me.blind <= 0 ? {
+      me: { x: me.x, y: me.y },
+      targets: game.players.filter((p) => p.alive && p.id !== myId && p.team !== myTeam),
+      weapon: WEAPONS[me.loadout[me.weaponIndex]] ?? WEAPONS.carbine,
+    } : null;
+    // Each input moves (and fires) your player here right away, and goes to the server to confirm.
     accumulator += dt;
     while (accumulator >= TICK) {
-      conn.sendInput(controller.sample(TICK));
+      const input = controller.sample(TICK);
+      if (!me.alive && spectateDir > 0) input.firePressed = true; // spectating: click or tap = next
+      if (!me.alive && spectateDir < 0) input.steadyPressed = true; // right click = previous
+      spectateDir = 0;
+      if (ghost && !me.alive) {
+        // Floats through walls: no collision, just kept on the map.
+        ghost.x = Math.min(Math.max(ghost.x + input.moveX * GHOST_SPEED * TICK, 0), game.map.width);
+        ghost.y = Math.min(Math.max(ghost.y + input.moveY * GHOST_SPEED * TICK, 0), game.map.height);
+      }
+      conn.sendInput(predictor.step(game, input, TICK));
       accumulator -= TICK;
     }
+    me = shownMe()!;
+    game.players.push(me);
+    const merged = predictor.mergeTracers(game.tracers, conn.myId, game.time);
+    game.tracers.length = 0;
+    game.tracers.push(...merged);
 
-    // Camera follows you, looking a little ahead. Snap on a new round.
-    const tx = me.x + Math.cos(me.aim) * CAMERA_LOOKAHEAD, ty = me.y + Math.sin(me.aim) * CAMERA_LOOKAHEAD;
+    // Dead: the server says which teammate you're spectating, and only sends what they can see.
+    const latestSnap = snaps[snaps.length - 1].s;
+    const watched = me.alive ? undefined : game.players.find((p) => p.id === latestSnap.watching && p.alive);
+    const isGhost = !me.alive && latestSnap.watching === GHOST;
+    if (isGhost && !ghost) ghost = { x: camera.x, y: camera.y }; // start floating from where the camera is
+    if (!isGhost) ghost = null;
+    // As a ghost you're nobody: no fog (the server already left out what you may not see).
+    const eyes = watched ?? (ghost ? { ...me, x: ghost.x, y: ghost.y, blind: 0 } : me);
+    const nowWatching = isGhost ? GHOST : watched?.id ?? -1;
+    if (nowWatching !== lastWatched) {
+      // Cut straight to a new teammate instead of sliding across the house.
+      if (watched) { camera.x = watched.x; camera.y = watched.y; }
+      lastWatched = nowWatching;
+    }
+
+    // Camera follows you (or who you're spectating), looking a little ahead. Snap on a new round.
+    const lookAhead = ghost ? 0 : LOOK_AHEAD_DISTANCE[settings.lookAhead];
+    const tx = eyes.x + Math.cos(eyes.aim) * lookAhead, ty = eyes.y + Math.sin(eyes.aim) * lookAhead;
     if (game.round !== lastRound) {
       lastRound = game.round;
       camera.x = tx; camera.y = ty;
       controller.resetAim(me.aim);
     }
-    const follow = 1 - Math.exp(-6 * dt);
+    const follow = ghost ? 1 : 1 - Math.exp(-6 * dt);
     camera.x += (tx - camera.x) * follow;
     camera.y += (ty - camera.y) * follow;
     view.camX = camera.x;
     view.camY = camera.y;
 
-    const roster = snaps[snaps.length - 1].s.roster;
-    if (touch.active) {
-      drawView(ctx, game, me, view, '', true);
-      drawRoster(ctx, roster, conn.myId, 14, touch.topBarBottom + 10, 'left');
-      if (pauseScreen.hidden) touch.draw(ctx);
-    } else {
-      drawView(ctx, game, me, view, HINT);
-      drawRoster(ctx, roster, conn.myId, view.w - 14, 12);
+    const training = snaps[snaps.length - 1].s.training;
+    if (training) {
+      const [mix, difficulty] = [training.stations.find((s) => s.title.startsWith('Enemy mix')), training.stations.find((s) => s.title.startsWith('Difficulty'))];
+      if (mix) $('training-mix').textContent = mix.title;
+      if (difficulty) $('training-difficulty').textContent = difficulty.title;
+    }
+    const spectating = !!watched || !!ghost;
+    const touchOn = settings.touchControls;
+    drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
+    if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
+    if (spectating) {
+      const mates = latestSnap.roster.filter((r) => r.team === me!.team && r.alive && r.id !== me!.id).length;
+      drawSpectating(ctx, watched ?? null, mates, GHOST_SEES_ALL || !mates, view.w, view.h);
+    }
+    if (!training && settings.showScoreboard) {
+      // With touch controls the top-right corner holds FIRE and SWAP, so the list sits below them.
+      const rx = touchOn ? touch.rightColumnLeft - 12 : view.w - 14, ry = touchOn ? touch.topBarBottom + 10 : 36;
+      const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, rx, ry);
+      drawKillFeed(ctx, game.kills, game.time, rx, ry + 10 + rows * 20);
     }
     if (game.time < game.bannerUntil) {
       ctx.font = '600 36px system-ui, sans-serif';
@@ -272,8 +539,11 @@ function frame(now: number): void {
       ctx.fillText(game.banner, view.w / 2, view.h * 0.28);
       ctx.shadowBlur = 0;
     }
-    if (touch.active && view.h > view.w) drawRotateHint();
-  }
+    if (touchOn && !menuOpen) {
+      touch.draw(ctx);
+      if (view.h > view.w) drawRotateHint();
+    }
+  } else if (touch.enabled) { touch.enabled = false; touch.release(); }
   requestAnimationFrame(frame);
 }
 
@@ -298,4 +568,4 @@ layout();
 requestAnimationFrame(frame);
 
 // Handy for poking at things from the browser console.
-(window as unknown as { floorplan: unknown }).floorplan = { game, get conn() { return conn; } };
+(window as unknown as { floorplan: unknown }).floorplan = { game, controller, get view() { return view; }, get conn() { return conn; } };

@@ -8,7 +8,8 @@
     "dev": "concurrently -k -n server,web -c yellow,cyan \"tsx watch server/index.ts\" \"vite\"",
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsx tests/predict.test.ts && tsx tests/cushion.test.ts && tsx tests/aimassist.test.ts && tsx tests/doors.test.ts && tsx tests/gear.test.ts && tsx tests/breach.test.ts && tsx tests/training.test.ts && tsx tests/modes.test.ts && tsx tests/spectate.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -18,6 +19,8 @@
     "vite": "^8.4.2"
   },
   "dependencies": {
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
     "tsx": "^4.23.15",
     "ws": "^8.23.2"
   }

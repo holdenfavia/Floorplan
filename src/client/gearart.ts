@@ -1,0 +1,194 @@
+import type { Blast, Game, Ping, Player } from '../sim/game';
+import { ALARM, BREACH, DOORCAM, FLASH, FRAG, SENSOR, SMOKE, type GearId } from '../sim/gear';
+
+/** Drawing for grenades and gadgets: the things on the ground, smoke clouds, explosions,
+ *  motion-sensor pings, and the white-out when you're flashed. */
+
+type Ctx = CanvasRenderingContext2D;
+const TEAM_ACCENT = ['#4d8cff', '#ff8c33'];
+
+/** Grenades and gadgets lying on (or sliding across) the floor. Drawn under the fog. */
+export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
+  for (const t of game.thrown) {
+    if (t.kind === 'smoke' && t.active) continue; // the cloud is drawn separately
+    const blink = Math.floor(game.time * (t.active ? 2 : 6)) % 2 === 0;
+    ctx.save();
+    ctx.translate(t.x, t.y);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath(); ctx.ellipse(2, 3, 6, 5, 0, 0, Math.PI * 2); ctx.fill();
+    drawItemShape(ctx, t.kind, game.time * 6 * Math.min(1, Math.hypot(t.vx, t.vy) / 200));
+    // Little status light in the team's colour (red for enemies) so you can tell whose it is.
+    const light = t.team === viewer.team ? TEAM_ACCENT[t.team % 2] : '#ff3b30';
+    if (blink && t.kind !== 'smoke') { ctx.fillStyle = light; ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, Math.PI * 2); ctx.fill(); }
+    ctx.restore();
+    if (t.kind === 'sensor' && t.active && t.team === viewer.team) {
+      // Show your own team's sensor range as a faint ring.
+      ctx.strokeStyle = 'rgba(120,255,170,0.18)';
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(t.x, t.y, SENSOR.radius, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      const sweep = 1 - (t.next / SENSOR.scanEvery);
+      ctx.strokeStyle = `rgba(120,255,170,${0.35 * (1 - sweep)})`;
+      ctx.beginPath(); ctx.arc(t.x, t.y, SENSOR.radius * sweep, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (t.kind === 'alarm' && t.team === viewer.team) {
+      // Your own trip alarm: its trigger range, red while it's going off.
+      ctx.strokeStyle = t.radius > 0 ? 'rgba(255,80,60,0.6)' : 'rgba(255,200,120,0.15)';
+      ctx.setLineDash([4, 6]);
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(t.x, t.y, ALARM.radius, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (t.kind === 'doorcam' && t.active && t.team === viewer.team) {
+      // Your own door camera: a faint cone showing where it looks.
+      ctx.fillStyle = 'rgba(127,178,255,0.06)';
+      ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.arc(t.x, t.y, DOORCAM.range, t.dir - 1.4, t.dir + 1.4); ctx.closePath(); ctx.fill();
+    }
+    if (t.kind === 'breach' && t.team === viewer.team) {
+      // Fuse ring counting down on your own charges.
+      ctx.strokeStyle = 'rgba(255,90,70,0.9)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(t.x, t.y, 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (t.timer / BREACH.fuse)); ctx.stroke();
+    }
+  }
+}
+
+function drawItemShape(ctx: Ctx, kind: GearId, spin: number): void {
+  ctx.rotate(spin);
+  if (kind === 'frag') {
+    ctx.fillStyle = '#4b5538';
+    ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#9a9a92';
+    ctx.fillRect(-1.5, -7, 3, 3);
+  } else if (kind === 'flash' || kind === 'smoke') {
+    ctx.fillStyle = kind === 'flash' ? '#5c6166' : '#7a7f6a';
+    ctx.fillRect(-6, -3.5, 12, 7);
+    ctx.fillStyle = kind === 'flash' ? '#c9ccd0' : '#d8d6c8';
+    ctx.fillRect(-6, -3.5, 2, 7);
+    ctx.fillRect(4, -3.5, 2, 7);
+  } else if (kind === 'breach') {
+    ctx.fillStyle = '#3d3a33';
+    ctx.fillRect(-4, -9, 8, 18);
+    ctx.fillStyle = '#c7b98f';
+    ctx.fillRect(-3, -7, 6, 4);
+  } else if (kind === 'sensor') {
+    ctx.fillStyle = '#2f3330';
+    ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#6f7a72';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.stroke();
+  } else if (kind === 'doorcam') {
+    ctx.fillStyle = '#26292b';
+    ctx.fillRect(-4, -4, 8, 8);
+    ctx.fillStyle = '#7fb2ff';
+    ctx.beginPath(); ctx.arc(0, 0, 2.2, 0, Math.PI * 2); ctx.fill(); // lens
+  } else if (kind === 'alarm') {
+    ctx.fillStyle = '#3a3330';
+    ctx.fillRect(-5, -3, 10, 6);
+    ctx.strokeStyle = 'rgba(255,80,60,0.5)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(14, 0); ctx.stroke(); // trip wire
+  } else {
+    ctx.fillStyle = '#4a4235';
+    ctx.fillRect(-5, -4, 10, 8);
+    ctx.fillStyle = '#1e1e1e';
+    ctx.fillRect(3, -1, 6, 2); // little fake barrel
+  }
+}
+
+/** Smoke clouds: soft, slowly churning puffs. Drawn over the fog, because everyone can see smoke. */
+export function drawSmoke(ctx: Ctx, game: Game): void {
+  for (const t of game.thrown) {
+    if (t.kind !== 'smoke' || !t.active || t.radius <= 0) continue;
+    const fade = Math.min(1, t.life / SMOKE.fadeTime);
+    ctx.save();
+    ctx.globalAlpha = 0.9 * fade;
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + game.time * 0.08 * (i % 2 ? 1 : -1) + t.id;
+      const off = i === 0 ? 0 : t.radius * 0.5;
+      const x = t.x + Math.cos(a) * off, y = t.y + Math.sin(a) * off;
+      const r = t.radius * (i === 0 ? 0.85 : 0.62);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(196,198,200,0.85)');
+      g.addColorStop(0.6, 'rgba(170,173,176,0.6)');
+      g.addColorStop(1, 'rgba(150,153,156,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+/** Explosions (fireball, shock ring, scorch) and flashbang pops. Over the fog: you'd hear these anywhere. */
+export function drawBlasts(ctx: Ctx, blasts: Blast[], now: number): void {
+  for (const b of blasts) {
+    const age = now - b.time;
+    if (age < 0 || age > 2) continue;
+    if (b.kind === 'flash') {
+      const a = Math.max(0, 1 - age / 0.35);
+      const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, 160);
+      g.addColorStop(0, `rgba(255,255,255,${a})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(b.x, b.y, 160, 0, Math.PI * 2); ctx.fill();
+      continue;
+    }
+    const R = b.kind === 'frag' ? FRAG.radius : BREACH.radius;
+    // Scorch that lingers.
+    ctx.fillStyle = `rgba(20,16,12,${0.45 * Math.min(1, (2 - age) / 0.6)})`;
+    ctx.beginPath(); ctx.arc(b.x, b.y, R * 0.28, 0, Math.PI * 2); ctx.fill();
+    const fire = Math.max(0, 1 - age / 0.4);
+    if (fire > 0) {
+      const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, R * 0.55);
+      g.addColorStop(0, `rgba(255,245,210,${fire})`);
+      g.addColorStop(0.35, `rgba(255,170,60,${fire * 0.85})`);
+      g.addColorStop(1, 'rgba(120,60,20,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(b.x, b.y, R * 0.55, 0, Math.PI * 2); ctx.fill();
+    }
+    const ring = Math.min(1, age / 0.3);
+    if (ring < 1) {
+      ctx.strokeStyle = `rgba(255,240,220,${0.5 * (1 - ring)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(b.x, b.y, R * ring, 0, Math.PI * 2); ctx.stroke();
+    }
+    // Dust hanging in the air for a bit.
+    const dust = Math.max(0, 1 - age / 1.6);
+    if (dust > 0) {
+      const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, R * 0.7);
+      g.addColorStop(0, `rgba(120,112,100,${0.35 * dust})`);
+      g.addColorStop(1, 'rgba(120,112,100,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(b.x, b.y, R * 0.7, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
+/** Where your team's sensors last spotted enemies: a red diamond that fades. */
+export function drawPings(ctx: Ctx, pings: Ping[], now: number): void {
+  for (const p of pings) {
+    const a = Math.max(0, 1 - (now - p.time) / SENSOR.pingTime);
+    if (a <= 0) continue;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.strokeStyle = `rgba(255,70,60,${a})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(12, 0); ctx.lineTo(0, 12); ctx.lineTo(-12, 0); ctx.closePath(); ctx.stroke();
+    ctx.fillStyle = `rgba(255,70,60,${a * 0.35})`;
+    ctx.fill();
+    const grow = 1 - a;
+    ctx.strokeStyle = `rgba(255,70,60,${a * 0.6})`;
+    ctx.beginPath(); ctx.arc(0, 0, 14 + grow * 26, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/** Screen-space white-out while you're flashed (or stunned by a breaching charge). */
+export function drawBlindness(ctx: Ctx, p: Player, w: number, h: number): void {
+  if (p.blind <= 0 || !p.alive) return;
+  const a = Math.min(1, p.blind / 0.8) * (p.blind > FLASH.maxBlind * 0.6 ? 1 : 0.97);
+  ctx.fillStyle = `rgba(255,255,250,${a})`;
+  ctx.fillRect(0, 0, w, h);
+}
+
