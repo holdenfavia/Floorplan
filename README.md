@@ -79,7 +79,7 @@ The server goes to sleep when nobody is playing, so a small game like this costs
 
 These are the default keys. Change any of them on the home screen's **Keybinds** tab (or Esc → **Keybinds** during a match); they're saved in your browser.
 
-**Phone and iPad (claw grip):** turn on **Settings → Gameplay → Touch controls** (off by default). Hold the device sideways with both hands. Thumbs: the left stick moves, the right stick aims (push it further to look further; let go and your aim stays put). Index fingers in the top corners: FIRE (right) and STEADY (left), with SWAP and RELOAD just below them. DOOR, NADE and GADGET sit by your right thumb. The II button at the top opens the menu.
+**Phone and iPad (claw grip):** turn on **Settings → Gameplay → Touch controls** (off by default). Hold the device sideways with both hands. Thumbs: the left stick moves, the right stick aims (push it further to look further; let go and your aim stays put). Index fingers in the top corners: FIRE (right) and STEADY (left), with SWAP and RELOAD just below them. DOOR, MELEE, NADE and GADGET sit by your right thumb. The II button at the top opens the menu.
 
 Click the game once so it gets your keyboard. For a gamepad, press any button on it after the page loads so the browser notices it.
 

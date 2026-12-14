@@ -52,6 +52,8 @@ export class Predictor {
     for (const inp of this.pending) game.predict(p, inp, tick, false);
 
     const before = this.me;
+    // A strike you just made is drawn from when you pressed V, not restarted when the server catches up.
+    if (before && before.id === p.id && before.knifeAt > p.knifeAt) p.knifeAt = before.knifeAt;
     if (before && before.id === p.id && before.alive && p.alive) {
       this.offsetX += before.x - p.x;
       this.offsetY += before.y - p.y;

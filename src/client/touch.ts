@@ -5,11 +5,11 @@ import { settings } from './settings';
  *  - Thumbs: left stick moves, right stick aims (the stick's direction is your aim, instantly).
  *  - Index fingers in the top corners: FIRE (right) and STEADY aim (left), with SWAP and RELOAD
  *    just below them.
- *  - DOOR, GRENADE and GADGET sit by the right thumb, above the aim stick.
+ *  - DOOR, MELEE, GRENADE and GADGET sit by the right thumb, above the aim stick.
  *  Sticks are "floating": they appear wherever your thumb lands on that half of the screen.
  *  Everything is drawn on the game canvas. */
 
-export type TouchButton = 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'grenade' | 'gadget' | 'menu';
+export type TouchButton = 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'grenade' | 'gadget' | 'melee' | 'menu';
 
 interface Rect { x: number; y: number; w: number; h: number }
 
@@ -25,9 +25,9 @@ const MOVE_DEADZONE = 0.12;
 const AIM_DEADZONE_PX = 10; // below this the aim stick doesn't change your aim, so a light touch can't flick it
 
 const LABELS: Record<TouchButton, string> = {
-  fire: 'FIRE', steady: 'STEADY', reload: 'RELOAD', swap: 'SWAP', interact: 'DOOR', grenade: 'NADE', gadget: 'GADGET', menu: 'II',
+  fire: 'FIRE', steady: 'STEADY', reload: 'RELOAD', swap: 'SWAP', interact: 'DOOR', grenade: 'NADE', gadget: 'GADGET', melee: 'MELEE', menu: 'II',
 };
-const ROUND: TouchButton[] = ['interact', 'grenade', 'gadget'];
+const ROUND: TouchButton[] = ['interact', 'melee', 'grenade', 'gadget'];
 
 export class TouchControls {
   /** On when the Touch controls setting is on. */
@@ -69,7 +69,7 @@ export class TouchControls {
     this.buttons.set('swap', { x: w - pad - bw * 0.8, y: pad + bh + 6, w: bw * 0.8, h: sh });
     this.buttons.set('menu', { x: w / 2 - 28, y: 2, w: 56, h: 30 });
     // Right thumb: a column of round buttons along the right edge, above the aim stick.
-    const d = small ? 50 : 66, gap = small ? 8 : 12;
+    const d = small ? 44 : 66, gap = small ? 6 : 12;
     const top = pad + bh + 6 + sh + (small ? 10 : 24);
     ROUND.forEach((b, i) => this.buttons.set(b, { x: w - pad - d - (small ? 6 : 20), y: top + i * (d + gap), w: d, h: d }));
     const stickY = h - (small ? 86 : 150);

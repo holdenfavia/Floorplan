@@ -2,7 +2,7 @@ import { GHOST, GHOST_SEES_ALL } from './spectate';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
 import { cutHole, wallSpot } from './breach';
 import { blocksSight, TEST_MAP, type DoorDef, type MapDef } from './map';
-import { CUSHION, cushionAcceleration, DOOR, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
+import { CUSHION, cushionAcceleration, DOOR, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
@@ -10,7 +10,7 @@ import {
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
-  BOMB, CHAMBER, DEFAULT_MODE, GUN_GAME_ORDER, HOSTAGE, MATCH_OVER_DELAY, MODES, MONEY, PRICES, RESPAWN_DELAY, SPAWN_PROTECTION,
+  BOMB, CHAMBER, DEFAULT_MODE, FFA_TEAM_BASE, GUN_GAME_ORDER, HOSTAGE, MATCH_OVER_DELAY, MODES, MONEY, PRICES, RESPAWN_DELAY, SPAWN_PROTECTION,
   type ModeId, type ModeInfo,
 } from './modes';
 import type { KillEvent, Snapshot } from './protocol';
@@ -65,7 +65,8 @@ export interface Player {
   action: '' | 'plant' | 'defuse'; // holding E on an objective
   actionLeft: number;
   actionTotal: number;
-  knifeAt: number; // game time of your last knife swing (One in the Chamber), for drawing it
+  knifeAt: number; // game time of your last melee strike (V, or the One in the Chamber knife), for drawing it
+  meleeLeft: number; // seconds until you can melee again
   escorting: boolean; // Hostage Rescue: the hostage is following you
   bot?: BotKind; // training range enemies and targets; real players leave this out
 }
@@ -298,6 +299,7 @@ export class Game {
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
   addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number, loadout: Loadout = DEFAULT_LOADOUT, gear: Gear = DEFAULT_GEAR, roles: RoleGadgets = DEFAULT_ROLE_GADGETS): Player | null {
+    if (this.rules.ffa && !this.director) return this.addFfaPlayer(name, loadout, gear, roles);
     const counts = [0, 1].map((t) => this.players.filter((p) => p.team === t).length);
     const team = wantedTeam ?? (counts[0] <= counts[1] ? 0 : 1);
     if (counts[team] >= maxPerTeam) return null;
@@ -313,6 +315,24 @@ export class Game {
       // Joining between rounds (or mid-round in a one-life mode): you play from the next round.
       p.alive = this.roundActive && (this.rules.respawn || !this.rules.rounds || this.roundJustStarted());
       if (!p.alive && this.rules.respawn && this.roundActive) p.respawnAt = this.time + RESPAWN_DELAY;
+    }
+    return p;
+  }
+
+  /** Free-for-all: everyone is on a team of their own. */
+  private addFfaPlayer(name: string, loadout: Loadout, gear: Gear, roles: RoleGadgets): Player {
+    const id = this.nextId++;
+    const p = newPlayer(id, name, FFA_TEAM_BASE + id, loadout, gear);
+    p.nextRoles = [...roles];
+    p.money = MONEY.start;
+    const others = this.players.length;
+    this.players.push(p);
+    if (others === 1 && !this.objective.matchOver) {
+      this.startRound(); // the first opponent just arrived: start fresh
+    } else {
+      this.spawn(p, 0);
+      p.alive = this.roundActive;
+      if (others > 0) p.protectedUntil = this.time + SPAWN_PROTECTION;
     }
     return p;
   }
@@ -347,9 +367,28 @@ export class Game {
       const attackerYard = this.map.spawns[o.attackers % this.map.spawns.length];
       return { x: s.x, y: s.y, angle: Math.atan2(attackerYard.y - s.y, attackerYard.x - s.x) };
     }
+    if (this.rules.ffa && !this.director) return this.ffaSpawnPoint(p);
     const s = this.map.spawns[p.team % this.map.spawns.length];
-    const offset = nthOnTeam === 0 ? 0 : nthOnTeam % 2 ? 50 : -50;
-    return { x: s.x, y: s.y + offset, angle: s.angle };
+    // Teammates line up 50 apart (0, +50, -50, +100, -100), a second line a step ahead of the first.
+    const row = nthOnTeam % 5, line = Math.floor(nthOnTeam / 5) % 2;
+    const offset = row === 0 ? 0 : (row % 2 ? 1 : -1) * 50 * Math.ceil(row / 2);
+    return { x: s.x + Math.cos(s.angle) * 50 * line, y: s.y + offset, angle: s.angle };
+  }
+
+  /** Free-for-all: the spot (both yards, or a free place in any room) furthest from everyone else alive,
+   *  facing the middle of the map. */
+  private ffaSpawnPoint(p: Player): { x: number; y: number; angle: number } {
+    const spots: { x: number; y: number }[] = this.map.spawns.map((s) => ({ x: s.x, y: s.y }));
+    for (const r of this.map.rooms ?? this.map.indoor) spots.push(...this.freeSpots(r, 1, PLAYER.radius));
+    const others = this.players.filter((o) => o !== p && o.alive);
+    const room = (s: { x: number; y: number }) => others.length
+      ? Math.min(...others.map((o) => Math.hypot(o.x - s.x, o.y - s.y))) : Math.random();
+    let best = spots[0], bestRoom = -1;
+    for (const s of spots) {
+      const r = room(s) + Math.random() * 40; // a little randomness so you don't always land in the same place
+      if (r > bestRoom) { best = s; bestRoom = r; }
+    }
+    return { x: best.x, y: best.y, angle: Math.atan2(this.map.height / 2 - best.y, this.map.width / 2 - best.x) };
   }
 
   /** Puts a player at their start with a fresh body and the guns and gear this mode gives them. */
@@ -732,7 +771,9 @@ export class Game {
       if (inp.grenadePressed) this.useGear(p, 0);
       else if (inp.gadgetPressed) this.useGear(p, 1);
     }
-    if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing: no shooting
+    p.meleeLeft = Math.max(0, p.meleeLeft - dt);
+    if (inp.meleePressed && p.meleeLeft <= 0 && p.throwLeft <= 0) this.melee(p);
+    if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing or striking: no shooting
     this.updateWeapon(p, inp, dt, Math.abs(turn));
   }
 
@@ -870,15 +911,40 @@ export class Game {
   private knife(p: Player): void {
     p.cooldown = CHAMBER.knifeCooldown;
     p.knifeAt = this.time;
-    let best: Player | null = null, bestDist = CHAMBER.knifeRange + PLAYER.radius;
+    const best = this.meleeTarget(p, CHAMBER.knifeRange - PLAYER.radius, 140);
+    if (best) this.damage(best, CHAMBER.knifeDamage, p, 'knife');
+  }
+
+  /** Melee (V): a quick strike with the gun. Hits the closest enemy right in front of you, never
+   *  through a wall or door. Stops a reload, and your hands are busy for a moment afterwards. */
+  private melee(p: Player): void {
+    p.meleeLeft = MELEE.cooldown;
+    p.throwLeft = Math.max(p.throwLeft, MELEE.busyTime);
+    p.reloadLeft = 0;
+    p.burstLeft = 0;
+    p.steady = false;
+    // Your browser draws the strike right away; replays of old inputs mustn't restart it.
+    if (this.predicting !== 'replay') p.knifeAt = this.time;
+    if (this.predicting) return; // the server decides who got hit
+    const chamber = this.mode === 'chamber';
+    const o = this.meleeTarget(p, chamber ? CHAMBER.knifeRange - PLAYER.radius : MELEE.reach, MELEE.arcDeg);
+    if (!o) return;
+    // From behind (they're facing away from you): a takedown.
+    const behind = Math.abs(angleDiff(o.aim, Math.atan2(o.y - p.y, o.x - p.x))) < deg(60);
+    this.damage(o, chamber ? CHAMBER.knifeDamage : behind ? MELEE.backDamage : MELEE.damage, p, chamber ? 'knife' : 'melee', p);
+  }
+
+  /** The closest living enemy within `reach` of your body and inside an `arcDeg` sweep in front, with nothing solid between. */
+  private meleeTarget(p: Player, reach: number, arcDeg: number): Player | null {
+    let best: Player | null = null, bestDist = reach + PLAYER.radius * 2;
     for (const o of this.players) {
-      if (o === p || !o.alive) continue;
+      if (o === p || o.id === p.id || !o.alive || o.team === p.team) continue;
       const d = Math.hypot(o.x - p.x, o.y - p.y);
-      if (d > bestDist || Math.abs(angleDiff(p.aim, Math.atan2(o.y - p.y, o.x - p.x))) > deg(70)) continue;
+      if (d > bestDist || Math.abs(angleDiff(p.aim, Math.atan2(o.y - p.y, o.x - p.x))) > deg(arcDeg / 2)) continue;
       if (!this.clearLine(p.x, p.y, o.x, o.y, false)) continue;
       best = o; bestDist = d;
     }
-    if (best) this.damage(best, CHAMBER.knifeDamage, p, 'knife');
+    return best;
   }
 
   private damage(p: Player, amount: number, attacker: Player | null = null, weapon = '', from?: { x: number; y: number }): void {
@@ -1070,7 +1136,7 @@ export class Game {
       const others = all.filter((r) => r !== home);
       defendRoom = others.length ? others[Math.floor(Math.random() * others.length)] : home;
     }
-    this.defenderSpots = this.freeSpots(defendRoom, 2, PLAYER.radius);
+    this.defenderSpots = this.freeSpots(defendRoom, Math.max(2, Math.ceil(this.players.length / 2)), PLAYER.radius);
   }
 
   /** Random places inside `area` where a circle of radius r fits without touching anything. */
@@ -1419,7 +1485,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9,
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
     nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
-    respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, escorting: false,
+    respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false,
   };
 }
 
@@ -1445,6 +1511,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
   let eyes: Player[] | null = null;
   if (viewer?.alive) eyes = [viewer];
   else if (watched) eyes = [watched];
+  else if (viewer && game.rules.ffa && !ghost) eyes = [viewer]; // free-for-all: no teammates, just what your body still sees
   else if (viewer && !(ghost && GHOST_SEES_ALL)) {
     // Dead (just died, waiting to respawn, or a ghost): your living teammates' eyes, so you can't
     // call out enemies they haven't seen. Nobody left alive on your team: you see everything.

@@ -21,6 +21,16 @@ export const DOOR = {
   thickness: 6, // the door slab, for blocking
 };
 
+/** Melee (V): a quick rifle-butt or pistol-whip strike at whoever is right in front of you. */
+export const MELEE = {
+  reach: 30, // how far past your own body it reaches (players are 28 wide)
+  arcDeg: 120, // how wide the strike sweeps in front of you
+  damage: 55, // two hits from the front
+  backDamage: 100, // hitting someone from behind takes them down in one
+  cooldown: 0.8, // seconds between strikes
+  busyTime: 0.35, // seconds your hands are busy afterwards: no shooting
+};
+
 export const ROUND_RESTART_DELAY = 3; // seconds
 export const TEAM_NAMES = ['Blue', 'Orange'];
 

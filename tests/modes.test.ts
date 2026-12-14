@@ -2,6 +2,7 @@
 import { Game, type Player } from '../src/sim/game';
 import { generateHouse } from '../src/sim/housegen';
 import { GUN_GAME_ORDER, MONEY, type ModeId } from '../src/sim/modes';
+import { snapshotFor } from '../src/sim/game';
 import { LastStand } from '../src/sim/laststand';
 import { emptyInput } from '../src/sim/types';
 const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
@@ -35,6 +36,35 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
   ok(g.objective.matchOver && g.banner.includes('wins Gun Game'), 'a kill with the last gun wins the match');
   run(g, 7.5);
   ok(!g.objective.matchOver && a.level === 0, 'a new match starts afterwards');
+}
+// Gun Game is free-for-all
+{
+  const g = new Game(generateHouse(777), 'gungame');
+  const ps = ['A', 'B', 'C', 'D', 'E', 'F'].map((n) => g.addPlayer(n, 2, 0, ['carbine', 'pistol'])!);
+  ok(ps.every((p) => p) && new Set(ps.map((p) => p.team)).size === ps.length, 'gun game: six players, everyone on a team of their own (no 2-per-team cap)');
+  const [a, b, c] = ps;
+  for (const p of ps) p.protectedUntil = 0;
+  kill(g, a, b);
+  ok(!b.alive && a.level === 1 && a.kills === 1, 'gun game: shooting someone who would have been a teammate counts as a kill');
+  const snap = snapshotFor(g, b.id);
+  ok(snap.watching === -1, 'gun game: dead players have nobody to spectate (they just wait to respawn)');
+  c.x = a.x; c.y = a.y + 2000; // far away and out of sight
+  ok(!snapshotFor(g, b.id).players.some((p) => p.id === c.id && !g.canSee(b, c)), 'gun game: while dead you do not see through anyone else\'s eyes');
+  run(g, 3.2);
+  const others = ps.filter((p) => p !== b && p.alive);
+  const nearest = Math.min(...others.map((o) => Math.hypot(o.x - b.x, o.y - b.y)));
+  ok(b.alive && nearest > 120, `gun game: respawn lands away from everyone (nearest ${Math.round(nearest)})`);
+}
+// Team modes still cap at 2 a side unless allowed more, and big teams don't stack on one spot
+{
+  const g = new Game(generateHouse(778), 'elimination');
+  ok(!!g.addPlayer('A', 2, 0) && !!g.addPlayer('B', 2, 0) && !g.addPlayer('C', 2, 0), '2 vs 2: a third player on one team is refused');
+  const big = new Game(generateHouse(779), 'elimination');
+  const team = [0, 1, 2, 3, 4, 5, 6].map((i) => big.addPlayer(`P${i}`, 16, 0)!);
+  big.addPlayer('X', 16, 1);
+  big.startRound();
+  const spots = new Set(team.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`));
+  ok(spots.size === team.length, 'unlimited: seven teammates all start in different spots');
 }
 // One in the Chamber
 {

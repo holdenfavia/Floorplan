@@ -67,6 +67,17 @@ for (const m of MODE_LIST) {
   b.addEventListener('click', () => conn?.send({ t: 'mode', mode: m.id }));
   modeButtons.append(b);
 }
+// Lobby size: 2 vs 2 (the default) or Unlimited. Only the host can switch it.
+const sizeButtons = $<HTMLDivElement>('sizes');
+const sizeBlurb = $<HTMLParagraphElement>('size-blurb');
+for (const [size, label] of [['2v2', '2 vs 2'], ['unlimited', 'Unlimited']] as const) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.dataset.size = size;
+  b.addEventListener('click', () => conn?.send({ t: 'size', unlimited: size === 'unlimited' }));
+  sizeButtons.append(b);
+}
 const loadoutScreen = $<HTMLDivElement>('loadout-screen');
 const trainingPanel = $<HTMLDivElement>('training-panel');
 
@@ -261,13 +272,23 @@ function wire(c: Connection): void {
     modeBlurb.textContent = mode.blurb + (iAmHost ? '' : '  (the host picks the mode)');
     picker.setMode(lobby.mode);
     endMatchButton.hidden = !iAmHost;
-    $('team-1').parentElement!.hidden = !!mode.coop;
-    $('team-1').parentElement!.parentElement!.style.gridTemplateColumns = mode.coop ? '1fr' : '';
-    $('team-0').parentElement!.querySelector('h3')!.textContent = mode.coop ? 'Your squad' : 'Blue';
+    for (const b of sizeButtons.querySelectorAll('button')) {
+      const on = (b.dataset.size === 'unlimited') === lobby.unlimited;
+      b.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !iAmHost;
+    }
+    sizeBlurb.textContent = (lobby.unlimited ? 'Anyone with the code can join.' : 'Up to 4 players.') + (iAmHost ? '' : '  (the host picks)');
+    // Co-op and free-for-all show one list of everyone; team modes show Blue and Orange.
+    const oneList = !!mode.coop || !!mode.ffa;
+    $('team-1').parentElement!.hidden = oneList;
+    $('team-1').parentElement!.parentElement!.style.gridTemplateColumns = oneList ? '1fr' : '';
+    $('team-0').parentElement!.querySelector('h3')!.textContent = mode.coop ? 'Your squad' : mode.ffa ? 'Players (free-for-all)' : 'Blue';
+    const perTeam = lobby.unlimited ? 0 : 2; // 0 = no open slots shown
     for (const team of [0, 1]) {
       const list = teamLists[team];
       list.replaceChildren();
-      const members = lobby.members.filter((m) => m.team === team);
+      const members = oneList ? (team === 0 ? lobby.members : []) : lobby.members.filter((m) => m.team === team);
       for (const m of members) {
         const li = document.createElement('li');
         li.textContent = m.name + (m.id === lobby.host ? '  (host)' : '') + (m.id === lobby.you ? '  (you)' : '');
@@ -277,7 +298,7 @@ function wire(c: Connection): void {
         li.append(guns);
         list.append(li);
       }
-      for (let i = members.length; i < (mode.coop ? 4 : 2); i++) {
+      for (let i = members.length; i < (oneList ? perTeam * 2 : perTeam); i++) {
         const li = document.createElement('li');
         li.className = 'empty';
         li.textContent = 'open slot';
@@ -285,8 +306,8 @@ function wire(c: Connection): void {
       }
     }
     const other = me ? 1 - me.team : 0;
-    switchButton.disabled = lobby.members.filter((m) => m.team === other).length >= 2;
-    switchButton.hidden = !!mode.coop;
+    switchButton.disabled = !lobby.unlimited && lobby.members.filter((m) => m.team === other).length >= 2;
+    switchButton.hidden = oneList;
     startButton.hidden = !iAmHost;
     lobbyStatus.textContent = iAmHost
       ? (lobby.members.length < 2 ? 'You can start alone to look around, or wait for friends.' : '')
@@ -528,7 +549,7 @@ function frame(now: number): void {
       // With touch controls the top-right corner holds FIRE and SWAP, so the list sits below them.
       const rx = touchOn ? touch.rightColumnLeft - 12 : view.w - 14, ry = touchOn ? touch.topBarBottom + 10 : 36;
       const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, rx, ry);
-      drawKillFeed(ctx, game.kills, game.time, rx, ry + 10 + rows * 20);
+      drawKillFeed(ctx, game.kills, game.time, rx, ry + 10 + rows * 20, MODES[game.mode].ffa ? me.team : undefined);
     }
     if (game.time < game.bannerUntil) {
       ctx.font = '600 36px system-ui, sans-serif';

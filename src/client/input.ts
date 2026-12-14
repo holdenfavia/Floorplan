@@ -48,12 +48,12 @@ export class RawInput {
 }
 
 /** Which buttons a player has. "Held" values are read each tick; "pressed" ones fire once per press. */
-interface Buttons { fire: boolean; steady: boolean; reload: boolean; swap: boolean; interact: boolean; grenade: boolean; gadget: boolean }
+interface Buttons { fire: boolean; steady: boolean; reload: boolean; swap: boolean; melee: boolean; interact: boolean; grenade: boolean; gadget: boolean }
 
 /** Turns raw input into one player's InputState, once per simulation tick. */
 export abstract class PlayerController {
   protected aimAngle: number;
-  private prev: Buttons = { fire: false, steady: false, reload: false, swap: false, interact: false, grenade: false, gadget: false };
+  private prev: Buttons = { fire: false, steady: false, reload: false, swap: false, melee: false, interact: false, grenade: false, gadget: false };
 
   constructor(startAngle: number) {
     this.aimAngle = startAngle;
@@ -93,6 +93,7 @@ export abstract class PlayerController {
     s.steadyPressed = b.steady && !this.prev.steady;
     s.reloadPressed = b.reload && !this.prev.reload;
     s.swapPressed = b.swap && !this.prev.swap;
+    s.meleePressed = b.melee && !this.prev.melee;
     s.interactPressed = b.interact && !this.prev.interact;
     s.interactHeld = b.interact;
     s.grenadePressed = b.grenade && !this.prev.grenade;
@@ -151,6 +152,7 @@ export class LocalController extends PlayerController {
       steady: this.raw.down(binds.steady) || btn(6) || tb('steady'), // LT
       reload: this.raw.down(binds.reload) || btn(2) || tb('reload'), // X / Square
       swap: this.raw.down(binds.swap) || btn(3) || tb('swap'), // Y / Triangle
+      melee: this.raw.down(binds.melee) || btn(11) || tb('melee'), // right stick click
       interact: this.raw.down(binds.interact) || btn(0) || tb('interact'), // A / Cross
       grenade: this.raw.down(binds.grenade) || btn(5) || tb('grenade'), // RB / R1
       gadget: this.raw.down(binds.gadget) || btn(4) || tb('gadget'), // LB / L1
