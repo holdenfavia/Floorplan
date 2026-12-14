@@ -3,6 +3,7 @@ import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCi
 import { cutHole, wallSpot, type Hole } from './breach';
 import { WOOD, woodHealth, distToRect } from './wood';
 import { blocksSight, objectiveRooms, TEST_MAP, type Block, type DoorDef, type MapDef } from './map';
+import { inConvex, NIGHT, outdoorsAt, windowLights, windowPool } from './night';
 import { COVER, CUSHION, cushionAcceleration, DOOR, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
@@ -32,6 +33,7 @@ export interface Player {
   alive: boolean;
   steady: boolean;
   crouch: boolean; // ducked down (C): slower, hidden behind low cover
+  light: boolean; // gun flashlight on (L). Only matters on night maps
   /** Movement cushion, 0 snappy .. 100 fluid (Settings > Gameplay). Sets how fast you speed up and stop. */
   cushion: number;
   loadout: WeaponId[]; // usually [main gun, pistol]; some modes hand out just one gun
@@ -697,7 +699,60 @@ export class Game {
     const sy = ((other.x - p.x) / len) * PLAYER.radius * 0.8;
     // Crouched behind low cover: only a part of them sticking out past its end gives them away.
     const sees = (x: number, y: number) => this.canSeePoint(p, x, y, blockers, smokes) && !this.hiddenByCover(p.x, p.y, other, x, y);
-    return sees(other.x, other.y) || sees(other.x + sx, other.y + sy) || sees(other.x - sx, other.y - sy);
+    const inView = sees(other.x, other.y) || sees(other.x + sx, other.y + sy) || sees(other.x - sx, other.y - sy);
+    return inView && (!this.night || this.litFor(p, other));
+  }
+
+  // --- Night ---------------------------------------------------------------------
+
+  /** Night map: lights off (see night.ts). */
+  get night(): boolean {
+    return !!this.map.night;
+  }
+
+  /** Night: is `other` lit up (or close enough) for p to make them out? p already has a clear view of them. */
+  litFor(p: Player, other: Player): boolean {
+    if (Math.hypot(other.x - p.x, other.y - p.y) <= NIGHT.closeSight) return true;
+    if (other.light) return true; // you see their flashlight
+    if (this.tracers.some((t) => t.shooter === other.id && this.time - t.time < NIGHT.flashTime)) return true; // muzzle flash
+    return this.litAt(other.x, other.y, other);
+  }
+
+  /** Night: is there light at (x, y)? Moonlight outside, window light, or someone's flashlight beam. */
+  litAt(x: number, y: number, skip?: Player): boolean {
+    if (outdoorsAt(this.map, x, y)) return true;
+    const blockers = this.sightBlockers();
+    for (const l of windowLights(this.map)) {
+      if (!inConvex(windowPool(l), x, y)) continue;
+      // From the middle of the window, nothing in the way (light doesn't go through the next wall).
+      const wx = (l.x1 + l.x2) / 2 + l.nx * 2, wy = (l.y1 + l.y2) / 2 + l.ny * 2;
+      const d = Math.hypot(x - wx, y - wy);
+      if (castRay(wx, wy, Math.atan2(y - wy, x - wx), d, blockers) >= d - 0.01) return true;
+    }
+    return this.players.some((q) => q !== skip && this.inBeam(q, x, y));
+  }
+
+  /** Night: is (x, y) inside q's flashlight beam, with nothing (smoke included) in the way? */
+  inBeam(q: Player, x: number, y: number): boolean {
+    if (!q.alive || !q.light || q.bot === 'target') return false;
+    const d = Math.hypot(x - q.x, y - q.y);
+    if (d > NIGHT.beamRange) return false;
+    const a = Math.atan2(y - q.y, x - q.x);
+    if (d > PLAYER.radius && Math.abs(angleDiff(q.aim, a)) > deg(NIGHT.beamHalfDeg)) return false;
+    return this.sightDistance(q.x, q.y, a, d) >= d - 0.01;
+  }
+
+  /** The outline of q's flashlight beam: a fan of rays stopped by walls, doors and smoke. For drawing. */
+  beamPolygon(q: Player): { x: number; y: number }[] {
+    const blockers = this.sightBlockers(), smokes = this.smokes();
+    const half = deg(NIGHT.beamHalfDeg), steps = 36;
+    const pts = [{ x: q.x, y: q.y }];
+    for (let i = 0; i <= steps; i++) {
+      const a = q.aim - half + (2 * half * i) / steps;
+      const d = this.sightDistance(q.x, q.y, a, NIGHT.beamRange, blockers, smokes);
+      pts.push({ x: q.x + Math.cos(a) * d, y: q.y + Math.sin(a) * d });
+    }
+    return pts;
   }
 
   /** How far p can see (ignoring walls) in direction a. The cone's two edges are straight lines
@@ -833,6 +888,7 @@ export class Game {
       return;
     }
     p.crouch = !!inp.crouch;
+    p.light = inp.light !== false; // bots leave it out: their lights are always on
     // Right click is steady aim, except on the double barrel where it fires both barrels.
     p.steady = inp.steady && !this.weapon(p).bothBarrels;
     p.aimDistance = inp.aimDistance;
@@ -1655,7 +1711,7 @@ export class Game {
 function newPlayer(id: number, name: string, team: number, loadout: Loadout, gear: Gear): Player {
   return {
     id, name, team, x: 0, y: 0, vx: 0, vy: 0, aim: 0, aimDistance: 200,
-    health: PLAYER.maxHealth, alive: true, steady: false, crouch: false, cushion: CUSHION.default,
+    health: PLAYER.maxHealth, alive: true, steady: false, crouch: false, light: true, cushion: CUSHION.default,
     loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9,
