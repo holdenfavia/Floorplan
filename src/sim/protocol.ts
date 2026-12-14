@@ -1,12 +1,14 @@
 import type { Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
 import type { Gear, RoleGadgets } from './gear';
+import type { Hole } from './breach';
 import type { MapPick } from './environments';
 import type { ModeId } from './modes';
 import type { MapDef } from './map';
+import type { TimePick } from './night';
 import type { TrainingView } from './training';
 import type { TrainingAction } from './trainingmap';
 import type { SoundEvent } from './sound';
-import type { InputState, Rect } from './types';
+import type { InputState } from './types';
 import type { Loadout } from './weapons';
 import type { LoadoutAttach } from './attachments';
 
@@ -19,6 +21,7 @@ export type ClientMessage =
   | { t: 'start' } // host only: start the match
   | { t: 'mode'; mode: ModeId } // host only, in the lobby: pick the game mode
   | { t: 'map'; pick: MapPick } // host only, in the lobby: pick the kind of map (or random)
+  | { t: 'time'; pick: TimePick } // host only, in the lobby: day, night, or mixed
   | { t: 'size'; unlimited: boolean } // host only, in the lobby: 2 vs 2 (default) or Unlimited players
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
   | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets; attach?: LoadoutAttach } // your guns and grenade/gadget(s); in a match they apply from your next spawn
@@ -40,6 +43,7 @@ export interface LobbyInfo {
   playing: boolean; // a match is running in this lobby
   mode: ModeId; // the game mode the host picked
   mapPick: MapPick; // the kind of map the host picked
+  timePick: TimePick; // day, night, or mixed
   unlimited: boolean; // false: 2 vs 2, true: the host switched the lobby to Unlimited players
 }
 
@@ -68,7 +72,9 @@ export interface Snapshot {
   bannerUntil: number;
   doors: number[]; // how far each door has swung, in radians (0 = shut)
   broken: boolean[]; // blown off by a breaching charge?
-  breaches: Rect[]; // holes blown through inside walls this round, in order
+  breaches: Hole[]; // holes blown through walls this round, in order (outer: by a shaped charge)
+  wood?: number[]; // chipped wooden cover still standing: [block id, health, block id, health...]
+  smashed?: number[]; // wooden cover broken this round, by block id, in the order it broke
   locked: boolean[]; // barricaded?
   mode: ModeId;
   objective: Objective; // bomb sites, the bomb, the hostage, the round clock...

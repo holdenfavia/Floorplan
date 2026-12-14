@@ -104,7 +104,7 @@ function gunStats(w: Weapon): string {
 }
 
 function gearStats(g: GearInfo, action: GearAction): string {
-  const verb = g.id === 'breach' ? 'use it at a door or inside wall' : g.id === 'doorcam' || g.id === 'barricade' ? 'use it at a door' : 'throw';
+  const verb = g.id === 'breach' ? 'use it at a door or inside wall' : g.id === 'shaped' ? 'use it at a door or any wall' : g.id === 'doorcam' || g.id === 'barricade' ? 'use it at a door' : 'throw';
   return `${g.count} per round · press ${key(action)} to ${verb}`;
 }
 

@@ -5,8 +5,10 @@ import type { Rect } from './types';
  *  window: glass in an outside wall, blocks movement only (you can see and shoot through it). */
 export type BlockKind = 'wall' | 'crate' | 'low' | 'window';
 /** name says what the block is ("bed", "fridge", "car"...) so the renderer can draw it nicely.
- *  breakable: a thin inside wall that a breaching charge can blow a hole through (see breach.ts). */
-export interface Block extends Rect { kind: BlockKind; name?: string; breakable?: boolean }
+ *  breakable: a thin inside wall that a breaching charge can blow a hole through (see breach.ts).
+ *  exterior: a building's outside wall. Only a shaped charge can blow a hole through it.
+ *  id: where the block is in the map as it was made (Game.setMap stamps it on): names wooden cover that can break. */
+export interface Block extends Rect { kind: BlockKind; name?: string; breakable?: boolean; exterior?: boolean; id?: number }
 export interface DoorDef extends Rect { startsOpen: boolean }
 export interface Spawn { x: number; y: number; angle: number }
 
@@ -41,6 +43,7 @@ export interface MapDef {
   ground?: Ground[]; // training range: grass, paths, gravel...
   entries?: { x: number; y: number }[]; // where Last Stand bots come in (default: anywhere round the map's edge)
   labels?: Label[];
+  night?: boolean; // lights off: see night.ts
 }
 
 /** Rooms that game modes can use for bomb sites, the hostage and defenders: not hallways or stairwells,

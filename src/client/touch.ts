@@ -9,7 +9,7 @@ import { settings } from './settings';
  *  Sticks are "floating": they appear wherever your thumb lands on that half of the screen.
  *  Everything is drawn on the game canvas. */
 
-export type TouchButton = 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'melee' | 'crouch' | 'menu';
+export type TouchButton = 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'melee' | 'crouch' | 'light' | 'menu';
 
 interface Rect { x: number; y: number; w: number; h: number }
 
@@ -25,7 +25,7 @@ const MOVE_DEADZONE = 0.12;
 const AIM_DEADZONE_PX = 10; // below this the aim stick doesn't change your aim, so a light touch can't flick it
 
 const LABELS: Record<TouchButton, string> = {
-  fire: 'FIRE', steady: 'STEADY', reload: 'RELOAD', swap: 'SWAP', interact: 'DOOR', grenade: 'NADE', gadget: 'GADGET 1', gadget2: 'GADGET 2', melee: 'MELEE', crouch: 'CROUCH', menu: 'II',
+  fire: 'FIRE', steady: 'STEADY', reload: 'RELOAD', swap: 'SWAP', interact: 'DOOR', grenade: 'NADE', gadget: 'GADGET 1', gadget2: 'GADGET 2', melee: 'MELEE', crouch: 'CROUCH', light: 'LIGHT', menu: 'II',
 };
 const ROUND: TouchButton[] = ['interact', 'melee', 'grenade', 'gadget', 'gadget2'];
 
@@ -42,6 +42,10 @@ export class TouchControls {
   private taps = new Set<TouchButton>(); // pressed since the last read, so a very quick tap still counts
   /** Lit up while you're crouched (CROUCH is a toggle, so it stays lit after you let go). */
   crouched = false;
+  /** Lit up while your flashlight is on. */
+  lightOn = true;
+  /** Set by main.ts: the LIGHT button only shows on night maps. */
+  night = false;
   private move: Stick = { pointer: null, baseX: 0, baseY: 0, x: 0, y: 0, restX: 0, restY: 0 };
   private aim: Stick = { pointer: null, baseX: 0, baseY: 0, x: 0, y: 0, restX: 0, restY: 0 };
 
@@ -70,6 +74,7 @@ export class TouchControls {
     this.buttons.set('fire', { x: w - pad - bw, y: pad, w: bw, h: bh });
     this.buttons.set('swap', { x: w - pad - bw * 0.8, y: pad + bh + 6, w: bw * 0.8, h: sh });
     this.buttons.set('crouch', { x: pad, y: pad + bh + 6 + sh + 6, w: bw * 0.8, h: sh }); // tap to crouch, tap again to stand
+    this.buttons.set('light', { x: pad, y: pad + (bh + 6) + (sh + 6) * 2, w: bw * 0.8, h: sh }); // night maps: flashlight on / off
     this.buttons.set('menu', { x: w / 2 - 28, y: 2, w: 56, h: 30 });
     // Right thumb: a column of round buttons along the right edge, above the aim stick.
     const d = small ? 44 : 66, gap = small ? 6 : 12;
@@ -137,6 +142,7 @@ export class TouchControls {
     const p = this.pos(e);
     // Buttons first (with a little slack around them, since fingers are imprecise).
     for (const [name, r] of this.buttons) {
+      if (name === 'light' && !this.night) continue;
       if (p.x >= r.x - 6 && p.x <= r.x + r.w + 6 && p.y >= r.y - 6 && p.y <= r.y + r.h + 6) {
         if (name === 'menu') { this.onMenu(); return; }
         this.held.set(e.pointerId, name);
@@ -188,7 +194,8 @@ export class TouchControls {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const [name, r] of this.buttons) {
-      const on = this.showing(name) || (name === 'crouch' && this.crouched);
+      if (name === 'light' && !this.night) continue;
+      const on = this.showing(name) || (name === 'crouch' && this.crouched) || (name === 'light' && this.lightOn);
       const accent = name === 'fire' ? '255,120,80' : name === 'steady' ? '110,170,255' : '255,255,255';
       ctx.fillStyle = on ? `rgba(${accent},0.45)` : 'rgba(20,22,26,0.45)';
       ctx.strokeStyle = `rgba(${accent},${on ? 0.95 : 0.55})`;
