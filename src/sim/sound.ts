@@ -36,6 +36,7 @@ export interface SoundEvent {
   src: number; // who made it (or got hit, for 'hit' and 'death'); -1 for nobody
   w?: string; // weapon id, for gun sounds
   q?: number; // loudness 0..1 where it varies (footsteps)
+  sup?: 1; // a suppressed shot: quiet, and only heard close by
 }
 
 /** How far away (world units) each kind of sound can be heard by an enemy. A house is about 1000 across.

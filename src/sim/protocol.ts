@@ -10,6 +10,7 @@ import type { TrainingAction } from './trainingmap';
 import type { SoundEvent } from './sound';
 import type { InputState } from './types';
 import type { Loadout } from './weapons';
+import type { LoadoutAttach } from './attachments';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
 
@@ -23,7 +24,7 @@ export type ClientMessage =
   | { t: 'time'; pick: TimePick } // host only, in the lobby: day, night, or mixed
   | { t: 'size'; unlimited: boolean } // host only, in the lobby: 2 vs 2 (default) or Unlimited players
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
-  | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets } // your guns and grenade/gadget(s); in a match they apply from your next spawn
+  | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets; attach?: LoadoutAttach } // your guns and grenade/gadget(s); in a match they apply from your next spawn
   | { t: 'cushion'; cushion: number } // your movement cushion setting, 0 snappy .. 100 fluid
   | { t: 'training'; name: string } // play the training range alone
   | { t: 'training-action'; action: TrainingAction } // training: same as pressing E at a terminal

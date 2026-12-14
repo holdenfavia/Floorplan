@@ -42,6 +42,7 @@ export interface Weapon {
   falloffStart?: number; // damage starts dropping past this distance...
   falloffMinMultiplier?: number; // ...down to this fraction of full damage at maxRange
   barrelLength?: number; // where the bullet leaves the gun, past the player's body edge
+  suppressed?: boolean; // set by the suppressor attachment: enemies only hear and see the shot up close
 }
 
 export type WeaponId =
