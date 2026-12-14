@@ -6,6 +6,7 @@ import type { ModeId } from './modes';
 import type { MapDef } from './map';
 import type { TrainingView } from './training';
 import type { TrainingAction } from './trainingmap';
+import type { SoundEvent } from './sound';
 import type { InputState } from './types';
 import type { Loadout } from './weapons';
 
@@ -76,6 +77,7 @@ export interface Snapshot {
   tracers: Tracer[]; // gunfire is always visible
   thrown: Thrown[]; // grenades and gadgets you can see or hear, and every smoke cloud
   blasts: Blast[]; // explosions and flashes are always visible
+  sounds: SoundEvent[]; // noises from the last half second that you're close enough to hear
   pings: Ping[]; // enemies your team's motion sensors picked up
   roster: RosterEntry[]; // everyone in the match, for the scoreboard
   training?: TrainingView; // training range only: enemies left, clock, terminal labels

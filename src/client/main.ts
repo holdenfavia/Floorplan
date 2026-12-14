@@ -18,6 +18,8 @@ import { WEAPONS } from '../sim/weapons';
 import { buildSettings } from './home';
 import { controlsHint, isMenuKey, key } from './keybinds';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
+import { audio, type Surface } from './audio';
+import { pointInRect } from '../sim/geometry';
 import { TouchControls } from './touch';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
@@ -213,6 +215,22 @@ canvas.addEventListener('pointerup', (e) => {
 // Your own player, run ahead of the server so keys and the trigger respond right away.
 const predictor = new Predictor();
 let accumulator = 0;
+let lastBlind = 0;
+
+// What the sound needs to know about the house: walls between you and a noise, the floor underfoot, indoors or out.
+const inside = (x: number, y: number) => game.map.indoor.some((r) => pointInRect(x, y, r));
+audio.world = {
+  occluded: (x, y) => !game.clearLine(audio.listener.x, audio.listener.y, x, y, false),
+  indoors: inside,
+  surface: (x, y): Surface => {
+    const room = game.map.rooms?.find((r) => pointInRect(x, y, r));
+    if (room) return room.type === 'kitchen' || room.type === 'bathroom' ? 'tile' : room.type === 'concrete' ? 'concrete' : 'wood';
+    if (inside(x, y)) return 'wood';
+    const ground = [...(game.map.ground ?? [])].reverse().find((g) => pointInRect(x, y, g)); // painted in order: the last one is on top
+    if (ground) return ground.kind === 'grass' || ground.kind === 'mown' ? 'grass' : ground.kind === 'concrete' ? 'concrete' : 'gravel';
+    return game.map.outdoor === 'grass' ? 'grass' : 'concrete';
+  },
+};
 let lastTime = performance.now();
 
 // --- Screens -------------------------------------------------------------------------
@@ -337,6 +355,7 @@ function wire(c: Connection): void {
   };
   c.onStarted = () => {
     lastRound = -1;
+    audio.reset();
     predictor.reset();
     show('game');
     // The Esc menu is a little different on the training range.
@@ -522,6 +541,7 @@ function frame(now: number): void {
     }
     me = shownMe()!;
     game.players.push(me);
+
     const merged = predictor.mergeTracers(game.tracers, conn.myId, game.time);
     game.tracers.length = 0;
     game.tracers.push(...merged);
@@ -531,6 +551,15 @@ function frame(now: number): void {
     const watched = me.alive ? undefined : game.players.find((p) => p.id === latestSnap.watching && p.alive);
     const isGhost = !me.alive && latestSnap.watching === GHOST;
     if (isGhost && !ghost) ghost = { x: camera.x, y: camera.y }; // start floating from where the camera is
+
+    // Sound: heard from where you are (or the teammate you're watching, or your ghost). Your own gun and
+    // feet come from prediction (instant), everything else from the server.
+    const ears = watched ?? (isGhost && ghost ? ghost : me);
+    audio.listener.x = ears.x; audio.listener.y = ears.y;
+    audio.predicted(game.predictedSounds, conn.myId);
+    audio.events(latestSnap.sounds ?? [], conn.myId, latestSnap.time);
+    if (me.blind > lastBlind + 0.3) audio.flashed(me.blind);
+    lastBlind = me.blind;
     if (!isGhost) ghost = null;
     // As a ghost you're nobody: no fog (the server already left out what you may not see).
     const eyes = watched ?? (ghost ? { ...me, x: ghost.x, y: ghost.y, blind: 0 } : me);
@@ -613,4 +642,4 @@ layout();
 requestAnimationFrame(frame);
 
 // Handy for poking at things from the browser console.
-(window as unknown as { floorplan: unknown }).floorplan = { game, controller, get view() { return view; }, get conn() { return conn; } };
+(window as unknown as { floorplan: unknown }).floorplan = { game, controller, audio, get view() { return view; }, get conn() { return conn; } };
