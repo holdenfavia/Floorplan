@@ -14,9 +14,9 @@ export const PLAYER = {
   doorReach: 70,
 };
 
-/** Doors: hold E to swing one, let go to leave it at that angle. */
+/** Doors: tap E to open one (it swings away from you) or close it. */
 export const DOOR = {
-  swingDegPerSec: 110, // a full swing takes a bit under a second
+  swingDegPerSec: 300, // a full swing takes about a third of a second
   maxSwingDeg: 90,
   thickness: 6, // the door slab, for blocking
 };

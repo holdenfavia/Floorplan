@@ -1,7 +1,7 @@
-import type { Game, Player } from '../sim/game';
+import type { Door, Game, Player } from '../sim/game';
 import type { RosterEntry } from '../sim/protocol';
 import type { TrainingView } from '../sim/training';
-import { PLAYER, TEAM_NAMES } from '../sim/tuning';
+import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects, drawStationLabel } from './art';
 import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
@@ -63,8 +63,26 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
 function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
   drawMapArt(ctx, game.baseMap, game.map, game.breaches);
   drawShotDecals(ctx, game.tracers, game.round);
-  for (const d of game.doors) drawDoorArt(ctx, d);
+  const now = performance.now(), dt = Math.min((now - lastDoorFrame) / 1000, 0.1);
+  lastDoorFrame = now;
+  for (const d of game.doors) {
+    const a = shownDoorAngle(d, dt);
+    drawDoorArt(ctx, a === d.angle ? d : { ...d, angle: a, open: a !== 0 });
+  }
   drawObjectiveFloor(ctx, game);
+}
+
+/** Doors arrive from the server in steps (30 updates a second). Draw them swinging smoothly
+ *  toward where the server says they are, a little faster than they really swing so they keep up. */
+const shownDoors = new WeakMap<Door, number>();
+let lastDoorFrame = 0;
+function shownDoorAngle(d: Door, dt: number): number {
+  const prev = shownDoors.get(d);
+  const step = ((DOOR.swingDegPerSec * 1.3) * Math.PI / 180) * dt;
+  const diff = prev === undefined || d.broken ? 0 : d.angle - prev;
+  const a = Math.abs(diff) <= step ? d.angle : prev! + Math.sign(diff) * step;
+  shownDoors.set(d, a);
+  return a;
 }
 
 function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {

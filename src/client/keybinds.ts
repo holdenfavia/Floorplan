@@ -24,12 +24,17 @@ export const ACTIONS: ActionInfo[] = [
 
 export const DEFAULT_BINDS: Record<Action, string> = {
   up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD',
-  fire: 'Mouse0', steady: 'Mouse2', reload: 'KeyR', swap: 'KeyQ',
+  fire: 'Space', steady: 'Mouse2', reload: 'KeyR', swap: 'KeyQ',
   interact: 'KeyE', grenade: 'KeyG', gadget: 'KeyF',
 };
 
-/** Keys you can't bind: Escape always opens the menu. */
-export const RESERVED = new Set(['Escape']);
+/** Keys you can't bind: Escape always opens the menu, and so does ` / ~ (iPad keyboards often have no Esc). */
+export const RESERVED = new Set(['Escape', 'Backquote']);
+
+/** True for the keys that act as Esc: Escape itself, or ` / ~. */
+export function isMenuKey(e: KeyboardEvent): boolean {
+  return e.code === 'Escape' || e.code === 'Backquote' || e.key === '`' || e.key === '~';
+}
 
 const KEY = 'floorplan-keybinds';
 
@@ -41,7 +46,11 @@ function load(): Record<Action, string> {
       const v = saved[a.id];
       if (typeof v === 'string' && v && !RESERVED.has(v)) binds[a.id] = v;
     }
-  } catch { /* bad data: use defaults */ }
+    // Fire used to default to left click. Move players who still have that onto the new default
+    // (Space) once; left click keeps firing anyway (see clickFires).
+    if (saved.v !== 2 && binds.fire === 'Mouse0' && !ACTIONS.some((a) => binds[a.id] === 'Space')) binds.fire = 'Space';
+  }
+  catch { /* bad data: use defaults */ }
   return binds;
 }
 
@@ -52,7 +61,7 @@ const listeners: (() => void)[] = [];
 export function onBindsChange(fn: () => void): void { listeners.push(fn); }
 
 function save(): void {
-  try { localStorage.setItem(KEY, JSON.stringify(binds)); } catch { /* private mode */ }
+  try { localStorage.setItem(KEY, JSON.stringify({ ...binds, v: 2 })); } catch { /* private mode */ }
   for (const fn of listeners) fn();
 }
 
@@ -69,6 +78,9 @@ export function resetBinds(): void {
   Object.assign(binds, DEFAULT_BINDS);
   save();
 }
+
+/** Left click also fires, unless you've bound left click to another action. */
+export const clickFires = (): boolean => !ACTIONS.some((a) => a.id !== 'fire' && binds[a.id] === 'Mouse0');
 
 /** A name for a code, e.g. "W", "Space", "Left click", "L Shift". short: "LMB" etc. for tight spots like the HUD. */
 export function keyLabel(code: string, short = false): string {
@@ -96,6 +108,6 @@ export const key = (a: Action, short = false): string => keyLabel(binds[a], shor
 export function controlsHint(): string {
   const move = [binds.up, binds.left, binds.down, binds.right].map((c) => keyLabel(c));
   const moveText = move.join('') === 'WASD' ? 'WASD' : move.join(' ');
-  return `${moveText} move · Mouse aim · ${key('fire')} fire · ${key('steady')} steady aim · ${key('reload')} reload · ` +
-    `${key('swap')} swap gun · hold ${key('interact')} door / objective · ${key('grenade')} grenade · ${key('gadget')} gadget`;
+  return `${moveText} move · Mouse aim · ${key('fire')}${binds.fire !== 'Mouse0' && clickFires() ? ' / click' : ''} fire · ${key('steady')} steady aim · ${key('reload')} reload · ` +
+    `${key('swap')} swap gun · ${key('interact')} door · hold ${key('interact')} objective · ${key('grenade')} grenade · ${key('gadget')} gadget`;
 }

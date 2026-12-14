@@ -5,7 +5,8 @@ import {
   ATTACK_GADGETS, cleanGear, cleanRoleGadgets, DEFEND_GADGETS, GADGETS, GEAR, GRENADES, type Gear, type GearInfo, type RoleGadgets,
 } from '../sim/gear';
 import { DEFAULT_MODE, MODES, PRICES, type ModeId } from '../sim/modes';
-import { drawGearIcon, drawGunIcon } from './hud';
+import { drawGearIcon } from './hud';
+import { drawGunSprite } from './gunsprites';
 
 /** The loadout screen: main gun, pistol, grenade and gadget. It opens from the home screen,
  *  the lobby and the Esc menu. You keep three preferred loadouts in this browser (localStorage);
@@ -162,11 +163,10 @@ function artCanvas(c: Choice, cssW: number, cssH: number): HTMLCanvasElement {
   ctx.scale(dpr, dpr);
   const ink = cssVar('--ink');
   if (c.gun) {
-    // Guns are drawn in a 100 x 26 box; pistols are short, so draw them smaller and centred.
+    // Pistols are short, so they get a smaller box than main guns (keeps their size believable next to rifles).
     const pistol = c.gun.slot === 'secondary';
-    const w = pistol ? cssW * 0.6 : cssW * 0.94;
-    const h = w * 0.26;
-    drawGunIcon(ctx, c.gun.id, (cssW - w) / 2, (cssH - h) / 2, w, h, ink);
+    const w = pistol ? cssW * 0.7 : cssW, h = pistol ? cssH * 0.85 : cssH;
+    drawGunSprite(ctx, c.gun.id, (cssW - w) / 2, (cssH - h) / 2, w, h, ink, cssVar('--paper'));
   } else if (c.gear) {
     const h = cssH * 0.8, w = h * 1.1;
     drawGearIcon(ctx, c.gear.id, (cssW - w) / 2, (cssH - h) / 2, w, h, ink, cssVar('--paper'));
@@ -335,7 +335,7 @@ export class LoadoutPicker {
       const top = el('span', 'lo-slot-top');
       top.append(el('span', 'lo-slot-num', String(i + 1).padStart(2, '0')), el('span', 'lo-slot-name', p.name));
       const gun = gunChoice(WEAPONS[p.kit.guns[0]]);
-      b.append(top, artCanvas(gun, 150, 34), el('span', 'lo-slot-sub', `${WEAPONS[p.kit.guns[0]].name} · ${WEAPONS[p.kit.guns[1]].name}`));
+      b.append(top, artCanvas(gun, 160, 44), el('span', 'lo-slot-sub', `${WEAPONS[p.kit.guns[0]].name} · ${WEAPONS[p.kit.guns[1]].name}`));
       b.addEventListener('click', () => this.usePreset(i));
       this.slotList.append(b);
     });
@@ -357,7 +357,7 @@ export class LoadoutPicker {
       if (p) name.append(p);
       if (c.gun) {
         const big = i === 0;
-        t.append(kicker, name, artCanvas(c, big ? 360 : 200, big ? 96 : 64), statBars(c.gun), el('span', 'lo-change', 'Change ▸'));
+        t.append(kicker, name, artCanvas(c, big ? 420 : 220, big ? 130 : 80), statBars(c.gun), el('span', 'lo-change', 'Change ▸'));
         box.append(t);
       } else {
         const text = el('span', 'lo-gear-text');
@@ -386,7 +386,7 @@ export class LoadoutPicker {
     const detail = el('aside', 'lo-detail');
     const show = (c: Choice) => {
       detail.replaceChildren(el('span', 'lo-kicker', c.id === current.id ? 'Equipped' : s.label), el('h3', 'lo-detail-name', c.name),
-        artCanvas(c, c.gun ? 280 : 90, c.gun ? 74 : 80), el('p', 'lo-blurb', c.blurb));
+        artCanvas(c, c.gun ? 288 : 90, c.gun ? 100 : 80), el('p', 'lo-blurb', c.blurb));
       if (c.gun) detail.append(statBars(c.gun, current.gun));
       detail.append(el('p', 'lo-line', c.stats()));
     };
@@ -396,7 +396,7 @@ export class LoadoutPicker {
       const name = el('span', 'lo-option-name', c.name);
       const p = this.price(c.id);
       if (p) name.append(p);
-      b.append(artCanvas(c, c.gun ? 150 : 50, c.gun ? 40 : 44), name);
+      b.append(artCanvas(c, c.gun ? 170 : 50, c.gun ? 58 : 44), name);
       if (c.id === current.id) b.append(el('span', 'lo-badge', 'Equipped'));
       b.addEventListener('mouseenter', () => show(c));
       b.addEventListener('focus', () => show(c));

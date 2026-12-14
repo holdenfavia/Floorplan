@@ -1,16 +1,17 @@
-/** Checks for doors that swing gradually while E is held, run with: npm test */
+/** Checks for doors: tap E to open (swings away from you) or close, run with: npm test */
 import { doorShape, Game } from '../src/sim/game';
-import { pushCircleOutOfRect } from '../src/sim/geometry';
+import { generateHouse } from '../src/sim/housegen';
+import { pointInRect, pushCircleOutOfRect } from '../src/sim/geometry';
 import { PLAYER } from '../src/sim/tuning';
 import { emptyInput } from '../src/sim/types';
 const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 const deg = (r: number) => Math.round((Math.abs(r) * 180) / Math.PI);
 function place(p: any, x: number, y: number) { p.x = x; p.y = y; p.vx = p.vy = 0; }
-/** Holds E for `secs` (pressing it on the first tick). Optionally walks too. */
-function hold(g: Game, p: any, secs: number, move = { x: 0, y: 0 }, held = true) {
+/** Runs the game for `secs`. Taps E on the first tick if `tap`. Optionally walks too. */
+function run(g: Game, p: any, secs: number, tap = false, move = { x: 0, y: 0 }) {
   for (let i = 0; i < Math.round(secs * 60); i++) {
     const inp = emptyInput(0);
-    inp.interactHeld = held; inp.interactPressed = held && i === 0;
+    inp.interactPressed = inp.interactHeld = tap && i === 0;
     inp.moveX = move.x; inp.moveY = move.y;
     g.step(new Map([[p.id, inp]]), 1 / 60);
   }
@@ -23,35 +24,58 @@ place(b, 1000, 300);
 const d = g.doors.find((x) => x.x < 800 && x.x + x.w > 800 && x.y < 500 && x.y + x.h > 500)!;
 place(a, 760, 500);
 ok(!d.open && d.angle === 0, 'door starts shut');
-hold(g, a, 0.3);
-const part = Math.abs(d.angle);
-ok(d.open && deg(part) > 15 && deg(part) < 50, `holding E for 0.3s opens it part way (${deg(part)} degrees)`);
-hold(g, a, 1, undefined, false);
-ok(Math.abs(d.angle) === part, 'letting go leaves it where it is');
-// It swung away from A (A is on the west side, so the free end moved east).
-const s = doorShape(d).slab!;
-ok(s.x2 > 800, 'it swung away from the player who opened it');
-// Still a door: a ray straight through its middle gets stopped.
-ok(!g.clearLine(760, 500, 860, 500, false) || !g.clearLine(760, 530, 860, 530, false), 'a half open door still blocks bullets and sight');
-// Hold again: goes the other way (closes).
-hold(g, a, 1.2);
-ok(d.angle === 0 && !d.open, 'the next hold of E swings it shut again');
-// Hold again: opens all the way and stops at 90 degrees.
-hold(g, a, 1.5);
-ok(deg(d.angle) === 90, `a long hold opens it all the way (${deg(d.angle)} degrees)`);
+run(g, a, 0.1, true);
+ok(d.open && deg(d.angle) > 10 && deg(d.angle) < 90, `one tap starts it swinging (${deg(d.angle)} degrees after 0.1s)`);
+run(g, a, 0.5);
+ok(deg(d.angle) === 90, `and it swings all the way open by itself (${deg(d.angle)} degrees)`);
+ok(doorShape(d).slab!.x2 > 800, 'it swung away from the player who opened it');
 ok(g.moveBlockers().includes(d) === false && g.moveBlockers().some((r) => r.slab), 'the open door is still solid (its slab)');
-// Walk through the gap.
+// Tap again: it closes.
+run(g, a, 0.5, true);
+ok(d.angle === 0 && !d.open, 'the next tap swings it shut');
+// From the other side it opens the other way.
+place(a, 840, 500);
+run(g, a, 0.5, true);
+ok(deg(d.angle) === 90 && doorShape(d).slab!.x2 < 800, 'opened from the east side, it swings west');
+// Tap while it's still swinging: it turns around.
+run(g, a, 0.5, true);
+place(a, 760, 500);
+run(g, a, 0.1, true);
+run(g, a, 0.05, true);
+run(g, a, 0.5);
+ok(d.angle === 0, 'tapping again mid-swing sends it back');
+// Walk through the open doorway.
+run(g, a, 0.5, true);
 place(a, 760, 515);
-for (let i = 0; i < 90; i++) { const inp = emptyInput(0); inp.moveX = 1; g.step(new Map([[a.id, inp]]), 1 / 60); }
+run(g, a, 1.5, false, { x: 1, y: 0 });
 ok(a.x > 820, `you can walk through the open doorway (x ${a.x.toFixed(0)})`);
 // Walking into the slab itself: blocked.
 place(a, 830, 600);
 const slab = doorShape(d).slab!;
-for (let i = 0; i < 90; i++) { const inp = emptyInput(0); inp.moveY = -1; g.step(new Map([[a.id, inp]]), 1 / 60); }
+run(g, a, 1.5, false, { x: 0, y: -1 });
 ok(a.y > slab.y1 + PLAYER.radius, `you can't walk through the door slab itself (y ${a.y.toFixed(0)})`);
-// A door won't swing through someone: B stands where it would close.
+// A door won't swing through someone: B stands where it would close. It waits, then shuts once B moves.
 place(a, 760, 500);
 place(b, 790, 500);
-hold(g, a, 1.5);
+run(g, a, 0.6, true);
 ok(d.open && deg(d.angle) > 0, `closing stops against a player in the doorway (${deg(d.angle)} degrees)`);
 ok(!pushCircleOutOfRect({ x: b.x, y: b.y }, PLAYER.radius - 1, doorShape(d)), 'and doesn\'t push into them');
+place(b, 1000, 300);
+run(g, a, 0.6);
+ok(d.angle === 0, 'once they step away it finishes closing');
+
+// Random houses: no door ever swings into a wall or furniture.
+let bad = 0, doors = 0;
+for (let seed = 1; seed <= 60; seed++) {
+  const h = new Game(generateHouse(seed));
+  for (const door of h.doors) {
+    for (const angle of [door.room[0], -door.room[1]]) {
+      doors++;
+      const s = doorShape(door, angle).slab;
+      if (!s) continue;
+      const tip = { x: s.x1 + (s.x2 - s.x1) * 0.9, y: s.y1 + (s.y2 - s.y1) * 0.9 };
+      if (h.map.blocks.some((r) => pointInRect(tip.x, tip.y, r))) bad++;
+    }
+  }
+}
+ok(bad === 0, `doors stop before walls and furniture (${bad} of ${doors} swings hit something)`);

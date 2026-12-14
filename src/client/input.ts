@@ -1,5 +1,5 @@
 import { emptyInput, type InputState } from '../sim/types';
-import { binds } from './keybinds';
+import { binds, clickFires } from './keybinds';
 import { settings } from './settings';
 import { findAssist, type AssistTarget } from '../sim/aimassist';
 import type { Weapon } from '../sim/weapons';
@@ -142,7 +142,7 @@ export class LocalController extends PlayerController {
     const btn = (i: number) => !!g && (g.buttons[i]?.value ?? 0) > 0.4;
     return {
       // Your keys come from the Keybinds screen (keybinds.ts); gamepad buttons are fixed.
-      fire: this.raw.down(binds.fire) || btn(7), // RT
+      fire: this.raw.down(binds.fire) || (clickFires() && this.raw.down('Mouse0')) || btn(7), // RT; left click always fires too
       steady: this.raw.down(binds.steady) || btn(6), // LT
       reload: this.raw.down(binds.reload) || btn(2), // X / Square
       swap: this.raw.down(binds.swap) || btn(3), // Y / Triangle
