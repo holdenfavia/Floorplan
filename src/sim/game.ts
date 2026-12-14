@@ -1,12 +1,12 @@
 import { GHOST, GHOST_SEES_ALL } from './spectate';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
-import { cutHole, wallSpot } from './breach';
+import { cutHole, wallSpot, type Hole } from './breach';
 import { blocksSight, objectiveRooms, TEST_MAP, type DoorDef, type MapDef } from './map';
 import { COVER, CUSHION, cushionAcceleration, DOOR, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, SENSOR, SMOKE, THROW,
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, SENSOR, SMOKE, THROW,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -191,14 +191,14 @@ export interface Thrown {
   life: number; // seconds left once active
   radius: number; // smoke: how big the cloud is right now
   door: number; // breaching charge, door camera: which door it is stuck to (-1 otherwise)
-  hole?: Rect; // breaching charge on a wall: the hole it will blow
+  hole?: Hole; // breaching or shaped charge on a wall: the hole it will blow
   next: number; // sensor: seconds to the next scan. decoy: seconds to the next fake shot
   burst: number; // decoy: fake shots left in this burst
   dir: number; // decoy: which way the fake gun points
 }
 
 /** An explosion or flash going off, shown for a moment to everyone (they're loud). */
-export interface Blast { kind: 'frag' | 'flash' | 'breach'; x: number; y: number; time: number }
+export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped'; x: number; y: number; time: number }
 
 /** A motion sensor spotted an enemy here. Only the sensor owner's team gets these. */
 export interface Ping { team: number; x: number; y: number; time: number; until?: number }
@@ -230,7 +230,7 @@ export class Game {
   /** The map as it was made, before any holes: what the server sends to browsers. */
   baseMap!: MapDef;
   /** Holes blown through walls this round, in order. Browsers get the list in every snapshot. */
-  breaches: Rect[] = [];
+  breaches: Hole[] = [];
   /** Goes up whenever walls change (new map, new hole), so drawings and bot paths know to update. */
   mapVersion = 0;
   readonly players: Player[] = [];
@@ -283,8 +283,8 @@ export class Game {
     this.doors = map.doors.map((d) => newDoor(d, map.blocks));
   }
 
-  /** Blows a hole through the inside walls it touches (hard breaching). */
-  breach(hole: Rect): void {
+  /** Blows a hole through the walls it touches (hard breaching). */
+  breach(hole: Hole): void {
     this.breaches.push(hole);
     cutHole(this.map.blocks, hole);
     this.mapVersion++;
@@ -299,8 +299,8 @@ export class Game {
   }
 
   /** Browsers: match the server's list of holes. */
-  syncBreaches(holes: Rect[]): void {
-    const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+  syncBreaches(holes: Hole[]): void {
+    const same = (a: Hole, b: Hole) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && !a.outer === !b.outer;
     if (holes.length < this.breaches.length || this.breaches.some((h, i) => !same(h, holes[i]))) this.repairWalls();
     for (let i = this.breaches.length; i < holes.length; i++) this.breach(holes[i]);
   }
@@ -1364,13 +1364,16 @@ export class Game {
       id: this.nextThrownId++, kind, owner: p.id, team: p.team, vx: 0, vy: 0,
       active: false, life: 0, radius: 0, door: -1, next: 0, burst: 3, dir: p.aim,
     };
-    const wall = kind === 'breach' ? wallSpot(this.map.blocks, p.x, p.y, PLAYER.radius) : null;
-    // Right next to a door, the charge goes on the door; otherwise on an inside wall you're touching.
+    const charge = kind === 'breach' ? BREACH : kind === 'shaped' ? SHAPED : null;
+    // A shaped charge also sticks to a building's outside walls.
+    const wall = charge ? wallSpot(this.map.blocks, p.x, p.y, PLAYER.radius, kind === 'shaped') : null;
+    // Right next to a door, the charge goes on the door; otherwise on a wall you're touching.
     const doorInTheWay = wall && this.doors.some((d) => !d.broken && overlapsRect(grow(wall.hole, 12), d));
-    if (wall && !doorInTheWay) {
-      this.thrown.push({ ...base, x: wall.cx, y: wall.cy, timer: BREACH.fuse, hole: wall.hole, dir: wall.dir });
-      p.throwLeft = BREACH.plantTime;
-    } else if (kind === 'breach') {
+    if (charge && wall && !doorInTheWay) {
+      this.thrown.push({ ...base, x: wall.cx, y: wall.cy, timer: charge.fuse, hole: wall.hole, dir: wall.dir });
+      p.throwLeft = charge.plantTime;
+      this.sound('plant', wall.cx, wall.cy, p.id);
+    } else if (charge) {
       const di = this.nearestDoor(p, PLAYER.doorReach + 10);
       if (di < 0) return; // nothing to stick it to
       const d = this.doors[di];
@@ -1379,8 +1382,8 @@ export class Game {
       // Stuck to your side of the door.
       const x = vertical ? cx + Math.sign(p.x - cx || 1) * (d.w / 2 + 3) : cx;
       const y = vertical ? cy : cy + Math.sign(p.y - cy || 1) * (d.h / 2 + 3);
-      this.thrown.push({ ...base, x, y, timer: BREACH.fuse, door: di });
-      p.throwLeft = BREACH.plantTime;
+      this.thrown.push({ ...base, x, y, timer: charge.fuse, door: di });
+      p.throwLeft = charge.plantTime;
       this.sound('plant', x, y, p.id);
     } else if (kind === 'barricade') {
       const di = this.nearestDoor(p, PLAYER.doorReach + 10);
@@ -1452,7 +1455,7 @@ export class Game {
       if (!t.active) {
         t.timer -= dt;
         if (t.timer > 0) continue;
-        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach') { this.detonate(t); continue; }
+        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach' || t.kind === 'shaped') { this.detonate(t); continue; }
         if (!stopped) continue; // smoke, sensor and decoy switch on once they come to rest
         t.vx = t.vy = 0;
         t.active = true;
@@ -1537,13 +1540,13 @@ export class Game {
 
   private detonate(t: Thrown): void {
     this.thrown.splice(this.thrown.indexOf(t), 1);
-    if (t.kind === 'breach') {
+    if (t.kind === 'breach' || t.kind === 'shaped') {
       const d = this.doors[t.door];
       if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = d.target = 0; }
       if (t.hole) this.breach(t.hole);
     }
     this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
-    this.sound(t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
+    this.sound(t.kind === 'shaped' ? 'breach' : t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
     const owner = this.players.find((o) => o.id === t.owner) ?? null;
     for (const o of this.players) {
       if (!o.alive) continue;
@@ -1557,10 +1560,10 @@ export class Game {
         o.blind = Math.max(o.blind, blind);
         continue;
       }
-      const spec = t.kind === 'frag' ? FRAG : { ...BREACH, killRadius: 20 };
+      const spec = t.kind === 'frag' ? FRAG : { ...(t.kind === 'shaped' ? SHAPED : BREACH), killRadius: 20 };
       if (dist > spec.radius || !this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
       const f = dist <= spec.killRadius ? 1 : 1 - (dist - spec.killRadius) / (spec.radius - spec.killRadius);
-      if (t.kind === 'breach') o.blind = Math.max(o.blind, BREACH.stun * f + 0.3);
+      if (t.kind === 'breach' || t.kind === 'shaped') o.blind = Math.max(o.blind, (t.kind === 'shaped' ? SHAPED : BREACH).stun * f + 0.3);
       this.damage(o, spec.maxDamage * f, owner, t.kind, t);
     }
   }
