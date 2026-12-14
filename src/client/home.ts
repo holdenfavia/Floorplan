@@ -38,7 +38,7 @@ export function buildKeybinds(root: HTMLElement): void {
   reset.addEventListener('click', () => { stop(); resetBinds(); });
   const help = el('p', 'note', 'Click a key, then press the new key or mouse button. Esc or ` cancels. ' +
     'If the key is already used, the two actions swap. Esc (or ` / ~ on iPad) always opens the menu.');
-  const pad = el('p', 'note', 'Gamepad: left stick move · right stick aim · RT fire · LT steady · X reload · Y swap · A door / use · RB grenade · LB gadget');
+  const pad = el('p', 'note', 'Gamepad: left stick move · right stick aim · RT fire · LT steady · X reload · Y swap · A door / use · RB grenade · LB gadget 1 · B gadget 2');
   // Movement style sits with the movement keys. It's stored with the other settings (settings.ts).
   const moveRow = el('div', 'setting');
   const moveText = el('span');

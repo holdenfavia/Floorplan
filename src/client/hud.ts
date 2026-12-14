@@ -27,7 +27,7 @@ export function drawWeaponHud(ctx: Ctx, game: Game, p: Player, vw: number, vh: n
 /** One slim strip along the bottom centre. Health on the left, ammo in the middle,
  *  both guns as small icons on the right. */
 function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): void {
-  const W = 590, H = 40;
+  const W = 652, H = 40;
   // Shrink on narrow (phone) screens so the bottom corners stay free.
   const s = Math.min(1, Math.max(0.6, (vw - 520) / (W + 20)));
   const w = game.weapon(p);
@@ -100,7 +100,7 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
     ctx.globalAlpha = 1;
   });
 
-  // Grenade and gadget: icon, how many are left, and the key that uses them (not in modes without gear).
+  // Grenade and the two gadgets: icon, how many are left, and the key that uses them (not in modes without gear).
   if (MODES[game.mode].gear) {
     ctx.fillStyle = 'rgba(255,255,255,0.15)';
     ctx.fillRect(left + 456, 8, 1, H - 16);
@@ -116,7 +116,7 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
     ctx.fillText(`${left_}`, x + 27, H / 2 + 1);
     ctx.font = `600 9px ${FONT}`;
     ctx.fillStyle = TEXT_DIM;
-    ctx.fillText(key(i === 0 ? 'grenade' : 'gadget', true), x + 40, H / 2 + 1);
+    ctx.fillText(key(i === 0 ? 'grenade' : i === 1 ? 'gadget' : 'gadget2', true), x + 40, H / 2 + 1);
     ctx.globalAlpha = 1;
   });
   ctx.restore();

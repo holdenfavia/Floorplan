@@ -48,12 +48,12 @@ export class RawInput {
 }
 
 /** Which buttons a player has. "Held" values are read each tick; "pressed" ones fire once per press. */
-interface Buttons { fire: boolean; steady: boolean; reload: boolean; swap: boolean; melee: boolean; interact: boolean; grenade: boolean; gadget: boolean }
+interface Buttons { fire: boolean; steady: boolean; reload: boolean; swap: boolean; melee: boolean; interact: boolean; grenade: boolean; gadget: boolean; gadget2: boolean }
 
 /** Turns raw input into one player's InputState, once per simulation tick. */
 export abstract class PlayerController {
   protected aimAngle: number;
-  private prev: Buttons = { fire: false, steady: false, reload: false, swap: false, melee: false, interact: false, grenade: false, gadget: false };
+  private prev: Buttons = { fire: false, steady: false, reload: false, swap: false, melee: false, interact: false, grenade: false, gadget: false, gadget2: false };
 
   constructor(startAngle: number) {
     this.aimAngle = startAngle;
@@ -98,6 +98,7 @@ export abstract class PlayerController {
     s.interactHeld = b.interact;
     s.grenadePressed = b.grenade && !this.prev.grenade;
     s.gadgetPressed = b.gadget && !this.prev.gadget;
+    s.gadget2Pressed = b.gadget2 && !this.prev.gadget2;
     s.aimDistance = this.updateAim(dt, b.steady);
     const a = this.assist && settings.aimAssist !== 'off'
       ? findAssist(this.aimAngle, this.assist.me, this.assist.targets, this.assist.weapon, settings.aimAssist)
@@ -106,7 +107,7 @@ export abstract class PlayerController {
     this.assistOffset += (wanted - this.assistOffset) * (1 - Math.exp(-14 * dt));
     this.lockedId = a && a.pull > 0.25 ? a.targetId : -1;
     // While locked on, the crosshair sits on the enemy (grenades still use where you point).
-    if (a && a.pull > 0.25 && !b.grenade && !b.gadget) s.aimDistance = a.distance;
+    if (a && a.pull > 0.25 && !b.grenade && !b.gadget && !b.gadget2) s.aimDistance = a.distance;
     this.lastAimDistance = s.aimDistance;
     s.aimAngle = this.aim;
     this.prev = b;
@@ -156,6 +157,7 @@ export class LocalController extends PlayerController {
       interact: this.raw.down(binds.interact) || btn(0) || tb('interact'), // A / Cross
       grenade: this.raw.down(binds.grenade) || btn(5) || tb('grenade'), // RB / R1
       gadget: this.raw.down(binds.gadget) || btn(4) || tb('gadget'), // LB / L1
+      gadget2: this.raw.down(binds.gadget2) || btn(1) || tb('gadget2'), // B / Circle
     };
   }
 
