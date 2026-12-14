@@ -563,6 +563,94 @@ function drawNamedBlock(ctx: Ctx, b: Block, seed: number): boolean {
       if (b.name === 'safe') { ctx.fillStyle = '#9a9d9f'; ctx.beginPath(); ctx.arc(b.x + b.w / 2, b.y + b.h / 2, 6, 0, Math.PI * 2); ctx.fill(); }
       return true;
     }
+    case 'boxes': {
+      // Cardboard moving boxes, a few stacked, each with a strip of tape across the top.
+      const cells: [number, number, number, number][] = b.w >= 44 && b.h >= 44
+        ? [[0, 0, 0.55, 0.55], [0.5, 0.05, 0.5, 0.5], [0.05, 0.5, 0.5, 0.5], [0.48, 0.48, 0.52, 0.52]]
+        : [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]];
+      for (const [fx, fy, fw, fh] of cells) {
+        const cx = b.x + b.w * fx, cy = b.y + b.h * fy, cw = b.w * fw, ch = b.h * fh;
+        const tone = 0.88 + r() * 0.2;
+        ctx.fillStyle = `rgb(${Math.round(176 * tone)},${Math.round(136 * tone)},${Math.round(88 * tone)})`;
+        ctx.fillRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1);
+        ctx.strokeStyle = 'rgba(70,45,20,0.6)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1);
+        ctx.fillStyle = 'rgba(225,205,160,0.8)'; // tape
+        if (cw >= ch) ctx.fillRect(cx + 1, cy + ch / 2 - 2, cw - 2, 4); else ctx.fillRect(cx + cw / 2 - 2, cy + 1, 4, ch - 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.15)';
+        ctx.fillRect(cx + 1, cy + 1, cw - 2, 1.5);
+      }
+      return true;
+    }
+    case 'chimney': {
+      // A brick column: rows of bricks with a dark flue in the middle.
+      ctx.fillStyle = '#7a3a2c';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(210,190,170,0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let y = b.y + 6, row = 0; y < b.y + b.h; y += 6, row++) {
+        ctx.moveTo(b.x, y); ctx.lineTo(b.x + b.w, y);
+        for (let x = b.x + (row % 2 ? 6 : 12); x < b.x + b.w; x += 12) { ctx.moveTo(x, y - 6); ctx.lineTo(x, y); }
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#1d1714';
+      ctx.fillRect(b.x + b.w * 0.3, b.y + b.h * 0.3, b.w * 0.4, b.h * 0.4);
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      return true;
+    }
+    case 'shelf divider': {
+      // A tall open shelf seen from above: a wooden frame with rows of book spines.
+      ctx.fillStyle = '#5c4027';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      const along = horizontal ? b.w : b.h;
+      const colors = ['#8c2b23', '#2f4f7a', '#c9b27a', '#3e5a38', '#6b3f6b', '#d8d2c4'];
+      for (let t = 3; t < along - 3;) {
+        const bw = 3 + r() * 4;
+        ctx.fillStyle = colors[Math.floor(r() * colors.length)];
+        if (horizontal) ctx.fillRect(b.x + t, b.y + 4, Math.min(bw, along - 3 - t), b.h - 8);
+        else ctx.fillRect(b.x + 4, b.y + t, b.w - 8, Math.min(bw, along - 3 - t));
+        t += bw + 0.6;
+      }
+      ctx.strokeStyle = '#3a2716';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(b.x + 1.5, b.y + 1.5, b.w - 3, b.h - 3);
+      return true;
+    }
+    case 'pantry': {
+      // A tall kitchen cupboard: two painted doors with handles.
+      ctx.fillStyle = '#d6d1c4';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      ctx.beginPath();
+      if (horizontal) { ctx.moveTo(b.x + b.w / 2, b.y); ctx.lineTo(b.x + b.w / 2, b.y + b.h); } else { ctx.moveTo(b.x, b.y + b.h / 2); ctx.lineTo(b.x + b.w, b.y + b.h / 2); }
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillRect(b.x, b.y, b.w, 2);
+      return true;
+    }
+    case 'woodpile': {
+      // Split logs stacked in a row: round ends with growth rings.
+      ctx.fillStyle = '#4a3420';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      const rad = Math.min(b.w, b.h) / 4;
+      for (let t = rad; t < Math.max(b.w, b.h) - rad / 2; t += rad * 1.7) {
+        for (const f of [0.27, 0.73]) {
+          const cx = horizontal ? b.x + t : b.x + b.w * f, cy = horizontal ? b.y + b.h * f : b.y + t;
+          ctx.fillStyle = '#b08a5a';
+          ctx.beginPath(); ctx.arc(cx, cy, rad * 0.95, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = 'rgba(80,50,25,0.7)'; ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.beginPath(); ctx.arc(cx, cy, rad * 0.45, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      return true;
+    }
     case 'barrels': {
       const rad = Math.min(b.w, b.h) / 4;
       for (const [fx, fy] of [[0.27, 0.27], [0.73, 0.27], [0.27, 0.73], [0.73, 0.73]]) {
