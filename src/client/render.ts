@@ -232,30 +232,47 @@ function circle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, 
   ctx.fill();
 }
 
-/** Dead and spectating: a pill above the weapon strip saying whose eyes you're seeing through. */
-export function drawSpectating(ctx: CanvasRenderingContext2D, watched: Player, mates: number, w: number, h: number): void {
+/** Dead and spectating: a pill above the weapon strip saying whose eyes you're seeing through,
+ *  or that you're a ghost. mates = living teammates you could watch. */
+export function drawSpectating(ctx: CanvasRenderingContext2D, watched: Player | null, mates: number, seesAll: boolean, w: number, h: number): void {
   const touch = matchMedia('(pointer: coarse)').matches;
-  const title = `SPECTATING  ${watched.name}`;
-  const sub = mates > 1 ? (touch ? 'Tap to switch teammate' : 'Click: next teammate  ·  Right click: previous') : '';
+  const click = touch ? 'Tap' : 'Click';
+  const title = watched ? `SPECTATING  ${watched.name}` : `GHOST  ·  ${seesAll ? 'seeing everything' : 'seeing what your team sees'}`;
+  const sub = watched
+    ? `${click}: ${mates > 1 ? 'next teammate' : 'ghost'}${touch ? '' : '  ·  Right click: back'}`
+    : `${touch ? 'Drag' : 'WASD'} to float through walls${mates ? `  ·  ${click}: watch a teammate` : ''}`;
   ctx.save();
   ctx.font = '600 16px system-ui, sans-serif';
   const tw = ctx.measureText(title).width;
   ctx.font = '12px system-ui, sans-serif';
-  const bw = Math.max(tw, ctx.measureText(sub).width) + 36, bh = sub ? 50 : 32;
+  const bw = Math.max(tw, ctx.measureText(sub).width) + 36, bh = 50;
   const x = w / 2 - bw / 2, y = h - 90 - bh;
   ctx.fillStyle = 'rgba(12,14,18,0.6)';
   ctx.beginPath(); ctx.roundRect(x, y, bw, bh, 6); ctx.fill();
-  ctx.fillStyle = TEAM_COLORS[watched.team] ?? '#fff';
+  ctx.fillStyle = watched ? TEAM_COLORS[watched.team] ?? '#fff' : 'rgba(220,230,255,0.8)';
   ctx.fillRect(x, y + 6, 3, bh - 12);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#fff';
   ctx.font = '600 16px system-ui, sans-serif';
   ctx.fillText(title, w / 2, y + 16);
-  if (sub) {
-    ctx.fillStyle = 'rgba(255,255,255,0.65)';
-    ctx.font = '12px system-ui, sans-serif';
-    ctx.fillText(sub, w / 2, y + 36);
-  }
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.font = '12px system-ui, sans-serif';
+  ctx.fillText(sub, w / 2, y + 36);
+  ctx.restore();
+}
+
+/** The ghost: a faint glowing wisp at the middle of the screen. Only you can see it. */
+export function drawGhost(ctx: CanvasRenderingContext2D, at: { x: number; y: number }): void {
+  ctx.save();
+  const g = ctx.createRadialGradient(at.x, at.y, 2, at.x, at.y, 22);
+  g.addColorStop(0, 'rgba(230,240,255,0.55)');
+  g.addColorStop(1, 'rgba(230,240,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(at.x, at.y, 22, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(230,240,255,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.arc(at.x, at.y, 14, 0, Math.PI * 2); ctx.stroke();
   ctx.restore();
 }

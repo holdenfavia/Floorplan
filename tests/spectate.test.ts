@@ -1,6 +1,6 @@
 /** Spectating after you die, run with: npm test */
 import { Game, snapshotFor } from '../src/sim/game';
-import { DEATH_LINGER, newSpectateState, updateSpectate } from '../src/sim/spectate';
+import { DEATH_LINGER, GHOST, newSpectateState, updateSpectate } from '../src/sim/spectate';
 const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 function place(p: any, x: number, y: number, aim: number) { p.x = x; p.y = y; p.aim = aim; p.vx = p.vy = 0; }
 function kill(p: any) { p.alive = false; p.respawnAt = -1; }
@@ -23,7 +23,11 @@ ok(s.watching === a2.id, 'after a moment: watching the first living teammate');
 updateSpectate(g, a1, s, 1);
 ok(s.watching === a3.id, 'click: next teammate');
 updateSpectate(g, a1, s, 1);
+ok(s.watching === GHOST, 'click again: ghost');
+updateSpectate(g, a1, s, 1);
 ok(s.watching === a2.id, 'click again: wraps around');
+updateSpectate(g, a1, s, -1);
+ok(s.watching === GHOST, 'right click: back to the ghost');
 updateSpectate(g, a1, s, -1);
 ok(s.watching === a3.id, 'right click: previous teammate');
 kill(a3);
@@ -39,9 +43,18 @@ ok(!snap.players.some((p) => p.id === b2.id), 'enemy your teammate cannot see is
 ok(snap.players.some((p) => p.id === a1.id), 'your own body is still sent');
 ok(snapshotFor(g, a1.id, b1.id).watching === -1, 'asking to watch an enemy is ignored');
 
+
+// Ghost while a teammate is alive: only what your living team sees.
+const gs = snapshotFor(g, a1.id, GHOST);
+ok(gs.watching === GHOST, 'snapshot says you are a ghost');
+ok(gs.players.some((p) => p.id === b1.id) && !gs.players.some((p) => p.id === b2.id), 'ghost sees what the team sees, not B2');
+// Just died, not watching anyone yet: still no peeking at the whole map.
+ok(!snapshotFor(g, a1.id, -1).players.some((p) => p.id === b2.id), 'just died: B2 still hidden');
+
 kill(a2);
 updateSpectate(g, a1, s, 0);
-ok(s.watching === -1, 'whole team down: nobody to watch');
+ok(s.watching === GHOST, 'whole team down: become a ghost');
+ok(snapshotFor(g, a1.id, GHOST).players.some((p) => p.id === b2.id), 'whole team down: ghost sees everyone');
 
 // Respawn modes: you're back in a few seconds, so the camera stays on you.
 const g2 = new Game();
