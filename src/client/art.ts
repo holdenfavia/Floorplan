@@ -3,6 +3,7 @@ import { drawEnvGround, drawFloorStyle, drawPalm, drawPropArt, floorStyle } from
 import { key } from './keybinds';
 import type { Door, Player, Tracer } from '../sim/game';
 import type { Rect } from '../sim/types';
+import type { Hole } from '../sim/breach';
 import type { Block, Ground, Label, MapDef } from '../sim/map';
 import type { StationView } from '../sim/training';
 import { PLAYER } from '../sim/tuning';
@@ -108,19 +109,19 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
 // ---------------------------------------------------------------- the baked map
 
 interface Tile { x: number; y: number; w: number; h: number; scale: number; canvas: HTMLCanvasElement } // x..h in world units
-let baked: { base: MapDef; map: MapDef; holes: Rect[]; smashed: number[]; tiles: Tile[] } | null = null;
+let baked: { base: MapDef; map: MapDef; holes: Hole[]; smashed: number[]; tiles: Tile[] } | null = null;
 
 /** Draws the floors, walls, crates and counters (everything except doors).
  *  base is the map as it was made; map is the same with breached holes cut out of its walls and broken
  *  wooden cover taken away. `holes` lists the holes, `smashed` the broken tables and crates (by block id).
  *  When one is added, only the tiles around it are redrawn. */
-export function drawMapArt(ctx: Ctx, base: MapDef, map: MapDef = base, holes: Rect[] = [], smashed: number[] = []): void {
+export function drawMapArt(ctx: Ctx, base: MapDef, map: MapDef = base, holes: Hole[] = [], smashed: number[] = []): void {
   const debris = () => smashed.map((id) => ({ b: base.blocks[id], id })).filter((d) => d.b);
   if (!baked || baked.base !== base || holes.length < baked.holes.length || !sameStart(baked.holes, holes)
     || smashed.length < baked.smashed.length || baked.smashed.some((id, i) => smashed[i] !== id)) {
     baked = { base, map, holes: [...holes], smashed: [...smashed], tiles: bakeMap(map, holes, debris()) };
   } else if (holes.length > baked.holes.length || smashed.length > baked.smashed.length || baked.map !== map) {
-    const fresh: Rect[] = [...holes.slice(baked.holes.length), ...smashed.slice(baked.smashed.length).map((id) => base.blocks[id]).filter(Boolean)];
+    const fresh: Hole[] = [...holes.slice(baked.holes.length), ...smashed.slice(baked.smashed.length).map((id) => base.blocks[id]).filter(Boolean)];
     baked.map = map;
     baked.holes = [...holes];
     baked.smashed = [...smashed];
@@ -137,7 +138,7 @@ const sameStart = (a: Rect[], b: Rect[]) => a.every((h, i) => b[i] && h.x === b[
 
 type Debris = { b: Block; id: number }[];
 
-function bakeMap(map: MapDef, holes: Rect[], debris: Debris): Tile[] {
+function bakeMap(map: MapDef, holes: Hole[], debris: Debris): Tile[] {
   const scale = Math.min(BAKE_SCALE, Math.sqrt(BAKE_BUDGET / (map.width * map.height)));
   const step = BAKE_TILE / scale; // tile size in world units
   const tiles: Tile[] = [];
@@ -153,7 +154,7 @@ function bakeMap(map: MapDef, holes: Rect[], debris: Debris): Tile[] {
   return tiles;
 }
 
-function paintTile(t: Tile, map: MapDef, holes: Rect[], debris: Debris): void {
+function paintTile(t: Tile, map: MapDef, holes: Hole[], debris: Debris): void {
   const ctx = t.canvas.getContext('2d')!;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, t.canvas.width, t.canvas.height);
@@ -162,7 +163,7 @@ function paintTile(t: Tile, map: MapDef, holes: Rect[], debris: Debris): void {
   paintMap(ctx, map, holes, debris);
 }
 
-function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = [], debris: Debris = []): void {
+function paintMap(ctx: Ctx, map: MapDef, holes: Hole[] = [], debris: Debris = []): void {
   if (map.outdoor === 'grass') drawGrassland(ctx, map);
   else if (!drawEnvGround(ctx, map)) drawYard(ctx, map);
   for (const r of map.indoor) {
@@ -939,7 +940,8 @@ function drawDrywall(ctx: Ctx, b: Block, seed: number) {
 }
 
 /** A wall blown open: scorch on the floor, broken plaster chunks and splintered stud ends on both sides. */
-function drawBreachRubble(ctx: Ctx, h: Rect, seed: number) {
+function drawBreachRubble(ctx: Ctx, h: Hole, seed: number) {
+  const concrete = !!h.outer; // a shaped charge through an outside wall: grey block chunks, not plaster
   const r = rng(9001 + seed * 131 + Math.round(h.x + h.y));
   const vertical = h.h > h.w; // the hole runs along a vertical wall
   const cx = h.x + h.w / 2, cy = h.y + h.h / 2;
@@ -957,7 +959,8 @@ function drawBreachRubble(ctx: Ctx, h: Rect, seed: number) {
     const v = side * (4 + Math.pow(r(), 1.6) * 46); // away from the wall
     const x = vertical ? cx + v : cx + u, y = vertical ? cy + u : cy + v;
     const s = 1.5 + r() * (i < 14 ? 6 : 3);
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(80,72,60,0.8)' : r() < 0.5 ? 'rgba(196,190,178,0.9)' : 'rgba(160,154,144,0.9)';
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(80,72,60,0.8)' : concrete ? (r() < 0.5 ? 'rgba(128,130,131,0.95)' : 'rgba(98,100,101,0.95)')
+      : r() < 0.5 ? 'rgba(196,190,178,0.9)' : 'rgba(160,154,144,0.9)';
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(r() * Math.PI);
@@ -965,7 +968,7 @@ function drawBreachRubble(ctx: Ctx, h: Rect, seed: number) {
     ctx.restore();
   }
   // Ragged plaster edges where the wall was torn.
-  ctx.fillStyle = '#8a867f';
+  ctx.fillStyle = concrete ? '#6c6e6f' : '#8a867f';
   for (const end of [-1, 1]) {
     for (let i = 0; i < 4; i++) {
       const u = end * (along / 2 - r() * 7);

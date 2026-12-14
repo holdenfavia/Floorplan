@@ -87,3 +87,60 @@ ok(g.breaches.length === 0 && JSON.stringify(g.map.blocks) === JSON.stringify(ma
 client.syncBreaches(snapshotFor(g, a.id).breaches);
 ok(client.breaches.length === 0 && client.map.blocks.length === map.blocks.length, 'and browsers repair them too');
 ok(HOLE.width > PLAYER.radius * 2 + 10, 'holes are wide enough to walk through');
+
+// Shaped charge: you get one, and it cuts through a building's outside wall from the yard.
+{
+  const onHouse = (b: Block) => b.x < house.x + house.w + 10 && b.x + b.w > house.x - 10 && b.y < house.y + house.h + 10 && b.y + b.h > house.y - 10;
+  ok(walls.filter((b) => onOutline(b) && onHouse(b) && !b.name).every((b) => b.exterior), 'outside walls are marked exterior');
+  let wall!: Block, spot = { x: 0, y: 0 }, out = { x: 0, y: 0 }, inn = { x: 0, y: 0 };
+  search: for (const w of walls) {
+    if (!w.exterior || Math.max(w.w, w.h) < 150) continue;
+    const v = w.h > w.w;
+    // Which way is outside: away from the house's middle.
+    const sx = v ? Math.sign(w.x + w.w / 2 - (house.x + house.w / 2)) : 0, sy = v ? 0 : Math.sign(w.y + w.h / 2 - (house.y + house.h / 2));
+    for (let u = 50; u < Math.max(w.w, w.h) - 50; u += 10) {
+      const m = v ? { x: w.x + w.w / 2, y: w.y + u } : { x: w.x + u, y: w.y + w.h / 2 };
+      if (map.doors.some(near(m.x, m.y, 60))) continue;
+      if (map.blocks.some((b) => b !== w && b.kind !== 'wall' && near(m.x, m.y, 75)(b))) continue;
+      if (map.blocks.some((b) => b !== w && b.kind === 'wall' && near(m.x, m.y, 45)(b))) continue;
+      const off = (v ? w.w : w.h) / 2 + PLAYER.radius + 6;
+      wall = w; spot = m;
+      out = { x: m.x + sx * off, y: m.y + sy * off };
+      inn = { x: m.x - sx * 60, y: m.y - sy * 60 };
+      break search;
+    }
+  }
+  ok(!!wall, 'found a clear stretch of outside wall');
+  const g3 = new Game(map, 'elimination');
+  const s = g3.addPlayer('S', 2, 0, ['carbine', 'pistol'], ['flash', 'shaped', 'breach'])!;
+  const t = g3.addPlayer('T', 2, 1, ['carbine', 'pistol'], ['flash', 'decoy'])!;
+  place(s, out.x, out.y); place(t, inn.x, inn.y);
+  ok(s.gearLeft[1] === 1, 'you only get one shaped charge');
+  // The ordinary breaching charge (gadget 2) still can't stick to it.
+  const g2pressed = new Map([[s.id, Object.assign(emptyInput(0), { gadget2Pressed: true })]]);
+  run(g3, 0.02, g2pressed);
+  ok(!g3.thrown.some((q) => q.kind === 'breach') && s.gearLeft[2] === 2, 'a breaching charge still can\'t get through an outside wall');
+  ok(!g3.clearLine(out.x, out.y, inn.x, inn.y, false), 'before: the outside wall blocks the shot');
+  run(g3, 0.6);
+  run(g3, 0.02, press(s, 'gadgetPressed'));
+  const sc = g3.thrown.find((q) => q.kind === 'shaped');
+  ok(!!sc && !!sc.hole?.outer && s.gearLeft[1] === 0, 'the shaped charge sticks to the outside wall (and that was your only one)');
+  place(s, out.x - (spot.x - out.x) * 8, out.y - (spot.y - out.y) * 8); // step well back
+  run(g3, 3.2);
+  ok(g3.breaches.length === 1 && g3.breaches[0].outer === true, 'it blew a hole through the outside wall');
+  ok(g3.clearLine(out.x, out.y, inn.x, inn.y, false), 'after: you can see and shoot through it');
+  ok(t.blind > 0 && t.health < 100, 'whoever was inside got stunned and hurt');
+  t.alive = false;
+  place(s, out.x, out.y);
+  const dx = Math.sign(inn.x - out.x), dy = Math.sign(inn.y - out.y);
+  for (let i = 0; i < 120; i++) { const inp = emptyInput(0); inp.moveX = dx; inp.moveY = dy; g3.step(new Map([[s.id, inp]]), 1 / 60); }
+  ok((s.x - spot.x) * dx + (s.y - spot.y) * dy > 20, 'you can walk in through the hole');
+  run(g3, 0.6);
+  run(g3, 0.02, press(s, 'gadgetPressed'));
+  ok(!g3.thrown.some((q) => q.kind === 'shaped'), 'no second shaped charge');
+  const c3 = new Game(map, 'elimination');
+  c3.syncBreaches(snapshotFor(g3, s.id).breaches);
+  ok(JSON.stringify(c3.map.blocks) === JSON.stringify(g3.map.blocks), 'browsers cut the same hole in the outside wall');
+  const plain = map.blocks.map((b) => ({ ...b }));
+  ok(!cutHole(plain, { ...g3.breaches[0], outer: undefined }), 'a hole without the shaped flag leaves outside walls alone');
+}
