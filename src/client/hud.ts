@@ -22,6 +22,24 @@ const EMPTY = '#ff5a4f';
 export function drawWeaponHud(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): void {
   if (!p.alive) return;
   drawStrip(ctx, game, p, vw, vh);
+  if (p.crouch) drawCrouchTag(ctx, vw, vh);
+}
+
+/** A small "CROUCHED" tag just above the strip, so you know you're ducked down. */
+function drawCrouchTag(ctx: Ctx, vw: number, vh: number): void {
+  const s = Math.min(1, Math.max(0.6, (vw - 520) / 610));
+  ctx.save();
+  ctx.translate(vw / 2, vh - 14 - 40 * s - 8 * s);
+  ctx.scale(s, s);
+  roundRect(ctx, -52, -22, 104, 18, 4);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `600 11px ${FONT}`;
+  ctx.fillStyle = TEXT;
+  ctx.fillText(`CROUCHED · ${key('crouch')}`, 0, -13);
+  ctx.restore();
 }
 
 /** One slim strip along the bottom centre. Health on the left, ammo in the middle,

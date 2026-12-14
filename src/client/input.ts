@@ -48,12 +48,12 @@ export class RawInput {
 }
 
 /** Which buttons a player has. "Held" values are read each tick; "pressed" ones fire once per press. */
-interface Buttons { fire: boolean; steady: boolean; reload: boolean; swap: boolean; melee: boolean; interact: boolean; grenade: boolean; gadget: boolean; gadget2: boolean }
+interface Buttons { crouch: boolean; fire: boolean; steady: boolean; reload: boolean; swap: boolean; melee: boolean; interact: boolean; grenade: boolean; gadget: boolean; gadget2: boolean }
 
 /** Turns raw input into one player's InputState, once per simulation tick. */
 export abstract class PlayerController {
   protected aimAngle: number;
-  private prev: Buttons = { fire: false, steady: false, reload: false, swap: false, melee: false, interact: false, grenade: false, gadget: false, gadget2: false };
+  private prev: Buttons = { crouch: false, fire: false, steady: false, reload: false, swap: false, melee: false, interact: false, grenade: false, gadget: false, gadget2: false };
 
   constructor(startAngle: number) {
     this.aimAngle = startAngle;
@@ -65,6 +65,11 @@ export abstract class PlayerController {
   }
 
   lastAimDistance = 200;
+
+  /** Crouching: C toggles it (and so do a left stick click and the touch CROUCH button). */
+  crouched = false;
+  /** Stand back up, e.g. after you go down, so you don't respawn crouched. */
+  standUp(): void { this.crouched = false; }
 
   /** Set by main.ts each frame: enemies you can see, your gun and position. Null = no aim assist. */
   assist: { me: { x: number; y: number }; targets: AssistTarget[]; weapon: Weapon } | null = null;
@@ -87,6 +92,8 @@ export abstract class PlayerController {
     const m = this.readMove();
     s.moveX = m.x;
     s.moveY = m.y;
+    if (b.crouch && !this.prev.crouch) this.crouched = !this.crouched;
+    s.crouch = this.crouched;
     s.fireHeld = b.fire;
     s.firePressed = b.fire && !this.prev.fire;
     s.steady = b.steady;
@@ -149,6 +156,7 @@ export class LocalController extends PlayerController {
     const tb = (b: TouchButton) => !!t && t.isHeld(b);
     return {
       // Your keys come from the Keybinds screen (keybinds.ts); gamepad buttons are fixed.
+      crouch: this.raw.down(binds.crouch) || btn(10) || tb('crouch'), // left stick click
       fire: this.raw.down(binds.fire) || (clickFires() && this.raw.down('Mouse0')) || btn(7) || tb('fire'), // RT; left click always fires too
       steady: this.raw.down(binds.steady) || btn(6) || tb('steady'), // LT
       reload: this.raw.down(binds.reload) || btn(2) || tb('reload'), // X / Square

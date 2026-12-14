@@ -2,7 +2,7 @@ import { GHOST, GHOST_SEES_ALL } from './spectate';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
 import { cutHole, wallSpot } from './breach';
 import { blocksSight, objectiveRooms, TEST_MAP, type DoorDef, type MapDef } from './map';
-import { CUSHION, cushionAcceleration, DOOR, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
+import { COVER, CUSHION, cushionAcceleration, DOOR, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
@@ -29,6 +29,7 @@ export interface Player {
   health: number;
   alive: boolean;
   steady: boolean;
+  crouch: boolean; // ducked down (C): slower, hidden behind low cover
   /** Movement cushion, 0 snappy .. 100 fluid (Settings > Gameplay). Sets how fast you speed up and stop. */
   cushion: number;
   loadout: WeaponId[]; // usually [main gun, pistol]; some modes hand out just one gun
@@ -554,6 +555,25 @@ export class Game {
     return out;
   }
 
+  /** Low cover (counters, sofas, sandbags...) within COVER.reach of a point. */
+  private lowCoverNear(x: number, y: number): Rect[] {
+    const r = COVER.reach;
+    return this.map.blocks.filter((b) => b.kind === 'low'
+      && x > b.x - r && x < b.x + b.w + r && y > b.y - r && y < b.y + b.h + r
+      && Math.hypot(x - clamp(x, b.x, b.x + b.w), y - clamp(y, b.y, b.y + b.h)) <= r);
+  }
+
+  /** True if `target` is crouched right behind low cover that's between them and (x, y):
+   *  then nobody at (x, y) can see them, and bullets from there hit the cover.
+   *  (tx, ty) is the part of the target being looked at (default: their middle). */
+  hiddenByCover(x: number, y: number, target: Player, tx = target.x, ty = target.y): boolean {
+    if (!target.crouch) return false;
+    const dist = Math.hypot(tx - x, ty - y);
+    if (dist < COVER.lookOver) return false; // close enough to look right over it
+    const near = this.lowCoverNear(target.x, target.y);
+    return near.length > 0 && castRay(x, y, Math.atan2(ty - y, tx - x), dist, near) < dist - 0.01;
+  }
+
   // --- Vision ------------------------------------------------------------------
 
   fov(p: Player): number {
@@ -605,9 +625,9 @@ export class Game {
     const len = Math.hypot(other.x - p.x, other.y - p.y) || 1;
     const sx = (-(other.y - p.y) / len) * PLAYER.radius * 0.8;
     const sy = ((other.x - p.x) / len) * PLAYER.radius * 0.8;
-    return this.canSeePoint(p, other.x, other.y, blockers, smokes)
-      || this.canSeePoint(p, other.x + sx, other.y + sy, blockers, smokes)
-      || this.canSeePoint(p, other.x - sx, other.y - sy, blockers, smokes);
+    // Crouched behind low cover: only a part of them sticking out past its end gives them away.
+    const sees = (x: number, y: number) => this.canSeePoint(p, x, y, blockers, smokes) && !this.hiddenByCover(p.x, p.y, other, x, y);
+    return sees(other.x, other.y) || sees(other.x + sx, other.y + sy) || sees(other.x - sx, other.y - sy);
   }
 
   /** How far p can see (ignoring walls) in direction a. The cone's two edges are straight lines
@@ -727,8 +747,10 @@ export class Game {
     p.blind = Math.max(0, p.blind - dt);
     if (!p.alive) {
       p.vx = p.vy = 0;
+      p.crouch = false;
       return;
     }
+    p.crouch = !!inp.crouch;
     // Right click is steady aim, except on the double barrel where it fires both barrels.
     p.steady = inp.steady && !this.weapon(p).bothBarrels;
     p.aimDistance = inp.aimDistance;
@@ -757,7 +779,7 @@ export class Game {
     const ml = Math.hypot(mx, my);
     if (ml > 1) { mx /= ml; my /= ml; }
     const heavy = (this.weapon(p).moveSpeedMultiplier ?? 1) * (p.escorting ? 0.85 : 1); // e.g. the LMG slows you down
-    const speed = PLAYER.moveSpeed * heavy * (p.steady ? PLAYER.steadyMoveMultiplier : 1);
+    const speed = PLAYER.moveSpeed * heavy * (p.steady ? PLAYER.steadyMoveMultiplier : 1) * (p.crouch ? PLAYER.crouchMoveMultiplier : 1);
     const tx = mx * speed - p.vx, ty = my * speed - p.vy;
     const tl = Math.hypot(tx, ty), maxDv = (p.bot ? PLAYER.acceleration : cushionAcceleration(p.cushion)) * dt;
     if (tl <= maxDv) { p.vx += tx; p.vy += ty; } else { p.vx += (tx / tl) * maxDv; p.vy += (ty / tl) * maxDv; }
@@ -880,12 +902,21 @@ export class Game {
     if (this.predicting === 'replay') return; // already drawn the first time round
     const dx = Math.cos(angle), dy = Math.sin(angle);
     let dist = castRay(shooter.x, shooter.y, angle, w.maxRange, this.sightBlockers());
+    // Crouched behind low cover yourself: your bullets hit it. Stand up (C) to shoot over it.
+    if (shooter.crouch) dist = Math.min(dist, castRay(shooter.x, shooter.y, angle, dist, this.lowCoverNear(shooter.x, shooter.y)));
     let victim: Player | null = null;
+    let coverHit = Infinity; // where the bullet hit low cover that someone crouched behind
     for (const o of this.players) {
       if (o === shooter || o.id === shooter.id || !o.alive) continue;
       const t = rayCircle(shooter.x, shooter.y, dx, dy, o.x, o.y, PLAYER.radius);
-      if (t < dist) { dist = t; victim = o; }
+      if (t >= dist) continue;
+      if (o.crouch && Math.hypot(o.x - shooter.x, o.y - shooter.y) >= COVER.lookOver) {
+        const c = castRay(shooter.x, shooter.y, angle, t, this.lowCoverNear(o.x, o.y));
+        if (c < t) { coverHit = Math.min(coverHit, c); continue; }
+      }
+      dist = t; victim = o;
     }
+    if (coverHit < dist) { dist = coverHit; victim = null; }
     // Sensors and decoys on the ground can be shot to pieces.
     let gadget: Thrown | null = null;
     for (const g of this.thrown) {
@@ -1485,7 +1516,7 @@ export class Game {
 function newPlayer(id: number, name: string, team: number, loadout: Loadout, gear: Gear): Player {
   return {
     id, name, team, x: 0, y: 0, vx: 0, vy: 0, aim: 0, aimDistance: 200,
-    health: PLAYER.maxHealth, alive: true, steady: false, cushion: CUSHION.default,
+    health: PLAYER.maxHealth, alive: true, steady: false, crouch: false, cushion: CUSHION.default,
     loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9,

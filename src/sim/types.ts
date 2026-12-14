@@ -17,6 +17,7 @@ export interface InputState {
   gadgetPressed: boolean; // use your first gadget (F)
   gadget2Pressed: boolean; // use your second gadget (T)
   meleePressed?: boolean; // melee strike (V)
+  crouch?: boolean; // crouching (C toggles it): slower, and hidden behind low cover
   seq?: number; // online: counts up with every input you send, so the server can say which one it used last
 }
 

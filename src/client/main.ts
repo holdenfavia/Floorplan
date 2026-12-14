@@ -506,7 +506,9 @@ function frame(now: number): void {
     // Each input moves (and fires) your player here right away, and goes to the server to confirm.
     accumulator += dt;
     while (accumulator >= TICK) {
+      if (!me.alive) controller.standUp(); // you get back up when you respawn
       const input = controller.sample(TICK);
+      touch.crouched = controller.crouched;
       if (!me.alive && spectateDir > 0) input.firePressed = true; // spectating: click or tap = next
       if (!me.alive && spectateDir < 0) input.steadyPressed = true; // right click = previous
       spectateDir = 0;

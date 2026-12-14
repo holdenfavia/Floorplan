@@ -1143,20 +1143,25 @@ const OUTLINE = '#0b0c0d';
 
 /** Per-player animation memory on this screen: how far they've walked (for the step cycle)
  *  and when they last fired (for the recoil kick). */
-const anim = new Map<number, { x: number; y: number; dist: number; shots: number; kickAt: number; now: number }>();
+const anim = new Map<number, { x: number; y: number; dist: number; shots: number; kickAt: number; now: number; crouch: number; crouchAt: number; crouched: boolean }>();
+const CROUCH_TIME = 0.22; // seconds to duck down or stand back up
 const STRIDE = 34; // units walked per full step cycle (left + right foot)
 const KICK_TIME = 0.13;
 const MELEE_TIME = 0.34; // a whole melee strike, wind-up to recovery
 
 function animFor(p: Player, now: number) {
   let a = anim.get(p.id);
-  if (!a) { a = { x: p.x, y: p.y, dist: 0, shots: p.shots, kickAt: -9, now }; anim.set(p.id, a); }
+  if (!a) { a = { x: p.x, y: p.y, dist: 0, shots: p.shots, kickAt: -9, now, crouch: p.crouch ? 1 : 0, crouchAt: -9, crouched: !!p.crouch }; anim.set(p.id, a); }
   if (now !== a.now) {
     const d = Math.hypot(p.x - a.x, p.y - a.y);
     if (d < 60) a.dist += d; // a bigger jump is a respawn, not a step
     a.x = p.x; a.y = p.y;
     if (p.shots > a.shots) a.kickAt = now;
     a.shots = p.shots;
+    // Crouch: ease down / up, and remember when it changed for the little dip.
+    if (!!p.crouch !== a.crouched) { a.crouched = !!p.crouch; a.crouchAt = now; }
+    const step = Math.max(0, Math.min(0.1, now - a.now)) / CROUCH_TIME;
+    a.crouch = p.crouch ? Math.min(1, a.crouch + step) : Math.max(0, a.crouch - step);
     a.now = now;
   }
   if (p.shots < a.shots) a.shots = p.shots; // reset on respawn
@@ -1208,14 +1213,29 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): v
   const a = p.aim + p.recoil;
   const st = animFor(p, now);
   const w = WEAPONS[weapon];
+  // Crouch (C): eased 0 standing .. 1 crouched. Ducking down dips a little past the resting size and
+  // springs back; standing up pops slightly tall before settling.
+  const c = st.crouch * st.crouch * (3 - 2 * st.crouch);
+  const since = (now - st.crouchAt) / 0.3;
+  const bob = since >= 0 && since < 1 ? Math.sin(since * Math.PI) * (1 - since) * (st.crouched ? -0.08 : 0.05) : 0;
+  const size = 1 - 0.2 * c + bob;
 
-  // Team ring on the ground and a soft shadow.
+  // Team ring on the ground and a soft shadow. Both pull in tight while crouched.
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.beginPath(); ctx.ellipse(p.x + 3, p.y + 4, r + 2, r + 2, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(p.x + 3 - c, p.y + 4 - c, r + 2 - 3 * c, r + 2 - 3 * c, 0, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = TEAM_ACCENT[team];
   ctx.globalAlpha = 0.55;
   ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(p.x, p.y, r + 3, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash(c > 0.5 ? [4, 3] : []); // dashed ring = crouched
+  ctx.beginPath(); ctx.arc(p.x, p.y, r + 3 - 2 * c, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  // Ducking down kicks up a quick puff ring of dust around you.
+  if (st.crouched && since >= 0 && since < 1) {
+    ctx.globalAlpha = 0.35 * (1 - since);
+    ctx.strokeStyle = 'rgb(220,210,190)';
+    ctx.lineWidth = 3 * (1 - since);
+    ctx.beginPath(); ctx.arc(p.x, p.y, r + 2 + 12 * since, 0, Math.PI * 2); ctx.stroke();
+  }
   ctx.globalAlpha = 1;
 
   // Animation inputs.
@@ -1237,6 +1257,15 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): v
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(a);
+  if (c > 0.01) {
+    // Crouched: knee down on one side and a boot folded under you, poking out behind.
+    ctx.globalAlpha = c;
+    ctx.fillStyle = '#23251f';
+    ctx.beginPath(); ctx.ellipse(-r * (0.55 + 0.45 * c), -r * 0.45, r * 0.4, r * 0.26, -0.3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-r * (0.45 + 0.4 * c), r * 0.55, r * 0.36, r * 0.24, 0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  ctx.scale(size, size); // hunched down: smaller from above
 
   ctx.save();
   ctx.rotate(sway + (steady ? 0.1 : 0) - strike * 0.32); // shoulders twist into a strike
