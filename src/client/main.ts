@@ -9,7 +9,7 @@ import { LocalController, RawInput } from './input';
 import { kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
 import { Connection, type ReceivedSnapshot } from './net';
 import { Predictor } from './predict';
-import { drawRoster, drawView, screenToWorld, type View } from './render';
+import { drawRoster, drawSpectating, drawView, screenToWorld, type View } from './render';
 import { drawKillFeed } from './modehud';
 import { MODE_LIST, MODES } from '../sim/modes';
 import { WEAPONS } from '../sim/weapons';
@@ -152,6 +152,10 @@ let conn: Connection | null = null;
 let view: View = { x: 0, y: 0, w: 1, h: 1, scale: 1, camX: 0, camY: 0 };
 const camera = { x: 800, y: 500 };
 let lastRound = -1;
+let lastWatched = -1; // the teammate you were spectating last frame
+// A quick tap on a phone or iPad can press and release before the next input is read, so remember it.
+let tapped = false;
+canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') tapped = true; });
 // Your own player, run ahead of the server so keys and the trigger respond right away.
 const predictor = new Predictor();
 let accumulator = 0;
@@ -425,7 +429,10 @@ function frame(now: number): void {
     // Each input moves (and fires) your player here right away, and goes to the server to confirm.
     accumulator += dt;
     while (accumulator >= TICK) {
-      conn.sendInput(predictor.step(game, controller.sample(TICK), TICK));
+      const input = controller.sample(TICK);
+      if (tapped && !me.alive) input.firePressed = true; // spectating: a tap = next teammate
+      tapped = false;
+      conn.sendInput(predictor.step(game, input, TICK));
       accumulator -= TICK;
     }
     me = shownMe()!;
@@ -434,9 +441,19 @@ function frame(now: number): void {
     game.tracers.length = 0;
     game.tracers.push(...merged);
 
-    // Camera follows you, looking a little ahead. Snap on a new round.
+    // Dead: the server says which teammate you're spectating, and only sends what they can see.
+    const latestSnap = snaps[snaps.length - 1].s;
+    const watched = me.alive ? undefined : game.players.find((p) => p.id === latestSnap.watching && p.alive);
+    const eyes = watched ?? me;
+    if ((watched?.id ?? -1) !== lastWatched) {
+      // Cut straight to a new teammate instead of sliding across the house.
+      if (watched) { camera.x = watched.x; camera.y = watched.y; }
+      lastWatched = watched?.id ?? -1;
+    }
+
+    // Camera follows you (or who you're spectating), looking a little ahead. Snap on a new round.
     const lookAhead = LOOK_AHEAD_DISTANCE[settings.lookAhead];
-    const tx = me.x + Math.cos(me.aim) * lookAhead, ty = me.y + Math.sin(me.aim) * lookAhead;
+    const tx = eyes.x + Math.cos(eyes.aim) * lookAhead, ty = eyes.y + Math.sin(eyes.aim) * lookAhead;
     if (game.round !== lastRound) {
       lastRound = game.round;
       camera.x = tx; camera.y = ty;
@@ -454,7 +471,8 @@ function frame(now: number): void {
       if (mix) $('training-mix').textContent = mix.title;
       if (difficulty) $('training-difficulty').textContent = difficulty.title;
     }
-    drawView(ctx, game, me, view, hint(!!training), training, controller.lockedId);
+    drawView(ctx, game, eyes, view, watched ? '' : hint(!!training), training, watched ? -1 : controller.lockedId);
+    if (watched) drawSpectating(ctx, watched, latestSnap.roster.filter((r) => r.team === me!.team && r.alive && r.id !== me!.id).length, view.w, view.h);
     if (!training && settings.showScoreboard) {
       const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 36);
       drawKillFeed(ctx, game.kills, game.time, view.w - 14, 46 + rows * 20);

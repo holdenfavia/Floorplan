@@ -231,3 +231,31 @@ function circle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, 
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
 }
+
+/** Dead and spectating: a pill above the weapon strip saying whose eyes you're seeing through. */
+export function drawSpectating(ctx: CanvasRenderingContext2D, watched: Player, mates: number, w: number, h: number): void {
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const title = `SPECTATING  ${watched.name}`;
+  const sub = mates > 1 ? (touch ? 'Tap to switch teammate' : 'Click: next teammate  ·  Right click: previous') : '';
+  ctx.save();
+  ctx.font = '600 16px system-ui, sans-serif';
+  const tw = ctx.measureText(title).width;
+  ctx.font = '12px system-ui, sans-serif';
+  const bw = Math.max(tw, ctx.measureText(sub).width) + 36, bh = sub ? 50 : 32;
+  const x = w / 2 - bw / 2, y = h - 90 - bh;
+  ctx.fillStyle = 'rgba(12,14,18,0.6)';
+  ctx.beginPath(); ctx.roundRect(x, y, bw, bh, 6); ctx.fill();
+  ctx.fillStyle = TEAM_COLORS[watched.team] ?? '#fff';
+  ctx.fillRect(x, y + 6, 3, bh - 12);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.font = '600 16px system-ui, sans-serif';
+  ctx.fillText(title, w / 2, y + 16);
+  if (sub) {
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText(sub, w / 2, y + 36);
+  }
+  ctx.restore();
+}

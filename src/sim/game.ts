@@ -1365,19 +1365,24 @@ export function respawn(p: Player, x: number, y: number, angle: number): void {
 }
 
 /** Builds what `viewerId` is allowed to know. Dead players spectate and see everyone. */
-export function snapshotFor(game: Game, viewerId: number): Snapshot {
+export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snapshot {
   const viewer = game.players.find((p) => p.id === viewerId);
+  // Dead and spectating a teammate: you see exactly what they see, fog and all.
+  const watched = viewer && !viewer.alive
+    ? game.players.find((p) => p.id === watchingId && p.alive && p.team === viewer.team) : undefined;
+  const eyes = watched ?? viewer;
   const players = game.players.filter((p) =>
-    !viewer || !viewer.alive || p === viewer || p.team === viewer.team || game.canSee(viewer, p));
+    !eyes || !eyes.alive || p === viewer || p === eyes || p.team === eyes.team || game.canSee(eyes, p));
   const team = viewer?.team ?? -1;
   // Smoke clouds are seen by everyone. Other grenades and gadgets only if they're yours or your
   // team's, you can see them, or they landed close enough to hear.
   const thrown = game.thrown.filter((t) =>
-    !viewer || !viewer.alive || t.team === team || (t.kind === 'smoke' && t.active)
-    || Math.hypot(t.x - viewer.x, t.y - viewer.y) < THROW.hearRadius || game.canSeePoint(viewer, t.x, t.y));
+    !eyes || !eyes.alive || t.team === team || (t.kind === 'smoke' && t.active)
+    || Math.hypot(t.x - eyes.x, t.y - eyes.y) < THROW.hearRadius || game.canSeePoint(eyes, t.x, t.y));
   return {
     t: 'state',
     you: viewerId,
+    watching: watched ? watched.id : -1,
     time: game.time,
     round: game.round,
     scores: game.scores,
@@ -1387,7 +1392,7 @@ export function snapshotFor(game: Game, viewerId: number): Snapshot {
     broken: game.doors.map((d) => d.broken),
     locked: game.doors.map((d) => d.locked),
     mode: game.mode,
-    objective: objectiveFor(game, viewer),
+    objective: objectiveFor(game, eyes),
     kills: game.kills,
     players,
     tracers: game.tracers,
