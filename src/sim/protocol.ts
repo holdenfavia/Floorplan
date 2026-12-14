@@ -10,6 +10,7 @@ import type { TrainingAction } from './trainingmap';
 import type { SoundEvent } from './sound';
 import type { InputState } from './types';
 import type { Loadout } from './weapons';
+import type { LoadoutAttach } from './attachments';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
 
@@ -23,7 +24,7 @@ export type ClientMessage =
   | { t: 'time'; pick: TimePick } // host only, in the lobby: day, night, or mixed
   | { t: 'size'; unlimited: boolean } // host only, in the lobby: 2 vs 2 (default) or Unlimited players
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
-  | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets } // your guns and grenade/gadget(s); in a match they apply from your next spawn
+  | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets; attach?: LoadoutAttach } // your guns and grenade/gadget(s); in a match they apply from your next spawn
   | { t: 'cushion'; cushion: number } // your movement cushion setting, 0 snappy .. 100 fluid
   | { t: 'training'; name: string } // play the training range alone
   | { t: 'training-action'; action: TrainingAction } // training: same as pressing E at a terminal
@@ -84,7 +85,7 @@ export interface Snapshot {
   thrown: Thrown[]; // grenades and gadgets you can see or hear, and every smoke cloud
   blasts: Blast[]; // explosions and flashes are always visible
   sounds: SoundEvent[]; // noises from the last half second that you're close enough to hear
-  pings: Ping[]; // enemies your team's motion sensors picked up
+  pings: Ping[]; // enemies your team's gadgets picked up (sensor pings are just a zone)
   roster: RosterEntry[]; // everyone in the match, for the scoreboard
   training?: TrainingView; // training range only: enemies left, clock, terminal labels
 }

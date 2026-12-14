@@ -176,11 +176,23 @@ export function drawBlasts(ctx: Ctx, blasts: Blast[], now: number): void {
   }
 }
 
-/** Where your team's sensors last spotted enemies: a red diamond that fades. */
+/** A motion sensor zone with someone in it: the whole circle flashes red twice, then fades. No position given. */
+function drawZoneFlash(ctx: Ctx, p: Ping, age: number, a: number): void {
+  const pulse = age < 0.5 ? 0.6 + 0.4 * Math.cos(age * Math.PI * 4) : 1; // two quick blinks, then a fade
+  ctx.save();
+  ctx.fillStyle = `rgba(255,50,40,${0.22 * a * pulse})`;
+  ctx.strokeStyle = `rgba(255,70,60,${0.85 * a * pulse})`;
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(p.x, p.y, p.r!, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+/** Where your team's gadgets spotted enemies: a red diamond that fades (sensor zones flash the whole circle). */
 export function drawPings(ctx: Ctx, pings: Ping[], now: number): void {
   for (const p of pings) {
     const a = Math.max(0, 1 - (now - p.time) / SENSOR.pingTime);
     if (a <= 0) continue;
+    if (p.r) { drawZoneFlash(ctx, p, now - p.time, a); continue; }
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.strokeStyle = `rgba(255,70,60,${a})`;

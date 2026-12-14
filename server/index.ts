@@ -8,6 +8,7 @@
  *   npm run dev    starts this on port 3000 together with the browser dev server (port 5173)
  *   npm start      serves the built game (dist/) and the WebSocket from one port (used on Fly.io)
  */
+import { cleanAttach, NO_ATTACH, type LoadoutAttach } from '../src/sim/attachments';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
@@ -54,6 +55,7 @@ interface Client {
   name: string;
   team: number;
   loadout: Loadout; // the guns this player picked
+  attach: LoadoutAttach; // attachments on those two guns
   gear: Gear; // their grenade and gadget
   roles: RoleGadgets; // their gadgets for attacking and defending
   cushion: number; // movement cushion, 0 snappy .. 100 fluid
@@ -133,7 +135,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 
 wss.on('connection', (ws) => {
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(), ack: 0, minQueue: Infinity, queueTicks: 0, spectate: newSpectateState(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(), ack: 0, minQueue: Infinity, queueTicks: 0, spectate: newSpectateState(),
   };
 
   ws.on('message', (data) => {
@@ -168,9 +170,10 @@ wss.on('connection', (ws) => {
       sendLobby(client.lobby);
     } else if (msg.t === 'loadout') {
       client.loadout = cleanLoadout(msg.loadout?.[0], msg.loadout?.[1]);
+      client.attach = [cleanAttach(client.loadout[0], msg.attach?.[0]), cleanAttach(client.loadout[1], msg.attach?.[1])];
       if (msg.gear) client.gear = cleanGear(msg.gear);
       if (msg.roles) client.roles = cleanRoleGadgets(msg.roles);
-      if (client.lobby?.game && client.playerId !== null) client.lobby.game.setLoadout(client.playerId, client.loadout, client.gear, client.roles);
+      if (client.lobby?.game && client.playerId !== null) client.lobby.game.setLoadout(client.playerId, client.loadout, client.gear, client.roles, client.attach);
       if (client.lobby) sendLobby(client.lobby);
     } else if (msg.t === 'cushion') {
       const c = Number(msg.cushion);
@@ -303,7 +306,7 @@ function startTraining(client: Client): void {
   lobbies.set(lobby.code, lobby);
   client.lobby = lobby;
   client.team = 0;
-  const p = game.addPlayer(client.name, 1, 0, client.loadout, client.gear)!;
+  const p = game.addPlayer(client.name, 1, 0, client.loadout, client.gear, undefined, client.attach)!;
   client.playerId = p.id;
   client.spectate = newSpectateState();
   p.cushion = client.cushion;
@@ -317,8 +320,8 @@ function startTraining(client: Client): void {
 function joinGame(client: Client, game: Game): void {
   const lobby = client.lobby!;
   const perTeam = MODES[game.mode].coop ? lobbyCap(lobby) : teamCap(lobby);
-  const p = game.addPlayer(client.name, perTeam, client.team, client.loadout, client.gear, client.roles)
-    ?? game.addPlayer(client.name, perTeam, undefined, client.loadout, client.gear, client.roles);
+  const p = game.addPlayer(client.name, perTeam, client.team, client.loadout, client.gear, client.roles, client.attach)
+    ?? game.addPlayer(client.name, perTeam, undefined, client.loadout, client.gear, client.roles, client.attach);
   if (!p) return;
   if (!MODES[game.mode].ffa) client.team = p.team; // free-for-all teams are just for the match; keep your lobby team
   client.playerId = p.id;
