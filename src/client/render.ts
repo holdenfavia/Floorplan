@@ -3,7 +3,7 @@ import type { RosterEntry } from '../sim/protocol';
 import type { TrainingView } from '../sim/training';
 import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
-import { drawDoorArt, drawMapArt, drawPlayerArt, drawGunSmokePuffs, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage } from './art';
+import { drawDoorArt, drawMapArt, drawPlayerArt, drawGunSmokePuffs, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage, visibleWorld } from './art';
 import { drawBeams, drawNight } from './nightart';
 import { drawInstructor, drawLessonPanel } from './instructor';
 import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
@@ -76,8 +76,10 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
 function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
   drawMapArt(ctx, game.baseMap, game.map, game.breaches, game.smashed);
   // Chipped tables and crates: gouges, cracks and holes, worse the closer they are to breaking.
+  const view = visibleWorld(ctx);
   for (const b of game.map.blocks) {
     if (b.id === undefined) continue;
+    if (view && (b.x > view.x2 || b.x + b.w < view.x1 || b.y > view.y2 || b.y + b.h < view.y1)) continue; // off screen
     const max = game.woodMax[b.id], hp = game.woodHp[b.id];
     if (max > 0 && hp < max) drawWoodDamage(ctx, b, b.id, 1 - hp / max);
   }
