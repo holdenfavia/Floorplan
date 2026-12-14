@@ -58,7 +58,10 @@ const throwInput = (p: any, which: 'grenadePressed' | 'gadgetPressed' | 'gadget2
   run(g, 2.5);
   ok(g.thrown.some((t) => t.kind === 'sensor' && t.active), 'sensor active');
   run(g, 1.6);
-  ok(snapshotFor(g, a.id).pings.length > 0, 'owner team gets pings');
+  const pings = snapshotFor(g, a.id).pings;
+  ok(pings.length > 0, 'owner team gets pings');
+  const sensor = g.thrown.find((t) => t.kind === 'sensor')!;
+  ok(pings.every((p) => p.r && p.x === sensor.x && p.y === sensor.y), 'sensor ping is the zone, not the enemy position');
   ok(snapshotFor(g, b.id).pings.length === 0, 'enemy gets no pings');
 }
 // Decoy makes tracers

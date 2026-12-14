@@ -172,7 +172,9 @@ class GameAudio {
     switch (e.k) {
       case 'shot': {
         const g = WEAPON_SOUNDS[e.w ?? ''] ?? WEAPON_SOUNDS.rifle;
-        this.at(e, g.sample, { gain: g.gain * (e.q ? 1.25 : 1), rate: g.rate, echo: true, near: mine });
+        // Suppressed: a short, much quieter, higher-pitched cough with no echo down the halls.
+        if (e.sup) this.at(e, g.sample, { gain: g.gain * 0.3, rate: g.rate * 1.45, near: mine });
+        else this.at(e, g.sample, { gain: g.gain * (e.q ? 1.25 : 1), rate: g.rate, echo: true, near: mine });
         if (g.pumpAfter) this.at(e, 'pump', { delay: g.pumpAfter, gain: 0.55, near: mine, kind: 'pump' });
         if (g.boltAfter) this.at(e, 'bolt', { delay: g.boltAfter, gain: 0.45, near: mine, kind: 'pump' });
         return;

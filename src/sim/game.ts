@@ -17,6 +17,7 @@ import {
   type ModeId, type ModeInfo,
 } from './modes';
 import type { KillEvent, Snapshot } from './protocol';
+import { NO_ATTACH, SUPPRESSED_RANGE, withAttach, type Attach } from './attachments';
 import { HEAR_RANGE, SILENT_SPEED, STRIDE, type SoundEvent, type SoundKind } from './sound';
 
 /** One soldier's full state. Plain data, so it can be sent over the network as JSON later. */
@@ -39,6 +40,8 @@ export interface Player {
   cushion: number;
   loadout: WeaponId[]; // usually [main gun, pistol]; some modes hand out just one gun
   nextLoadout: Loadout; // what you picked; you get it the next time you spawn
+  attach: Partial<Record<WeaponId, Attach>>; // attachments on the guns you carry, by gun
+  nextAttach: Partial<Record<WeaponId, Attach>>; // what you picked; you get it the next time you spawn
   weaponIndex: number; // 0 = main gun, 1 = pistol
   ammo: number[];
   burstLeft: number; // rounds still to come in the current burst
@@ -207,13 +210,15 @@ export interface Thrown {
 /** An explosion or flash going off, shown for a moment to everyone (they're loud). */
 export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped'; x: number; y: number; time: number }
 
-/** A motion sensor spotted an enemy here. Only the sensor owner's team gets these. */
-export interface Ping { team: number; x: number; y: number; time: number; until?: number }
+/** A gadget spotted an enemy here. Only the owner's team gets these.
+ *  With r set it's a motion sensor zone: it only says someone is inside that circle, not where. */
+export interface Ping { team: number; x: number; y: number; time: number; until?: number; r?: number }
 
 interface Circle { x: number; y: number; r: number }
 
 export interface Tracer {
   x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number;
+  quiet?: boolean; // suppressed: enemies far away don't see it
   shooter: number; shot: number; pellet: number; // who fired it, their shot number and which pellet: matches your own predicted shots to the server's
   local?: boolean; // drawn on your screen before the server confirmed it
 }
@@ -374,13 +379,14 @@ export class Game {
   }
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
-  addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number, loadout: Loadout = DEFAULT_LOADOUT, gear: Gear = DEFAULT_GEAR, roles: RoleGadgets = DEFAULT_ROLE_GADGETS): Player | null {
-    if (this.rules.ffa && !this.director) return this.addFfaPlayer(name, loadout, gear, roles);
+  addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number, loadout: Loadout = DEFAULT_LOADOUT, gear: Gear = DEFAULT_GEAR, roles: RoleGadgets = DEFAULT_ROLE_GADGETS, attach?: [Attach, Attach]): Player | null {
+    if (this.rules.ffa && !this.director) return this.addFfaPlayer(name, loadout, gear, roles, attach);
     const counts = [0, 1].map((t) => this.players.filter((p) => p.team === t).length);
     const team = wantedTeam ?? (counts[0] <= counts[1] ? 0 : 1);
     if (counts[team] >= maxPerTeam) return null;
     const p = newPlayer(this.nextId++, name, team, loadout, gear);
     p.nextRoles = [...roles];
+    if (attach) p.nextAttach = attachRecord(loadout, attach);
     p.money = MONEY.start;
     this.players.push(p);
     if (this.director) { this.spawn(p, counts[team]); return p; } // training: no rounds
@@ -396,10 +402,11 @@ export class Game {
   }
 
   /** Free-for-all: everyone is on a team of their own. */
-  private addFfaPlayer(name: string, loadout: Loadout, gear: Gear, roles: RoleGadgets): Player {
+  private addFfaPlayer(name: string, loadout: Loadout, gear: Gear, roles: RoleGadgets, attach?: [Attach, Attach]): Player {
     const id = this.nextId++;
     const p = newPlayer(id, name, FFA_TEAM_BASE + id, loadout, gear);
     p.nextRoles = [...roles];
+    if (attach) p.nextAttach = attachRecord(loadout, attach);
     p.money = MONEY.start;
     const others = this.players.length;
     this.players.push(p);
@@ -509,11 +516,17 @@ export class Game {
     p.gear = gear;
     p.gearLeft = gearLeft;
     p.weaponIndex = 0;
-    p.ammo = guns.map((id) => (this.mode === 'chamber' ? 1 : WEAPONS[id].magazineSize));
+    p.attach = r.ownGuns ? { ...p.nextAttach } : {};
+    p.ammo = guns.map((id) => (this.mode === 'chamber' ? 1 : this.gun(p, id).magazineSize));
   }
 
   weapon(p: Player): Weapon {
-    return WEAPONS[p.loadout[p.weaponIndex] ?? p.loadout[0]];
+    return this.gun(p, p.loadout[p.weaponIndex] ?? p.loadout[0]);
+  }
+
+  /** One of a player's guns with their attachments on. Modes that hand out guns use them plain. */
+  gun(p: Player, id: WeaponId): Weapon {
+    return withAttach(WEAPONS[id], this.rules.ownGuns ? p.attach?.[id] : undefined);
   }
 
   /** Sets a player's movement cushion (0 snappy .. 100 fluid). Applies right away. */
@@ -523,19 +536,21 @@ export class Game {
   }
 
   /** Picks the guns and gear a player gets from their next spawn on. */
-  setLoadout(id: number, loadout: Loadout, gear?: Gear, roles?: RoleGadgets): void {
+  setLoadout(id: number, loadout: Loadout, gear?: Gear, roles?: RoleGadgets, attach?: [Attach, Attach]): void {
     const p = this.players.find((o) => o.id === id);
     if (!p) return;
     p.nextLoadout = [...loadout];
+    if (attach) p.nextAttach = attachRecord(loadout, attach);
     if (gear) p.nextGear = [...gear];
     if (roles) p.nextRoles = [...roles];
     if (this.director && p.alive && this.mode !== 'laststand') {
       // Training: new guns right away, fully loaded.
       p.loadout = [...loadout];
-      p.ammo = loadout.map((w) => WEAPONS[w].magazineSize);
+      p.attach = { ...p.nextAttach };
+      p.ammo = loadout.map((w) => this.gun(p, w).magazineSize);
       p.weaponIndex = 0;
       p.reloadLeft = p.cooldown = p.burstLeft = 0;
-      p.equipLeft = WEAPONS[loadout[0]].equipTime;
+      p.equipLeft = this.gun(p, loadout[0]).equipTime;
       p.gear = [...p.nextGear];
       p.gearLeft = p.gear.map((g) => GEAR[g].count);
     }
@@ -857,9 +872,10 @@ export class Game {
   }
 
   /** Something made a noise. During prediction only the live pass counts (a replay already played it). */
-  sound(k: SoundKind, x: number, y: number, src: number, w?: string, q?: number): void {
+  sound(k: SoundKind, x: number, y: number, src: number, w?: string, q?: number, sup?: boolean): void {
     if (this.predicting === 'replay') return;
     const e: SoundEvent = { id: 0, k, x: Math.round(x), y: Math.round(y), time: this.time, src };
+    if (sup) e.sup = 1;
     if (w) e.w = w;
     if (q !== undefined) e.q = Math.round(q * 100) / 100;
     if (this.predicting === 'live') { this.predictedSounds.push(e); return; }
@@ -1051,7 +1067,7 @@ export class Game {
       this.fireHitscan(p, angle + fan, w, shot, i);
     }
     p.instability = Math.min(p.instability + w.shotInstability * shells, 1);
-    this.sound('shot', p.x + Math.cos(p.aim) * PLAYER.radius, p.y + Math.sin(p.aim) * PLAYER.radius, p.id, w.id, shells > 1 ? 1 : undefined);
+    this.sound('shot', p.x + Math.cos(p.aim) * PLAYER.radius, p.y + Math.sin(p.aim) * PLAYER.radius, p.id, w.id, shells > 1 ? 1 : undefined, w.suppressed);
     if (!this.predicting) this.director?.shot(this, p);
     const kick = deg(w.recoilKickDeg) * shells;
     p.recoil = clamp(p.recoil + kick * (rand() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
@@ -1091,6 +1107,7 @@ export class Game {
       hitPlayer: victim !== null && victim.bot !== 'target', time: this.time, // paper targets don't bleed
       shooter: shooter.id, shot, pellet,
     };
+    if (w.suppressed) tracer.quiet = true;
     if (this.predicting) {
       // Only a guess: no damage, and blood waits for the server to say it really hit.
       this.predictedShots.push({ ...tracer, hitPlayer: false, local: true });
@@ -1608,12 +1625,11 @@ export class Game {
         t.next -= dt;
         if (t.next <= 0) {
           t.next = SENSOR.scanEvery;
-          for (const o of this.players) {
-            if (!o.alive || o.team === t.team) continue;
-            if (Math.hypot(o.x - t.x, o.y - t.y) > SENSOR.radius) continue;
-            if (!this.clearLine(t.x, t.y, o.x, o.y, false)) continue; // walls block it, smoke doesn't
-            this.pings.push({ team: t.team, x: o.x, y: o.y, time: this.time });
-          }
+          // Only says SOMEONE is in the zone: the whole circle flashes red, it never shows where they are.
+          const someone = this.players.some((o) => o.alive && o.team !== t.team
+            && Math.hypot(o.x - t.x, o.y - t.y) <= SENSOR.radius
+            && this.clearLine(t.x, t.y, o.x, o.y, false)); // walls block it, smoke doesn't
+          if (someone) this.pings.push({ team: t.team, x: t.x, y: t.y, time: this.time, r: SENSOR.radius });
         }
       } else if (t.kind === 'decoy') {
         this.stepDecoy(t, dt);
@@ -1720,11 +1736,16 @@ export class Game {
   }
 }
 
+/** Attachments by gun, for the two guns you picked. */
+function attachRecord(loadout: Loadout, attach: [Attach, Attach]): Partial<Record<WeaponId, Attach>> {
+  return { [loadout[0]]: [...(attach[0] ?? NO_ATTACH)] as Attach, [loadout[1]]: [...(attach[1] ?? NO_ATTACH)] as Attach };
+}
+
 function newPlayer(id: number, name: string, team: number, loadout: Loadout, gear: Gear): Player {
   return {
     id, name, team, x: 0, y: 0, vx: 0, vy: 0, aim: 0, aimDistance: 200,
     health: PLAYER.maxHealth, alive: true, steady: false, crouch: false, light: true, cushion: CUSHION.default,
-    loadout: [...loadout], nextLoadout: [...loadout], weaponIndex: 0,
+    loadout: [...loadout], nextLoadout: [...loadout], attach: {}, nextAttach: {}, weaponIndex: 0,
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9, killedBy: -1, killedWith: '',
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
@@ -1735,7 +1756,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
 
 /** Back to full health and ammo at a spawn point, carrying the guns you last picked. */
 export function respawn(p: Player, x: number, y: number, angle: number): void {
-  const keep = { nextRoles: p.nextRoles, kills: p.kills, deaths: p.deaths, wins: p.wins, level: p.level, lives: p.lives, money: p.money, owned: p.owned };
+  const keep = { nextAttach: p.nextAttach, attach: { ...p.nextAttach }, nextRoles: p.nextRoles, kills: p.kills, deaths: p.deaths, wins: p.wins, level: p.level, lives: p.lives, money: p.money, owned: p.owned };
   Object.assign(p, newPlayer(p.id, p.name, p.team, p.nextLoadout, p.nextGear), keep);
   p.x = x;
   p.y = y;
@@ -1771,7 +1792,11 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     || eyes.some((e) => Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius || game.canSeePoint(e, t.x, t.y)));
   // Only noises close enough to hear: near you (or near whoever you're watching). Your own are always sent.
   const sounds = game.sounds.filter((e) => game.time - e.time < 0.5 && (!eyes || e.src === viewerId
-    || eyes.some((v) => Math.hypot(e.x - v.x, e.y - v.y) < HEAR_RANGE[e.k] * (e.k === 'step' ? 0.35 + 0.65 * (e.q ?? 1) : 1))));
+    || eyes.some((v) => Math.hypot(e.x - v.x, e.y - v.y) < (e.sup ? SUPPRESSED_RANGE : HEAR_RANGE[e.k] * (e.k === 'step' ? 0.35 + 0.65 * (e.q ?? 1) : 1)))));
+  // Gunfire is visible from anywhere, except a suppressed enemy's: only up close (or if you can see the shooter).
+  const tracers = !eyes ? game.tracers : game.tracers.filter((t) => !t.quiet || t.shooter === viewerId
+    || players.some((p) => p.id === t.shooter) // a teammate, or an enemy you can see
+    || eyes.some((v) => Math.hypot(t.x1 - v.x, t.y1 - v.y) < SUPPRESSED_RANGE || Math.hypot(t.x2 - v.x, t.y2 - v.y) < 120)); // or it landed right by you
   return {
     t: 'state',
     you: viewerId,
@@ -1791,7 +1816,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     objective: objectiveFor(game, viewer, eyes),
     kills: game.kills,
     players,
-    tracers: game.tracers,
+    tracers,
     thrown,
     blasts: game.blasts,
     sounds,

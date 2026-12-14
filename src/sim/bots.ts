@@ -3,7 +3,7 @@ import { angleDiff, castRay, clamp, TAU } from './geometry';
 import type { MapDef } from './map';
 import { MELEE, PLAYER } from './tuning';
 import { emptyInput, type InputState, type Rect } from './types';
-import { WEAPONS, type Loadout } from './weapons';
+import { type Loadout } from './weapons';
 import type { Post } from './trainingmap';
 
 /**
@@ -198,7 +198,7 @@ export class BotSquad {
       const error = lvl.aimError * b.errorSign * Math.max(0, 1 - b.seenFor / 1.5);
       want = exact + error;
       b.aim = turnToward(b.aim, want, lvl.turnSpeed * dt);
-      const w = WEAPONS[p.loadout[p.weaponIndex]];
+      const w = this.game.weapon(p);
       // Right up close: hit you with the gun instead (as long as it's facing you).
       if (best < PLAYER.radius * 2 + MELEE.reach - 4 && b.seenFor >= lvl.reaction && Math.abs(angleDiff(b.aim, exact)) < 0.6 && p.meleeLeft <= 0) {
         inp.meleePressed = true;
@@ -219,7 +219,7 @@ export class BotSquad {
     }
     b.seenFor = Math.max(0, b.seenFor - dt * 2);
 
-    const w = WEAPONS[p.loadout[p.weaponIndex]];
+    const w = this.game.weapon(p);
     if (p.ammo[p.weaponIndex] < w.magazineSize / 2 && p.reloadLeft <= 0) inp.reloadPressed = true;
     const reloading = p.reloadLeft > 0 || inp.reloadPressed;
 

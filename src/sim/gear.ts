@@ -24,7 +24,7 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'smoke', name: 'Smoke grenade', slot: 'grenade', count: 4, blurb: 'A thick cloud for 14s. Nobody can see into, out of or through it. Bullets still go through.' },
   { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 2, role: 'attack', blurb: 'Stick it on a door or an inside wall (stand next to one). After 2.5s it blows the door off or a hole through the wall, and stuns whoever is behind it. Outside walls are too thick: that takes a shaped charge.' },
   { id: 'shaped', name: 'Shaped charge', slot: 'gadget', count: 1, role: 'attack', blurb: 'Only one. Stick it on any wall, even a building\'s outside wall (stand next to one). After 3s it cuts a walk-through hole and stuns whoever is behind it. Bank vaults and the compound\'s outer wall still hold.' },
-  { id: 'sensor', name: 'Motion sensor', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. Every 1.5s it marks enemies near it for your team. Enemies can shoot it.' },
+  { id: 'sensor', name: 'Motion sensor', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. Every 1.5s its zone flashes red for your team if an enemy is inside (not where). Enemies can shoot it.' },
   { id: 'decoy', name: 'Decoy', slot: 'gadget', count: 2, role: 'attack', blurb: 'Throw it down. It fakes bursts of gunfire for 8s so enemies look the wrong way.' },
   { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 4, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s it marks every enemy it can see on the other side.' },
   { id: 'barricade', name: 'Barricade', slot: 'gadget', count: 4, role: 'defend', blurb: 'Board up a door (stand next to one). Nobody can open it; only a breaching charge gets through.' },
