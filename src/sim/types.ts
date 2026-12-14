@@ -18,6 +18,7 @@ export interface InputState {
   gadget2Pressed: boolean; // use your second gadget (T)
   meleePressed?: boolean; // melee strike (V)
   crouch?: boolean; // crouching (C toggles it): slower, and hidden behind low cover
+  light?: boolean; // gun flashlight (L toggles it; left out = on). Only matters on night maps
   seq?: number; // online: counts up with every input you send, so the server can say which one it used last
 }
 

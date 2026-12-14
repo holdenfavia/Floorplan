@@ -4,6 +4,7 @@ import type { TrainingView } from '../sim/training';
 import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage } from './art';
+import { drawBeams, drawNight } from './nightart';
 import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
 import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
 import { GUN_GAME_ORDER, MODES, shownTeam } from '../sim/modes';
@@ -44,6 +45,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   const ffa = MODES[game.mode].ffa;
   for (const p of game.players) drawPlayer(ctx, game, ffa ? { ...p, team: shownTeam(p.team, viewer.team, true) } : p);
   drawThrownItems(ctx, game, viewer);
+  if (game.night) { drawNight(ctx, game, viewer); drawBeams(ctx, game); }
   if (viewer.alive) drawFog(ctx, game, viewer, v);
   // Smoke, explosions and sensor pings show through the fog.
   drawSmoke(ctx, game);

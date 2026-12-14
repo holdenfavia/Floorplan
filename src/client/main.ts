@@ -16,6 +16,7 @@ import { drawKillcam } from './killcamhud';
 import type { KillcamFrame } from '../sim/killcam';
 import { MODE_LIST, MODES } from '../sim/modes';
 import { ENV_LIST, ENVS } from '../sim/environments';
+import { TIME_LIST } from '../sim/night';
 import { WEAPONS } from '../sim/weapons';
 import { buildSettings } from './home';
 import { controlsHint, isMenuKey, key } from './keybinds';
@@ -85,6 +86,18 @@ for (const m of [{ id: 'random', name: 'Random', blurb: RANDOM_BLURB }, ...ENV_L
   b.title = m.blurb;
   b.addEventListener('click', () => conn?.send({ t: 'map', pick: m.id as 'random' }));
   mapButtons.append(b);
+}
+// Time of day: Day, Night (lights off, flashlights) or Mixed. Only the host can pick.
+const timeButtons = $<HTMLDivElement>('times');
+const timeBlurb = $<HTMLParagraphElement>('time-blurb');
+for (const t of TIME_LIST) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = t.name;
+  b.dataset.id = t.id;
+  b.title = t.blurb;
+  b.addEventListener('click', () => conn?.send({ t: 'time', pick: t.id }));
+  timeButtons.append(b);
 }
 // Lobby size: 2 vs 2 (the default) or Unlimited. Only the host can switch it.
 const sizeButtons = $<HTMLDivElement>('sizes');
@@ -313,6 +326,13 @@ function wire(c: Connection): void {
     }
     const pick = lobby.mapPick === 'random' ? RANDOM_BLURB : ENVS[lobby.mapPick]?.blurb ?? '';
     mapBlurb.textContent = (lobby.mode === 'laststand' ? pick.replace('Every round is a new place', 'One place for the whole game') : pick) + (iAmHost ? '' : '  (the host picks the map)');
+    for (const b of timeButtons.querySelectorAll('button')) {
+      const on = b.dataset.id === lobby.timePick;
+      b.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !iAmHost;
+    }
+    timeBlurb.textContent = (TIME_LIST.find((t) => t.id === lobby.timePick)?.blurb ?? '') + (iAmHost ? '' : '  (the host picks the time of day)');
     picker.setMode(lobby.mode);
     endMatchButton.hidden = !iAmHost;
     for (const b of sizeButtons.querySelectorAll('button')) {
@@ -551,6 +571,8 @@ function frame(now: number): void {
       if (!me.alive) controller.standUp(); // you get back up when you respawn
       const input = controller.sample(TICK);
       touch.crouched = controller.crouched;
+      touch.lightOn = controller.lightOn;
+      touch.night = game.night;
       if (!me.alive && spectateDir > 0) input.firePressed = true; // spectating: click or tap = next
       if (!me.alive && spectateDir < 0) input.steadyPressed = true; // right click = previous
       spectateDir = 0;
