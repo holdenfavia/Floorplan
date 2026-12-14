@@ -14,6 +14,7 @@ import { extname, join, normalize } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { Game, snapshotFor } from '../src/sim/game';
 import { randomSeed } from '../src/sim/housegen';
+import { mapFromCode } from '../src/sim/custommap';
 import { cleanPick, DEFAULT_PICK, generateMap, nextEnv, type MapPick } from '../src/sim/environments';
 import type { EnvId, MapDef } from '../src/sim/map';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
@@ -74,6 +75,7 @@ interface Lobby {
   mode: ModeId; // the game mode the host picked
   mapPick: MapPick; // the kind of map the host picked (house, bank, office... or random)
   lastEnv: EnvId | null; // the kind of map the last round was played in
+  custom: { name: string; code: string; map: MapDef } | null; // a map drawn in the map editor, when mapPick is 'custom'
   unlimited: boolean; // false: 2 vs 2 (the default), true: the host opened it up to any number of players
   sentMap: MapDef | null; // the house every player in the match has been sent
   training: Training | null; // set for a solo training range "lobby" (nobody else can join it)
@@ -84,6 +86,10 @@ const TRAINING_ACTIONS: TrainingAction[] = ['armory', 'house', 'newhouse', 'clea
 /** Every round is played in a new, randomly generated map of the kind the host picked
  *  (Random: a different kind from last round). */
 function newMap(lobby: Lobby): MapDef {
+  if (lobby.mapPick === 'custom' && lobby.custom) {
+    // The same custom map every round (a fresh copy, since breaching cuts holes in it).
+    return structuredClone(lobby.custom.map);
+  }
   const env = nextEnv(lobby.mapPick, lobby.lastEnv);
   lobby.lastEnv = env;
   const map = generateMap(env, randomSeed());
@@ -143,7 +149,7 @@ wss.on('connection', (ws) => {
       const code = freeCode();
       if (!code) { send(ws, { t: 'error', message: 'Every lobby code is in use right now. Try again in a minute.' }); return; }
       client.name = cleanName(msg.name);
-      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, unlimited: false, mapPick: DEFAULT_PICK, lastEnv: null, training: null };
+      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, unlimited: false, mapPick: DEFAULT_PICK, lastEnv: null, custom: null, training: null };
       lobbies.set(code, lobby);
       addToLobby(client, lobby);
       console.log(`${client.name} created lobby ${code} (${lobbies.size} lobbies)`);
@@ -179,7 +185,14 @@ wss.on('connection', (ws) => {
       if (MODES[client.lobby.mode].coop) for (const m of client.lobby.members) m.team = 0; // co-op: everyone together
       sendLobby(client.lobby);
     } else if (msg.t === 'map' && client.lobby && client.lobby.host === client && !client.lobby.game) {
-      client.lobby.mapPick = cleanPick(msg.pick);
+      const pick = cleanPick(msg.pick);
+      if (pick === 'custom') {
+        const made = mapFromCode(String(msg.code ?? ''));
+        if (typeof made === 'string') { send(ws, { t: 'error', message: made }); return; }
+        client.lobby.custom = { name: made.name, code: String(msg.code).replace(/\s+/g, ''), map: made.map };
+        console.log(`Lobby ${client.lobby.code}: custom map "${made.name}"`);
+      }
+      client.lobby.mapPick = pick === 'custom' && !client.lobby.custom ? DEFAULT_PICK : pick;
       sendLobby(client.lobby);
     } else if (msg.t === 'size' && client.lobby && client.lobby.host === client && !client.lobby.game && !client.lobby.training) {
       setLobbySize(client.lobby, !!msg.unlimited);
@@ -259,7 +272,7 @@ function sendLobby(lobby: Lobby): void {
   if (lobby.training) return; // no lobby screen in training
   const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout, gear: m.gear, roles: m.roles }));
   for (const m of lobby.members) {
-    send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode, mapPick: lobby.mapPick, unlimited: lobby.unlimited });
+    send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode, mapPick: lobby.mapPick, custom: lobby.custom ? { name: lobby.custom.name, code: lobby.custom.code } : undefined, unlimited: lobby.unlimited });
   }
 }
 
@@ -292,7 +305,7 @@ function endMatch(lobby: Lobby): void {
 function startTraining(client: Client): void {
   const game = new Game();
   const training = new Training(game);
-  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE, unlimited: false, mapPick: 'house', lastEnv: null };
+  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE, unlimited: false, mapPick: 'house', lastEnv: null, custom: null };
   lobbies.set(lobby.code, lobby);
   client.lobby = lobby;
   client.team = 0;

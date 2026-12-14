@@ -1193,7 +1193,9 @@ export class Game {
     this.hostageTrail = [];
     if (o.attackers < 0) return;
     const rooms = objectiveRooms(this.map);
-    const all = rooms.length ? rooms : this.map.indoor.map((r) => ({ ...r, type: 'living' as const }));
+    // Custom maps may have no rooms drawn: then any building counts, or failing that the whole map.
+    const indoor = this.map.indoor.length ? this.map.indoor : [{ x: 0, y: 0, w: this.map.width, h: this.map.height }];
+    const all = rooms.length ? rooms : indoor.map((r) => ({ ...r, type: 'living' as const }));
     const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
     let defendRoom: Rect = all[0];
     if (this.mode === 'bomb') {

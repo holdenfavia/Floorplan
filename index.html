@@ -22,6 +22,7 @@
         <button type="button" data-tab="play" class="picked">Play</button>
         <button type="button" data-tab="loadouts">Loadouts</button>
         <button type="button" data-tab="settings">Settings</button>
+        <button type="button" id="open-editor">Map editor</button>
       </nav>
       <main class="home-panel">
         <!-- Play: pick a name, then create a lobby or join one with a friend's code -->
@@ -76,6 +77,18 @@
       <p class="slot-label">Map</p>
       <div class="modes" id="maps"></div>
       <p id="map-blurb"></p>
+      <!-- Custom map: the host picks one of their saved maps or pastes a code -->
+      <div id="custom-map" class="custom-map" hidden>
+        <div class="row">
+          <select id="custom-saved" aria-label="Your saved maps"></select>
+          <button type="button" id="custom-use">Use map</button>
+        </div>
+        <div class="row">
+          <input id="custom-code" placeholder="or paste a map code (FP1-...)" autocomplete="off" aria-label="Map code" />
+          <button type="button" class="quiet" id="custom-paste">Use code</button>
+        </div>
+      </div>
+      <button type="button" class="link" id="custom-save" hidden>Save this map to My maps</button>
       <p class="slot-label">Players</p>
       <div class="modes" id="sizes"></div>
       <p id="size-blurb"></p>
