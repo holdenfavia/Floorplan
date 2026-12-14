@@ -24,6 +24,7 @@ import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons'
 import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
 import { cleanMode, DEFAULT_MODE, MODES, type ModeId } from '../src/sim/modes';
 import { CUSHION } from '../src/sim/tuning';
+import { newSpectateState, updateSpectate, type SpectateState } from '../src/sim/spectate';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const TICK = 1 / 60; // simulation steps per second: 60
@@ -54,6 +55,7 @@ interface Client {
   ack: number; // seq of the last input used, sent back in snapshots
   minQueue: number; // smallest queue length seen since the last check
   queueTicks: number;
+  spectate: SpectateState; // dead: which teammate this player is watching
 }
 
 /** A group of friends who share a 2-digit code. Each lobby runs its own match. */
@@ -113,7 +115,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 
 wss.on('connection', (ws) => {
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(), ack: 0, minQueue: Infinity, queueTicks: 0,
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: [], last: emptyInput(), ack: 0, minQueue: Infinity, queueTicks: 0, spectate: newSpectateState(),
   };
 
   ws.on('message', (data) => {
@@ -258,6 +260,7 @@ function startTraining(client: Client): void {
   client.team = 0;
   const p = game.addPlayer(client.name, 1, 0, client.loadout, client.gear)!;
   client.playerId = p.id;
+  client.spectate = newSpectateState();
   p.cushion = client.cushion;
   client.inputs = [];
   client.last = emptyInput(p.aim);
@@ -273,6 +276,7 @@ function joinGame(client: Client, game: Game): void {
   if (!p) return;
   client.team = p.team;
   client.playerId = p.id;
+  client.spectate = newSpectateState();
   p.cushion = client.cushion;
   client.inputs = [];
   client.last = emptyInput(p.aim);
@@ -332,6 +336,13 @@ setInterval(() => {
         inputs.set(c.playerId, next ?? c.last);
       }
       game.step(inputs, TICK);
+      // Dead players click (or tap) to watch the next living teammate, right click for the previous one.
+      for (const c of lobby.members) {
+        const p = c.playerId === null ? undefined : game.players.find((q) => q.id === c.playerId);
+        if (!p) continue;
+        const input = inputs.get(p.id);
+        updateSpectate(game, p, c.spectate, input?.firePressed ? 1 : input?.steadyPressed ? -1 : 0);
+      }
       if (game.map !== lobby.sentMap) {
         // A new round started in a new house: everyone needs it before the next snapshot.
         lobby.sentMap = game.map;
@@ -339,7 +350,7 @@ setInterval(() => {
       }
       if (sendNow) {
         const training = lobby.training?.view();
-        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { ...snapshotFor(game, c.playerId), training, ack: c.ack });
+        for (const c of lobby.members) if (c.playerId !== null) send(c.ws, { ...snapshotFor(game, c.playerId, c.spectate.watching), training, ack: c.ack });
       }
     }
   }
