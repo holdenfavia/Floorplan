@@ -3,7 +3,7 @@ import type { RosterEntry } from '../sim/protocol';
 import type { TrainingView } from '../sim/training';
 import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
-import { drawDoorArt, drawMapArt, drawPlayerArt, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage } from './art';
+import { drawDoorArt, drawMapArt, drawPlayerArt, drawGunSmokePuffs, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage } from './art';
 import { drawBeams, drawNight } from './nightart';
 import { drawInstructor, drawLessonPanel } from './instructor';
 import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
@@ -40,14 +40,20 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   ctx.scale(v.scale, v.scale);
   ctx.translate(-v.camX, -v.camY);
   drawMap(ctx, game);
-  drawTracers(ctx, game);
+  // What this viewer can see. Gunfire only shows inside it; shots fired from out of sight
+  // show as a small puff of smoke where the shooter is (drawn over the fog, below).
+  const sight = viewer.alive ? game.visionPolygon(viewer) : null;
+  drawTracers(ctx, game, sight);
   // The server only sends players this viewer can see, so draw them all.
   // Free-for-all: you wear Blue and everyone else Orange.
   const ffa = MODES[game.mode].ffa;
   for (const p of game.players) drawPlayer(ctx, game, ffa ? { ...p, team: shownTeam(p.team, viewer.team, true) } : p);
   drawThrownItems(ctx, game, viewer);
   if (game.night) { drawNight(ctx, game, viewer); drawBeams(ctx, game); }
-  if (viewer.alive) drawFog(ctx, game, viewer, v);
+  if (sight) {
+    drawFog(ctx, sight, v);
+    drawGunSmokePuffs(ctx, game.tracers.filter((t) => t.shooter !== viewer.id && !insidePolygon(sight, t.x1, t.y1)), game.time);
+  }
   // Smoke, explosions and sensor pings show through the fog.
   drawSmoke(ctx, game);
   drawObjectiveOverFog(ctx, game);
@@ -101,8 +107,26 @@ function shownDoorAngle(d: Door, dt: number): number {
   return a;
 }
 
-function drawTracers(ctx: CanvasRenderingContext2D, game: Game): void {
+/** Bullet streaks, muzzle flashes and impacts, clipped to what you can see so gunfire never shows through walls. */
+function drawTracers(ctx: CanvasRenderingContext2D, game: Game, sight: { x: number; y: number }[] | null): void {
+  if (!sight) { drawShotEffects(ctx, game.tracers, game.time); return; }
+  ctx.save();
+  ctx.beginPath();
+  sight.forEach((pt, i) => (i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y)));
+  ctx.closePath();
+  ctx.clip();
   drawShotEffects(ctx, game.tracers, game.time);
+  ctx.restore();
+}
+
+/** Is (x, y) inside the polygon? (even-odd ray test) */
+export function insidePolygon(poly: { x: number; y: number }[], x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
 }
 
 function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
@@ -143,8 +167,7 @@ function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void 
 }
 
 /** Darkens everything outside the vision polygon: a huge rectangle with the polygon cut out of it. */
-function drawFog(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View): void {
-  const poly = game.visionPolygon(viewer);
+function drawFog(ctx: CanvasRenderingContext2D, poly: { x: number; y: number }[], v: View): void {
   const big = Math.max(v.w, v.h) / v.scale + 2000;
   ctx.beginPath();
   ctx.rect(v.camX - big, v.camY - big, big * 2, big * 2);
