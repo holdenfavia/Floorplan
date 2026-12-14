@@ -14,7 +14,8 @@ export interface InputState {
   interactPressed: boolean;
   interactHeld: boolean; // E held down: planting or defusing a bomb
   grenadePressed: boolean; // throw your grenade (G)
-  gadgetPressed: boolean; // use your gadget (F)
+  gadgetPressed: boolean; // use your first gadget (F)
+  gadget2Pressed: boolean; // use your second gadget (T)
   meleePressed?: boolean; // melee strike (V)
   crouch?: boolean; // crouching (C toggles it): slower, and hidden behind low cover
   seq?: number; // online: counts up with every input you send, so the server can say which one it used last
@@ -25,7 +26,7 @@ export function emptyInput(aimAngle = 0): InputState {
     moveX: 0, moveY: 0, aimAngle, aimDistance: 200,
     fireHeld: false, firePressed: false, steady: false, steadyPressed: false,
     reloadPressed: false, swapPressed: false, interactPressed: false, interactHeld: false,
-    grenadePressed: false, gadgetPressed: false, meleePressed: false,
+    grenadePressed: false, gadgetPressed: false, gadget2Pressed: false, meleePressed: false,
   };
 }
 

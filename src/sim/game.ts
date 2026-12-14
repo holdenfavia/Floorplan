@@ -47,12 +47,12 @@ export interface Player {
   hitFlash: number;
   fallAngle: number; // which way you fell when you went down: away from whatever got you
   diedAt: number; // game time you went down, for the falling animation
-  gear: Gear; // [grenade, gadget]
+  gear: Gear; // [grenade, gadget 1, gadget 2]
   nextGear: Gear; // what you picked; you get it the next time you spawn
   gearLeft: number[]; // how many of each you still have this round
   throwLeft: number; // seconds until you can shoot again after throwing or planting
   blind: number; // seconds of flashbang blindness left
-  nextRoles: RoleGadgets; // attack/defend modes: [gadget when attacking, gadget when defending]
+  nextRoles: RoleGadgets; // attack/defend modes: [2 gadgets when attacking, 2 when defending]
   // Game modes
   kills: number;
   deaths: number;
@@ -404,7 +404,10 @@ export class Game {
     const r = this.rules;
     let guns: WeaponId[] = [...p.nextLoadout];
     let gear: Gear = [...p.nextGear];
-    if (r.roles) gear = [gear[0], p.team === this.objective.attackers ? p.nextRoles[0] : p.nextRoles[1]];
+    if (r.roles) {
+      const atk = p.team === this.objective.attackers;
+      gear = [gear[0], atk ? p.nextRoles[0] : p.nextRoles[2], atk ? p.nextRoles[1] : p.nextRoles[3]];
+    }
     let gearLeft = gear.map((g) => GEAR[g].count);
     if (this.mode === 'gungame') guns = [GUN_GAME_ORDER[Math.min(p.level, GUN_GAME_ORDER.length - 1)]];
     if (this.mode === 'chamber') guns = [CHAMBER.gun];
@@ -426,7 +429,7 @@ export class Game {
       p.spent = before - p.money;
       p.owned = [];
     }
-    if (!r.gear) gearLeft = [0, 0];
+    if (!r.gear) gearLeft = [0, 0, 0];
     p.loadout = guns;
     p.gear = gear;
     p.gearLeft = gearLeft;
@@ -466,7 +469,7 @@ export class Game {
   /** Adds a computer-controlled player (training range). */
   addBot(name: string, team: number, loadout: Loadout, x: number, y: number, angle: number, kind: BotKind): Player {
     const p = newPlayer(this.nextId++, name, team, loadout, DEFAULT_GEAR);
-    p.gearLeft = [0, 0]; // bots don't throw anything
+    p.gearLeft = [0, 0, 0]; // bots don't throw anything
     respawn(p, x, y, angle);
     p.bot = kind;
     this.players.push(p);
@@ -792,6 +795,7 @@ export class Game {
       if (inp.interactPressed && !this.startObjectiveAction(p)) this.interact(p);
       if (inp.grenadePressed) this.useGear(p, 0);
       else if (inp.gadgetPressed) this.useGear(p, 1);
+      else if (inp.gadget2Pressed) this.useGear(p, 2);
     }
     p.meleeLeft = Math.max(0, p.meleeLeft - dt);
     if (inp.meleePressed && p.meleeLeft <= 0 && p.throwLeft <= 0) this.melee(p);
@@ -1303,7 +1307,7 @@ export class Game {
 
   // --- Grenades and gadgets -------------------------------------------------------
 
-  /** slot 0 = grenade, 1 = gadget. Throws it toward your crosshair, or plants a breaching charge. */
+  /** slot 0 = grenade, 1 and 2 = gadgets. Throws it toward your crosshair, or plants a breaching charge. */
   private useGear(p: Player, slot: number): void {
     if (p.gearLeft[slot] <= 0 || p.throwLeft > 0) return;
     const kind = p.gear[slot];

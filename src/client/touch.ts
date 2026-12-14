@@ -5,11 +5,11 @@ import { settings } from './settings';
  *  - Thumbs: left stick moves, right stick aims (the stick's direction is your aim, instantly).
  *  - Index fingers in the top corners: FIRE (right) and STEADY aim (left), with SWAP and RELOAD
  *    just below them.
- *  - DOOR, MELEE, GRENADE and GADGET sit by the right thumb, above the aim stick.
+ *  - DOOR, MELEE, GRENADE and the two GADGETs sit by the right thumb, above the aim stick.
  *  Sticks are "floating": they appear wherever your thumb lands on that half of the screen.
  *  Everything is drawn on the game canvas. */
 
-export type TouchButton = 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'grenade' | 'gadget' | 'melee' | 'crouch' | 'menu';
+export type TouchButton = 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'melee' | 'crouch' | 'menu';
 
 interface Rect { x: number; y: number; w: number; h: number }
 
@@ -25,9 +25,9 @@ const MOVE_DEADZONE = 0.12;
 const AIM_DEADZONE_PX = 10; // below this the aim stick doesn't change your aim, so a light touch can't flick it
 
 const LABELS: Record<TouchButton, string> = {
-  fire: 'FIRE', steady: 'STEADY', reload: 'RELOAD', swap: 'SWAP', interact: 'DOOR', grenade: 'NADE', gadget: 'GADGET', melee: 'MELEE', crouch: 'CROUCH', menu: 'II',
+  fire: 'FIRE', steady: 'STEADY', reload: 'RELOAD', swap: 'SWAP', interact: 'DOOR', grenade: 'NADE', gadget: 'GADGET 1', gadget2: 'GADGET 2', melee: 'MELEE', crouch: 'CROUCH', menu: 'II',
 };
-const ROUND: TouchButton[] = ['interact', 'melee', 'grenade', 'gadget'];
+const ROUND: TouchButton[] = ['interact', 'melee', 'grenade', 'gadget', 'gadget2'];
 
 export class TouchControls {
   /** On when the Touch controls setting is on. */

@@ -163,8 +163,8 @@ wss.on('connection', (ws) => {
       sendLobby(client.lobby);
     } else if (msg.t === 'loadout') {
       client.loadout = cleanLoadout(msg.loadout?.[0], msg.loadout?.[1]);
-      if (msg.gear) client.gear = cleanGear(msg.gear[0], msg.gear[1]);
-      if (msg.roles) client.roles = cleanRoleGadgets(msg.roles[0], msg.roles[1]);
+      if (msg.gear) client.gear = cleanGear(msg.gear);
+      if (msg.roles) client.roles = cleanRoleGadgets(msg.roles);
       if (client.lobby?.game && client.playerId !== null) client.lobby.game.setLoadout(client.playerId, client.loadout, client.gear, client.roles);
       if (client.lobby) sendLobby(client.lobby);
     } else if (msg.t === 'cushion') {
@@ -338,6 +338,7 @@ function dropOldestInput(client: Client): void {
   next.interactPressed ||= dropped.interactPressed;
   next.grenadePressed ||= dropped.grenadePressed;
   next.gadgetPressed ||= dropped.gadgetPressed;
+  next.gadget2Pressed ||= dropped.gadget2Pressed;
   next.meleePressed ||= dropped.meleePressed;
 }
 
@@ -371,7 +372,7 @@ setInterval(() => {
         trimInputQueue(c);
         const next = c.inputs.shift();
         if (next) { c.last = next; if (typeof next.seq === 'number') c.ack = next.seq; }
-        else c.last = { ...c.last, firePressed: false, steadyPressed: false, reloadPressed: false, swapPressed: false, interactPressed: false, grenadePressed: false, gadgetPressed: false, meleePressed: false };
+        else c.last = { ...c.last, firePressed: false, steadyPressed: false, reloadPressed: false, swapPressed: false, interactPressed: false, grenadePressed: false, gadgetPressed: false, gadget2Pressed: false, meleePressed: false };
         inputs.set(c.playerId, next ?? c.last);
       }
       game.step(inputs, TICK);
