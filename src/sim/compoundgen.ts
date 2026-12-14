@@ -3,6 +3,7 @@ import type { Rect } from './types';
 import {
   DOOR, PASS, Rng, SIDES, WALL, Openings, finishBuilding, grow, interior, overlaps, sideEdge, snap, splitEven, withRetries,
   type Item, type Placer, type PlanRoom, type Side,
+  NORMAL_SIZE, type SizeScale,
 } from './genkit';
 
 /**
@@ -27,8 +28,8 @@ import {
 
 const OUTER = 26; // extra thickness on the outside of the perimeter wall
 
-export function generateCompound(seed: number): MapDef {
-  return withRetries(seed, tryCompound, 'compound');
+export function generateCompound(seed: number, size: SizeScale = NORMAL_SIZE): MapDef {
+  return withRetries(seed, (s) => tryCompound(s, size), 'compound');
 }
 
 const MAJLIS: Item[] = [
@@ -59,10 +60,11 @@ const BATH: Item[] = [
   { name: 'jars', kind: 'low', along: 40, depth: 40, at: 'wall', chance: 0.5 },
 ];
 
-function tryCompound(seed: number): MapDef | null {
+function tryCompound(seed: number, size: SizeScale): MapDef | null {
   const rng = new Rng(seed);
-  const L = snap(rng.float(1650, 1850)), D = snap(rng.float(1150, 1300));
-  const yardX = 400, yardY = 240;
+  // Never smaller than 1300 x 1100 inside the wall: the gate band and the south buildings need it.
+  const L = snap(Math.max(1300, rng.float(1650, 1850) * size.len)), D = snap(Math.max(1100, rng.float(1150, 1300) * size.depth));
+  const yardX = snap(400 * size.yard), yardY = snap(240 * size.yard);
   const width = L + yardX * 2, height = D + yardY * 2;
   const x0 = yardX, y0 = yardY, x1 = x0 + L, y1 = y0 + D;
   const yard: PlanRoom = { type: 'courtyard', x: x0, y: y0, w: L, h: D };
@@ -72,7 +74,7 @@ function tryCompound(seed: number): MapDef | null {
   const buildings: { box: Rect; rooms: PlanRoom[]; front: Side }[] = [];
 
   // The main house stands against the north (or, after mirroring, south) wall.
-  const mainW = snap(L * rng.float(0.5, 0.62)), mainD = snap(rng.float(380, 440));
+  const mainW = snap(Math.max(700, L * rng.float(0.5, 0.62))), mainD = snap(rng.float(380, 440));
   const mainX = rng.chance(0.5) ? x1 - mainW : x0 + snap(rng.float(220, L - mainW - 220 > 220 ? L - mainW - 220 : 220));
   const main: Rect = { x: mainX, y: y0, w: mainW, h: mainD };
   const mainRooms: PlanRoom[] = [];
@@ -97,8 +99,9 @@ function tryCompound(seed: number): MapDef | null {
   buildings.push({ box: main, rooms: mainRooms, front: 's' });
 
   // Guest house and storehouse against the south wall, at opposite ends.
-  const guestW = snap(rng.float(400, 500)), guestD = snap(rng.float(280, 340));
-  const storeW = snap(rng.float(360, 460)), storeD = snap(rng.float(280, 330));
+  const grows = Math.max(1, size.len); // Large and Gigantic: bigger outbuildings to fill the bigger courtyard
+  const guestW = snap(rng.float(400, 500) * grows), guestD = snap(rng.float(280, 340));
+  const storeW = snap(rng.float(360, 460) * grows), storeD = snap(rng.float(280, 330));
   const guestWest = rng.chance(0.5);
   const gx = guestWest ? x0 + snap(rng.float(0, 160)) : x1 - guestW - snap(rng.float(0, 160));
   const sx = guestWest ? x1 - storeW - snap(rng.float(0, 160)) : x0 + snap(rng.float(0, 160));

@@ -1,7 +1,7 @@
 import type { Beam, Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
 import type { Gear, RoleGadgets } from './gear';
 import type { Hole } from './breach';
-import type { MapPick } from './environments';
+import type { MapPick, MapSize } from './environments';
 import type { ModeId } from './modes';
 import type { MapDef } from './map';
 import type { TimePick } from './night';
@@ -23,6 +23,7 @@ export type ClientMessage =
   | { t: 'mode'; mode: ModeId } // host only, in the lobby: pick the game mode
   | { t: 'map'; pick: MapPick; code?: string } // host only, in the lobby: pick the kind of map (or random, or 'custom' with a map editor share code)
   | { t: 'time'; pick: TimePick } // host only, in the lobby: day, night, or mixed
+  | { t: 'mapsize'; size: MapSize } // host only, in the lobby: tiny, small, average, large or gigantic
   | { t: 'size'; unlimited: boolean } // host only, in the lobby: 2 vs 2 (default) or Unlimited players
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
   | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets; attach?: LoadoutAttach } // your guns and grenade/gadget(s); in a match they apply from your next spawn
@@ -46,6 +47,7 @@ export interface LobbyInfo {
   mapPick: MapPick; // the kind of map the host picked
   custom?: { name: string; code: string }; // mapPick 'custom': the map's name and share code (so anyone can save it)
   timePick: TimePick; // day, night, or mixed
+  mapSize: MapSize; // how big the generated maps are
   unlimited: boolean; // false: 2 vs 2, true: the host switched the lobby to Unlimited players
 }
 

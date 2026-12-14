@@ -3,6 +3,7 @@ import type { Rect } from './types';
 import {
   DOOR, Rng, Openings, finishBuilding, interior, sharedEdge, sideEdge, snap, splitEven, withRetries,
   type Item, type Placer, type PlanRoom,
+  NORMAL_SIZE, type SizeScale,
 } from './genkit';
 
 /**
@@ -27,8 +28,8 @@ import {
 const HALL = 130;
 const MARGIN = 90; // the ledge outside the windows (nobody can get out there)
 
-export function generateOffice(seed: number): MapDef {
-  return withRetries(seed, tryOffice, 'office');
+export function generateOffice(seed: number, size: SizeScale = NORMAL_SIZE): MapDef {
+  return withRetries(seed, (s) => tryOffice(s, size), 'office');
 }
 
 const OFFICE: Item[] = [
@@ -66,9 +67,9 @@ const HALLWAY: Item[] = [
   { name: 'plant', kind: 'crate', along: 30, depth: 30, at: 'wall', count: [1, 2] },
 ];
 
-function tryOffice(seed: number): MapDef | null {
+function tryOffice(seed: number, size: SizeScale): MapDef | null {
   const rng = new Rng(seed);
-  const L = snap(rng.float(1800, 2100)), D = snap(rng.float(1200, 1320));
+  const L = snap(rng.float(1800, 2100) * size.len), D = snap(rng.float(1200, 1320) * size.depth);
   const width = L + MARGIN * 2, height = D + MARGIN * 2;
   const x0 = MARGIN, y0 = MARGIN, x1 = x0 + L, y1 = y0 + D;
   const house: Rect = { x: x0, y: y0, w: L, h: D };

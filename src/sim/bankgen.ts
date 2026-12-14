@@ -3,6 +3,7 @@ import type { Rect } from './types';
 import {
   DOOR, PASS, Rng, WALL, Openings, finishBuilding, snap, splitEven, withRetries,
   type Item, type Placer, type PlanRoom,
+  NORMAL_SIZE, type SizeScale,
 } from './genkit';
 
 /**
@@ -24,8 +25,8 @@ import {
 
 const HALL = 150;
 
-export function generateBank(seed: number): MapDef {
-  return withRetries(seed, tryBank, 'bank');
+export function generateBank(seed: number, size: SizeScale = NORMAL_SIZE): MapDef {
+  return withRetries(seed, (s) => tryBank(s, size), 'bank');
 }
 
 const OFFICE: Item[] = [
@@ -65,15 +66,15 @@ const HALLWAY: Item[] = [
   { name: 'plant', kind: 'crate', along: 30, depth: 30, at: 'wall', chance: 0.4 },
 ];
 
-function tryBank(seed: number): MapDef | null {
+function tryBank(seed: number, size: SizeScale): MapDef | null {
   const rng = new Rng(seed);
-  const L = snap(rng.float(1400, 1650)), D = snap(rng.float(820, 960));
-  const yardX = 420, yardY = 260;
+  const L = snap(rng.float(1400, 1650) * size.len), D = snap(rng.float(820, 960) * size.depth);
+  const yardX = snap(420 * size.yard), yardY = snap(260 * size.yard);
   const width = L + yardX * 2, height = D + yardY * 2;
   const x0 = yardX, y0 = yardY, x1 = x0 + L, y1 = y0 + D;
   const house: Rect = { x: x0, y: y0, w: L, h: D };
 
-  const xa = x0 + snap(L * rng.float(0.36, 0.42));
+  const xa = x0 + snap(Math.min(L * rng.float(0.36, 0.42), 700)); // capped: big banks get more offices, not a giant lobby
   const hallMid = snap(y0 + D / 2 + rng.float(-40, 40));
   const yN = hallMid - HALL / 2, yS = hallMid + HALL / 2;
 

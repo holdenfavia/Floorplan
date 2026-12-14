@@ -1,7 +1,7 @@
 import type { Block, BlockKind, DoorDef, MapDef, Room, RoomType, Spawn } from './map';
 import type { Rect } from './types';
 import {
-  BORDER, DOOR, PASS, WALL, Rng, buildWalls, furnish, grow, inside, interior, mirror, overlaps,
+  BORDER, DOOR, NORMAL_SIZE, PASS, WALL, Rng, type SizeScale, buildWalls, furnish, grow, inside, interior, mirror, overlaps,
   allReachable, reachPoints, sharedEdge, sideEdge, snap, type Edge, type Item, type Opening, type OpeningKind, type PlanRoom, type Side,
 } from './genkit';
 
@@ -31,7 +31,7 @@ const HALL = 130; // hallway width (wall centre to wall centre)
 
 /** big: the training range's house. Longer and deeper (more rooms down the hallway),
  *  with a narrow yard and no border walls, because it gets dropped into a bigger map. */
-export interface HouseOptions { big?: boolean }
+export interface HouseOptions { big?: boolean; size?: SizeScale }
 
 /** Makes a house from a seed (any whole number). */
 export function generateHouse(seed: number, opts: HouseOptions = {}): MapDef {
@@ -53,17 +53,18 @@ export function randomSeed(): number {
 function tryHouse(seed: number, opts: HouseOptions): MapDef | null {
   const rng = new Rng(seed);
   const big = !!opts.big;
+  const size = opts.size ?? NORMAL_SIZE;
 
   // Footprint and yard.
-  const L = big ? snap(rng.float(1650, 1850)) : snap(rng.float(1150, 1450)); // house length (west to east)
-  const D = big ? snap(rng.float(960, 1080)) : snap(rng.float(740, 900)); // house depth (north to south)
-  const yardX = big ? 150 : 440, yardY = big ? 150 : 280;
+  const L = big ? snap(rng.float(1650, 1850)) : snap(rng.float(1150, 1450) * size.len); // house length (west to east)
+  const D = big ? snap(rng.float(960, 1080)) : snap(rng.float(740, 900) * size.depth); // house depth (north to south)
+  const yardX = big ? 150 : snap(440 * size.yard), yardY = big ? 150 : snap(280 * size.yard);
   const width = L + yardX * 2, height = D + yardY * 2;
   const x0 = yardX, y0 = yardY, x1 = x0 + L, y1 = y0 + D;
   const house: Rect = { x: x0, y: y0, w: L, h: D };
 
   // Living area in the west, hallway wing in the east.
-  const xa = x0 + snap(L * rng.float(0.34, 0.44));
+  const xa = x0 + snap(Math.min(L * rng.float(0.34, 0.44), 640)); // capped: big houses get more hallway rooms, not a giant living room
   const hallMid = snap(y0 + D / 2 + rng.float(-50, 50));
   const yN = hallMid - HALL / 2, yS = hallMid + HALL / 2;
   const hasEndRoom = rng.chance(0.4);
@@ -81,7 +82,7 @@ function tryHouse(seed: number, opts: HouseOptions): MapDef | null {
   const hall: PlanRoom = { type: 'hallway', x: xa, y: yN, w: xc - xa, h: HALL };
 
   const wing: PlanRoom[] = [];
-  const maxRooms = big ? 4 : 3;
+  const maxRooms = big ? 4 : Math.max(3, Math.round(3 * size.len)); // bigger sizes: more rooms down the hallway
   const north = splitStrip(rng, xa, xc, maxRooms).map((s) => ({ type: 'bedroom' as RoomType, x: s.a, y: y0, w: s.b - s.a, h: yN - y0 }));
   const south = splitStrip(rng, xa, xc, maxRooms).map((s) => ({ type: 'bedroom' as RoomType, x: s.a, y: yS, w: s.b - s.a, h: y1 - yS }));
   wing.push(...north, ...south);
@@ -248,6 +249,8 @@ function splitStrip(rng: Rng, a: number, b: number, maxRooms = 3): { a: number; 
   const min = 230, len = b - a;
   let n = len >= min * 3 + 60 && rng.chance(0.55) ? 3 : len >= min * 2 ? 2 : 1;
   if (maxRooms >= 4) n = len >= min * 4 + 60 && rng.chance(0.6) ? 4 : len >= min * 3 ? 3 : n; // big houses: more, smaller rooms
+  // Large and Gigantic houses: rooms about 260-360 wide, as many as fit.
+  if (maxRooms >= 5) n = Math.max(n, Math.min(maxRooms, rng.int(Math.ceil(len / 360), Math.max(Math.ceil(len / 360), Math.floor(len / 260)))));
   const weights = Array.from({ length: n }, () => rng.float(0.5, 1.5));
   const total = weights.reduce((s, w) => s + w, 0);
   const spare = len - min * n;

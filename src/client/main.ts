@@ -15,7 +15,7 @@ import { drawKillFeed } from './modehud';
 import { drawKillcam } from './killcamhud';
 import type { KillcamFrame } from '../sim/killcam';
 import { MODE_LIST, MODES } from '../sim/modes';
-import { ENV_LIST, ENVS } from '../sim/environments';
+import { ENV_LIST, ENVS, SIZE_LIST, SIZES } from '../sim/environments';
 import { TIME_LIST } from '../sim/night';
 import { buildSettings } from './home';
 import { binds, controlsHint, isMenuKey, key } from './keybinds';
@@ -126,6 +126,18 @@ editor.onPlay = (code) => {
   pendingCustom = code;
   void connectAndSend({ t: 'create', name: playerName() });
 };
+// Map size: Tiny .. Gigantic. Only the host can pick. Custom maps keep the size they were drawn at.
+const mapSizeButtons = $<HTMLDivElement>('mapsizes');
+const mapSizeBlurb = $<HTMLParagraphElement>('mapsize-blurb');
+for (const s of SIZE_LIST) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = s.name;
+  b.dataset.id = s.id;
+  b.title = s.blurb;
+  b.addEventListener('click', () => conn?.send({ t: 'mapsize', size: s.id }));
+  mapSizeButtons.append(b);
+}
 // Time of day: Day, Night (lights off, flashlights) or Mixed. Only the host can pick.
 const timeButtons = $<HTMLDivElement>('times');
 const timeBlurb = $<HTMLParagraphElement>('time-blurb');
@@ -372,6 +384,15 @@ function wire(c: Connection): void {
     const pick = custom ? `Custom map: "${lobby.custom!.name}". The same map every round.`
       : lobby.mapPick === 'random' ? RANDOM_BLURB : lobby.mapPick === 'custom' ? CUSTOM_BLURB : ENVS[lobby.mapPick]?.blurb ?? '';
     mapBlurb.textContent = (lobby.mode === 'laststand' ? pick.replace('Every round is a new place', 'One place for the whole game') : pick) + (iAmHost ? '' : '  (the host picks the map)');
+    const sizeOff = lobby.mapPick === 'custom';
+    for (const b of mapSizeButtons.querySelectorAll('button')) {
+      const on = b.dataset.id === lobby.mapSize;
+      b.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !iAmHost || sizeOff;
+    }
+    mapSizeBlurb.textContent = sizeOff ? 'Custom maps are the size they were drawn.'
+      : (SIZES[lobby.mapSize]?.blurb ?? '') + (iAmHost ? '' : '  (the host picks the map size)');
     for (const b of timeButtons.querySelectorAll('button')) {
       const on = b.dataset.id === lobby.timePick;
       b.classList.toggle('picked', on);

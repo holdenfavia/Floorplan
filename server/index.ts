@@ -16,7 +16,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { Game, snapshotFor } from '../src/sim/game';
 import { randomSeed } from '../src/sim/housegen';
 import { mapFromCode } from '../src/sim/custommap';
-import { cleanPick, DEFAULT_PICK, generateMap, nextEnv, type MapPick } from '../src/sim/environments';
+import { cleanPick, cleanSize, DEFAULT_PICK, DEFAULT_SIZE, generateMap, nextEnv, type MapPick, type MapSize } from '../src/sim/environments';
 import type { EnvId, MapDef } from '../src/sim/map';
 import { uniqueName } from '../src/sim/names';
 import { cleanTime, DEFAULT_TIME, nightRound, type TimePick } from '../src/sim/night';
@@ -83,6 +83,7 @@ interface Lobby {
   lastEnv: EnvId | null; // the kind of map the last round was played in
   custom: { name: string; code: string; map: MapDef } | null; // a map drawn in the map editor, when mapPick is 'custom'
   timePick: TimePick; // day, night, or mixed (each round at random)
+  mapSize: MapSize; // tiny .. gigantic (custom maps keep their own size)
   unlimited: boolean; // false: 2 vs 2 (the default), true: the host opened it up to any number of players
   sentMap: MapDef | null; // the house every player in the match has been sent
   training: Training | null; // set for a solo training range "lobby" (nobody else can join it)
@@ -102,9 +103,9 @@ function newMap(lobby: Lobby): MapDef {
   }
   const env = nextEnv(lobby.mapPick, lobby.lastEnv);
   lobby.lastEnv = env;
-  const map = generateMap(env, randomSeed());
+  const map = generateMap(env, randomSeed(), lobby.mapSize);
   if (nightRound(lobby.timePick)) map.night = true;
-  console.log(`Lobby ${lobby.code}: new ${map.night ? 'night ' : ''}${env} (seed ${map.seed})`);
+  console.log(`Lobby ${lobby.code}: new ${lobby.mapSize} ${map.night ? 'night ' : ''}${env} (seed ${map.seed})`);
   return map;
 }
 
@@ -160,7 +161,7 @@ wss.on('connection', (ws) => {
       const code = freeCode();
       if (!code) { send(ws, { t: 'error', message: 'Every lobby code is in use right now. Try again in a minute.' }); return; }
       client.name = cleanName(msg.name);
-      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, unlimited: false, mapPick: DEFAULT_PICK, lastEnv: null, timePick: DEFAULT_TIME, custom: null, training: null, recorder: new KillcamRecorder() };
+      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, unlimited: false, mapPick: DEFAULT_PICK, lastEnv: null, timePick: DEFAULT_TIME, mapSize: DEFAULT_SIZE, custom: null, training: null, recorder: new KillcamRecorder() };
       lobbies.set(code, lobby);
       addToLobby(client, lobby);
       console.log(`${client.name} created lobby ${code} (${lobbies.size} lobbies)`);
@@ -208,6 +209,9 @@ wss.on('connection', (ws) => {
       sendLobby(client.lobby);
     } else if (msg.t === 'time' && client.lobby && client.lobby.host === client && !client.lobby.game) {
       client.lobby.timePick = cleanTime(msg.pick);
+      sendLobby(client.lobby);
+    } else if (msg.t === 'mapsize' && client.lobby && client.lobby.host === client && !client.lobby.game) {
+      client.lobby.mapSize = cleanSize(msg.size);
       sendLobby(client.lobby);
     } else if (msg.t === 'size' && client.lobby && client.lobby.host === client && !client.lobby.game && !client.lobby.training) {
       setLobbySize(client.lobby, !!msg.unlimited);
@@ -287,7 +291,7 @@ function sendLobby(lobby: Lobby): void {
   if (lobby.training) return; // no lobby screen in training
   const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout, gear: m.gear, roles: m.roles }));
   for (const m of lobby.members) {
-    send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode, mapPick: lobby.mapPick, timePick: lobby.timePick, custom: lobby.custom ? { name: lobby.custom.name, code: lobby.custom.code } : undefined, unlimited: lobby.unlimited });
+    send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode, mapPick: lobby.mapPick, timePick: lobby.timePick, mapSize: lobby.mapSize, custom: lobby.custom ? { name: lobby.custom.name, code: lobby.custom.code } : undefined, unlimited: lobby.unlimited });
   }
 }
 
@@ -320,7 +324,7 @@ function endMatch(lobby: Lobby): void {
 function startTraining(client: Client): void {
   const game = new Game();
   const training = new Training(game);
-  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE, unlimited: false, mapPick: 'house', lastEnv: null, timePick: 'day', custom: null, recorder: new KillcamRecorder() };
+  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE, unlimited: false, mapPick: 'house', lastEnv: null, timePick: 'day', mapSize: DEFAULT_SIZE, custom: null, recorder: new KillcamRecorder() };
   lobbies.set(lobby.code, lobby);
   client.lobby = lobby;
   client.team = 0;
