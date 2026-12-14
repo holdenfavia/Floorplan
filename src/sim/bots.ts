@@ -1,7 +1,7 @@
 import { type BotKind, type Game, type Player } from './game';
 import { angleDiff, castRay, clamp, TAU } from './geometry';
 import type { MapDef } from './map';
-import { PLAYER } from './tuning';
+import { MELEE, PLAYER } from './tuning';
 import { emptyInput, type InputState, type Rect } from './types';
 import { WEAPONS, type Loadout } from './weapons';
 import type { Post } from './trainingmap';
@@ -199,7 +199,10 @@ export class BotSquad {
       want = exact + error;
       b.aim = turnToward(b.aim, want, lvl.turnSpeed * dt);
       const w = WEAPONS[p.loadout[p.weaponIndex]];
-      if (b.seenFor >= lvl.reaction && Math.abs(angleDiff(b.aim, want)) < 0.1 && b.trigger <= 0) {
+      // Right up close: hit you with the gun instead (as long as it's facing you).
+      if (best < PLAYER.radius * 2 + MELEE.reach - 4 && b.seenFor >= lvl.reaction && Math.abs(angleDiff(b.aim, exact)) < 0.6 && p.meleeLeft <= 0) {
+        inp.meleePressed = true;
+      } else if (b.seenFor >= lvl.reaction && Math.abs(angleDiff(b.aim, want)) < 0.1 && b.trigger <= 0) {
         inp.firePressed = true;
         inp.fireHeld = true;
         b.trigger = (w.burstCount ?? 1) > 1 ? w.fireInterval + lvl.pause : Math.max(w.fireInterval, 0.12) + lvl.pause;

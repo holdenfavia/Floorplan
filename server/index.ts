@@ -329,6 +329,7 @@ function dropOldestInput(client: Client): void {
   next.interactPressed ||= dropped.interactPressed;
   next.grenadePressed ||= dropped.grenadePressed;
   next.gadgetPressed ||= dropped.gadgetPressed;
+  next.meleePressed ||= dropped.meleePressed;
 }
 
 function trimInputQueue(c: Client): void {
@@ -361,7 +362,7 @@ setInterval(() => {
         trimInputQueue(c);
         const next = c.inputs.shift();
         if (next) { c.last = next; if (typeof next.seq === 'number') c.ack = next.seq; }
-        else c.last = { ...c.last, firePressed: false, steadyPressed: false, reloadPressed: false, swapPressed: false, interactPressed: false, grenadePressed: false, gadgetPressed: false };
+        else c.last = { ...c.last, firePressed: false, steadyPressed: false, reloadPressed: false, swapPressed: false, interactPressed: false, grenadePressed: false, gadgetPressed: false, meleePressed: false };
         inputs.set(c.playerId, next ?? c.last);
       }
       game.step(inputs, TICK);
