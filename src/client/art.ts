@@ -2,6 +2,7 @@ import { drawGunTop } from './gunart';
 import { drawEnvGround, drawFloorStyle, drawPalm, drawPropArt, floorStyle } from './propart';
 import { key } from './keybinds';
 import type { Door, Player, Tracer } from '../sim/game';
+import type { Attach } from '../sim/attachments';
 import type { Rect } from '../sim/types';
 import type { Block, Ground, Label, MapDef } from '../sim/map';
 import type { StationView } from '../sim/training';
@@ -1316,6 +1317,7 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): v
   ctx.save();
   ctx.translate(gx, gy); ctx.rotate(gr);
   drawGun(ctx, weapon);
+  drawAttachments(ctx, weapon, p.attach?.[weapon], grip, front);
   ctx.restore();
   const G = (lx: number, ly: number): [number, number] =>
     [gx + lx * Math.cos(gr) - ly * Math.sin(gr), gy + lx * Math.sin(gr) + ly * Math.cos(gr)];
@@ -1440,6 +1442,30 @@ const HANDS: Record<WeaponId, [number, number]> = {
 /** Guns seen from above, pointing along +x. They end where the game puts the muzzle. */
 function drawGun(ctx: Ctx, id: WeaponId) {
   drawGunTop(ctx, id, PLAYER.radius + (WEAPONS[id].barrelLength ?? 16));
+}
+
+/** Optic and muzzle attachments on top of the gun (same space as drawGun: facing +x, centre line y = 2). */
+function drawAttachments(ctx: Ctx, id: WeaponId, a: Attach | undefined, grip: number, front: number) {
+  if (!a) return;
+  const muzzle = PLAYER.radius + (WEAPONS[id].barrelLength ?? 16);
+  const pistol = grip === front;
+  ctx.fillStyle = '#16171a';
+  ctx.strokeStyle = '#3a3c40';
+  ctx.lineWidth = 0.6;
+  if (a[1] === 'suppressor') {
+    ctx.beginPath(); ctx.roundRect(muzzle - 1, 2 - 1.9, 9, 3.8, 1.2); ctx.fill(); ctx.stroke();
+  } else if (a[1] === 'compensator') {
+    ctx.beginPath(); ctx.roundRect(muzzle - 0.5, 2 - 1.5, 4.5, 3, 0.6); ctx.fill(); ctx.stroke();
+  }
+  if (a[0] === 'scope') {
+    const x = (grip + front) / 2 - 5;
+    ctx.beginPath(); ctx.roundRect(x, 2 - 1.8, 11, 3.6, 1.6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#5b8fb8'; ctx.fillRect(x + 10.2, 2 - 1.2, 0.8, 2.4); // the front lens
+  } else if (a[0] === 'reddot') {
+    const x = pistol ? grip + 1 : (grip + front) / 2 - 2;
+    ctx.beginPath(); ctx.roundRect(x, 2 - 1.5, 4, 3, 0.8); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#e0453a'; ctx.fillRect(x + 1.5, 2 - 0.5, 1, 1);
+  }
 }
 
 /** A downed player. They topple over away from whatever hit them (p.fallAngle) in about a third
