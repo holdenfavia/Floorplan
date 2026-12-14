@@ -1,7 +1,7 @@
 import { GHOST, GHOST_SEES_ALL } from './spectate';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
 import { cutHole, wallSpot } from './breach';
-import { blocksSight, TEST_MAP, type DoorDef, type MapDef } from './map';
+import { blocksSight, objectiveRooms, TEST_MAP, type DoorDef, type MapDef } from './map';
 import { CUSHION, cushionAcceleration, DOOR, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
@@ -1043,14 +1043,16 @@ export class Game {
     this.defenderSpots = [];
     this.hostageTrail = [];
     if (o.attackers < 0) return;
-    const rooms = (this.map.rooms ?? []).filter((r) => r.type !== 'hallway');
+    const rooms = objectiveRooms(this.map);
     const all = rooms.length ? rooms : this.map.indoor.map((r) => ({ ...r, type: 'living' as const }));
     const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
     let defendRoom: Rect = all[0];
     if (this.mode === 'bomb') {
       // The two rooms furthest apart become sites A and B.
+      // A bank's vault is always one of them.
       let a = all[0], b = all[all.length - 1], best = -1;
-      for (const r1 of all) for (const r2 of all) {
+      const vault = all.find((r) => r.type === 'vault');
+      for (const r1 of vault ? [vault] : all) for (const r2 of all) {
         const d = Math.hypot(centre(r1).x - centre(r2).x, centre(r1).y - centre(r2).y);
         if (d > best) { best = d; a = r1; b = r2; }
       }

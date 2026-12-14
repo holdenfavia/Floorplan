@@ -1,5 +1,6 @@
 import type { Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
 import type { Gear, RoleGadgets } from './gear';
+import type { MapPick } from './environments';
 import type { ModeId } from './modes';
 import type { MapDef } from './map';
 import type { TrainingView } from './training';
@@ -15,6 +16,7 @@ export type ClientMessage =
   | { t: 'team'; team: number } // switch to the other team while in the lobby
   | { t: 'start' } // host only: start the match
   | { t: 'mode'; mode: ModeId } // host only, in the lobby: pick the game mode
+  | { t: 'map'; pick: MapPick } // host only, in the lobby: pick the kind of map (or random)
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
   | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets } // your guns and grenade/gadget(s); in a match they apply from your next spawn
   | { t: 'cushion'; cushion: number } // your movement cushion setting, 0 snappy .. 100 fluid
@@ -34,6 +36,7 @@ export interface LobbyInfo {
   members: LobbyMember[];
   playing: boolean; // a match is running in this lobby
   mode: ModeId; // the game mode the host picked
+  mapPick: MapPick; // the kind of map the host picked
 }
 
 export interface RosterEntry {

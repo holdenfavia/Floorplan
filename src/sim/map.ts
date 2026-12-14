@@ -10,7 +10,12 @@ export interface Block extends Rect { kind: BlockKind; name?: string; breakable?
 export interface DoorDef extends Rect { startsOpen: boolean }
 export interface Spawn { x: number; y: number; angle: number }
 
-export type RoomType = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' | 'hallway' | 'concrete';
+export type RoomType = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' | 'hallway' | 'concrete'
+  // Bank, office, warehouse and apartment rooms:
+  | 'lobby' | 'vault' | 'office' | 'meeting' | 'cubicles' | 'breakroom' | 'warehouse' | 'catwalk' | 'stairwell';
+
+/** Which kind of place a map is. Each has its own generator (see environments.ts). */
+export type EnvId = 'house' | 'bank' | 'office' | 'warehouse' | 'apartment';
 /** The floor area of one room, inside its walls. */
 export interface Room extends Rect { type: RoomType }
 
@@ -22,6 +27,7 @@ export interface Label { x: number; y: number; text: string; size?: number }
 
 export interface MapDef {
   seed?: number; // generated maps: the same seed always makes the same house
+  env?: EnvId; // generated maps: house, bank, office... (decides floors and outside ground)
   width: number;
   height: number;
   indoor: Rect[]; // drawn with a different floor colour
@@ -29,9 +35,17 @@ export interface MapDef {
   blocks: Block[];
   doors: DoorDef[];
   spawns: Spawn[]; // one per team
-  outdoor?: 'yard' | 'grass'; // what the ground outside looks like (default: concrete yard)
+  outdoor?: 'yard' | 'grass' | 'street' | 'ledge'; // what the ground outside looks like (default: concrete yard)
   ground?: Ground[]; // training range: grass, paths, gravel...
+  entries?: { x: number; y: number }[]; // where Last Stand bots come in (default: anywhere round the map's edge)
   labels?: Label[];
+}
+
+/** Rooms that game modes can use for bomb sites, the hostage and defenders: not hallways or stairwells,
+ *  and not a room a team spawns in. */
+export function objectiveRooms(map: MapDef): Room[] {
+  const spawnIn = (r: Room) => map.spawns.some((s) => s.x >= r.x && s.x <= r.x + r.w && s.y >= r.y && s.y <= r.y + r.h);
+  return (map.rooms ?? []).filter((r) => r.type !== 'hallway' && r.type !== 'stairwell' && r.type !== 'catwalk' && !spawnIn(r));
 }
 
 /** True if this kind of block stops vision and bullets. */

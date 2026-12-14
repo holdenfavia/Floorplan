@@ -141,7 +141,7 @@ canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; outline
 .member-guns { display: block; color: var(--ink-soft); font-size: 12px; }
 .slot-label { color: var(--ink-soft); font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; }
 .modes { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 44em; }
-#mode-blurb { font-size: 13px; min-height: 2.6em; }
+#mode-blurb, #map-blurb { font-size: 13px; min-height: 2.6em; }
 
 /* ---- Loadout screen: saved loadouts on the left, the picked one in a big panel ---- */
 .lo { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 18px; margin-top: 18px; width: min(1080px, 100%); text-align: left; align-items: start; }

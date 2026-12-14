@@ -4,6 +4,7 @@ import { respawn, type Director, type Game, type Player } from './game';
 import { GEAR } from './gear';
 import { LAST_STAND } from './modes';
 import { PLAYER } from './tuning';
+import { objectiveRooms } from './map';
 import type { InputState, Rect } from './types';
 import type { WeaponId } from './weapons';
 
@@ -52,7 +53,7 @@ export class LastStand implements Director {
   /** Spots in the biggest room of the house where players can stand. */
   private findHomeSpots(): Point[] {
     const g = this.game;
-    const rooms = (g.map.rooms ?? []).filter((r) => r.type !== 'hallway');
+    const rooms = objectiveRooms(g.map);
     const room: Rect = rooms.length ? rooms.reduce((a, b) => (a.w * a.h >= b.w * b.h ? a : b)) : g.map.indoor[0];
     const blockers = g.moveBlockers();
     const spots: Point[] = [];
@@ -79,7 +80,16 @@ export class LastStand implements Director {
     const m = 70;
     const blockers = g.moveBlockers();
     const humans = this.humans().filter((h) => h.alive);
+    const entries = g.map.entries ?? [];
     for (let i = 0; i < 60; i++) {
+      if (entries.length) {
+        // Maps with no way in from the edge (an office floor): bots come in at the entries (the lifts).
+        const e = entries[Math.floor(Math.random() * entries.length)];
+        const p = { x: e.x + (Math.random() - 0.5) * 120, y: e.y + (Math.random() - 0.5) * 120 };
+        if (!free(p, blockers) || !this.squad.nav.open(p)) continue;
+        if (humans.some((h) => Math.hypot(h.x - p.x, h.y - p.y) < LAST_STAND.minSpawnDistance * 0.5)) continue;
+        return p;
+      }
       const side = Math.floor(Math.random() * 4);
       const t = Math.random();
       const p = side === 0 ? { x: m, y: m + t * (g.map.height - 2 * m) }
