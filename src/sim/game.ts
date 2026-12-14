@@ -2,7 +2,7 @@ import { GHOST, GHOST_SEES_ALL } from './spectate';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
 import { cutHole, wallSpot } from './breach';
 import { blocksSight, TEST_MAP, type DoorDef, type MapDef } from './map';
-import { CUSHION, cushionAcceleration, DOOR, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
+import { CUSHION, cushionAcceleration, DOOR, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
@@ -65,7 +65,8 @@ export interface Player {
   action: '' | 'plant' | 'defuse'; // holding E on an objective
   actionLeft: number;
   actionTotal: number;
-  knifeAt: number; // game time of your last knife swing (One in the Chamber), for drawing it
+  knifeAt: number; // game time of your last melee strike (V, or the One in the Chamber knife), for drawing it
+  meleeLeft: number; // seconds until you can melee again
   escorting: boolean; // Hostage Rescue: the hostage is following you
   bot?: BotKind; // training range enemies and targets; real players leave this out
 }
@@ -732,7 +733,9 @@ export class Game {
       if (inp.grenadePressed) this.useGear(p, 0);
       else if (inp.gadgetPressed) this.useGear(p, 1);
     }
-    if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing: no shooting
+    p.meleeLeft = Math.max(0, p.meleeLeft - dt);
+    if (inp.meleePressed && p.meleeLeft <= 0 && p.throwLeft <= 0) this.melee(p);
+    if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing or striking: no shooting
     this.updateWeapon(p, inp, dt, Math.abs(turn));
   }
 
@@ -870,15 +873,40 @@ export class Game {
   private knife(p: Player): void {
     p.cooldown = CHAMBER.knifeCooldown;
     p.knifeAt = this.time;
-    let best: Player | null = null, bestDist = CHAMBER.knifeRange + PLAYER.radius;
+    const best = this.meleeTarget(p, CHAMBER.knifeRange - PLAYER.radius, 140);
+    if (best) this.damage(best, CHAMBER.knifeDamage, p, 'knife');
+  }
+
+  /** Melee (V): a quick strike with the gun. Hits the closest enemy right in front of you, never
+   *  through a wall or door. Stops a reload, and your hands are busy for a moment afterwards. */
+  private melee(p: Player): void {
+    p.meleeLeft = MELEE.cooldown;
+    p.throwLeft = Math.max(p.throwLeft, MELEE.busyTime);
+    p.reloadLeft = 0;
+    p.burstLeft = 0;
+    p.steady = false;
+    // Your browser draws the strike right away; replays of old inputs mustn't restart it.
+    if (this.predicting !== 'replay') p.knifeAt = this.time;
+    if (this.predicting) return; // the server decides who got hit
+    const chamber = this.mode === 'chamber';
+    const o = this.meleeTarget(p, chamber ? CHAMBER.knifeRange - PLAYER.radius : MELEE.reach, MELEE.arcDeg);
+    if (!o) return;
+    // From behind (they're facing away from you): a takedown.
+    const behind = Math.abs(angleDiff(o.aim, Math.atan2(o.y - p.y, o.x - p.x))) < deg(60);
+    this.damage(o, chamber ? CHAMBER.knifeDamage : behind ? MELEE.backDamage : MELEE.damage, p, chamber ? 'knife' : 'melee', p);
+  }
+
+  /** The closest living enemy within `reach` of your body and inside an `arcDeg` sweep in front, with nothing solid between. */
+  private meleeTarget(p: Player, reach: number, arcDeg: number): Player | null {
+    let best: Player | null = null, bestDist = reach + PLAYER.radius * 2;
     for (const o of this.players) {
-      if (o === p || !o.alive) continue;
+      if (o === p || o.id === p.id || !o.alive || o.team === p.team) continue;
       const d = Math.hypot(o.x - p.x, o.y - p.y);
-      if (d > bestDist || Math.abs(angleDiff(p.aim, Math.atan2(o.y - p.y, o.x - p.x))) > deg(70)) continue;
+      if (d > bestDist || Math.abs(angleDiff(p.aim, Math.atan2(o.y - p.y, o.x - p.x))) > deg(arcDeg / 2)) continue;
       if (!this.clearLine(p.x, p.y, o.x, o.y, false)) continue;
       best = o; bestDist = d;
     }
-    if (best) this.damage(best, CHAMBER.knifeDamage, p, 'knife');
+    return best;
   }
 
   private damage(p: Player, amount: number, attacker: Player | null = null, weapon = '', from?: { x: number; y: number }): void {
@@ -1419,7 +1447,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9,
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
     nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
-    respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, escorting: false,
+    respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false,
   };
 }
 
