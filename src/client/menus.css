@@ -144,7 +144,7 @@ canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; outline
 .member-guns { display: block; color: var(--ink-soft); font-size: 12px; }
 .slot-label { color: var(--ink-soft); font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; }
 .modes { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 44em; }
-#mode-blurb { font-size: 13px; min-height: 2.6em; }
+#mode-blurb, #map-blurb { font-size: 13px; min-height: 2.6em; }
 #size-blurb { font-size: 13px; }
 /* The lobby can get tall (Unlimited players): scroll instead of spilling off the top. */
 #lobby { overflow-y: auto; place-content: safe center; padding: 24px 0; }

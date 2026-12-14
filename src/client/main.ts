@@ -13,6 +13,7 @@ import { drawGhost, drawRoster, drawSpectating, drawView, screenToWorld, worldTo
 import { GHOST, GHOST_SEES_ALL, GHOST_SPEED } from '../sim/spectate';
 import { drawKillFeed } from './modehud';
 import { MODE_LIST, MODES } from '../sim/modes';
+import { ENV_LIST, ENVS } from '../sim/environments';
 import { WEAPONS } from '../sim/weapons';
 import { buildSettings } from './home';
 import { controlsHint, isMenuKey, key } from './keybinds';
@@ -66,6 +67,19 @@ for (const m of MODE_LIST) {
   b.title = m.blurb;
   b.addEventListener('click', () => conn?.send({ t: 'mode', mode: m.id }));
   modeButtons.append(b);
+}
+// Map buttons in the lobby: Random (a different kind of place every round) or one kind every round.
+const mapButtons = $<HTMLDivElement>('maps');
+const mapBlurb = $<HTMLParagraphElement>('map-blurb');
+const RANDOM_BLURB = 'Every round is a new place: house, bank, office, warehouse or apartments.';
+for (const m of [{ id: 'random', name: 'Random', blurb: RANDOM_BLURB }, ...ENV_LIST]) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = m.name;
+  b.dataset.id = m.id;
+  b.title = m.blurb;
+  b.addEventListener('click', () => conn?.send({ t: 'map', pick: m.id as 'random' }));
+  mapButtons.append(b);
 }
 // Lobby size: 2 vs 2 (the default) or Unlimited. Only the host can switch it.
 const sizeButtons = $<HTMLDivElement>('sizes');
@@ -270,6 +284,14 @@ function wire(c: Connection): void {
       b.disabled = !iAmHost;
     }
     modeBlurb.textContent = mode.blurb + (iAmHost ? '' : '  (the host picks the mode)');
+    for (const b of mapButtons.querySelectorAll('button')) {
+      const on = b.dataset.id === lobby.mapPick;
+      b.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !iAmHost;
+    }
+    const pick = lobby.mapPick === 'random' ? RANDOM_BLURB : ENVS[lobby.mapPick]?.blurb ?? '';
+    mapBlurb.textContent = (lobby.mode === 'laststand' ? pick.replace('Every round is a new place', 'One place for the whole game') : pick) + (iAmHost ? '' : '  (the host picks the map)');
     picker.setMode(lobby.mode);
     endMatchButton.hidden = !iAmHost;
     for (const b of sizeButtons.querySelectorAll('button')) {

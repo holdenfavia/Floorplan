@@ -1,4 +1,5 @@
 import { drawGunTop } from './gunart';
+import { drawEnvGround, drawFloorStyle, drawPropArt, floorStyle } from './propart';
 import { key } from './keybinds';
 import type { Door, Player, Tracer } from '../sim/game';
 import type { Rect } from '../sim/types';
@@ -156,11 +157,19 @@ function paintTile(t: Tile, map: MapDef, holes: Rect[]): void {
 
 function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = []): void {
   if (map.outdoor === 'grass') drawGrassland(ctx, map);
-  else drawYard(ctx, map);
-  for (const r of map.indoor) drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 11);
-  // Generated houses: kitchens and bathrooms get tiles, other rooms their own boards.
+  else if (!drawEnvGround(ctx, map)) drawYard(ctx, map);
+  for (const r of map.indoor) {
+    if (map.env === 'warehouse') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 11);
+    else drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 11);
+  }
+  // Generated maps: kitchens and bathrooms get tiles, other rooms their own boards;
+  // banks, offices, warehouses and apartments have their own floors too (propart.ts).
   map.rooms?.forEach((r, i) => {
-    if (r.type === 'concrete') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 60 + i);
+    const style = floorStyle(map, r);
+    if (style) drawFloorStyle(ctx, style, r.x, r.y, r.w, r.h, 20 + i);
+    else if (r.type === 'concrete' || r.type === 'warehouse') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 60 + i);
+    else if (r.type === 'lobby') drawTileFloor(ctx, r.x, r.y, r.w, r.h, 40, 40 + i);
+    else if (r.type === 'breakroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, 30, 40 + i);
     else if (r.type === 'kitchen' || r.type === 'bathroom') drawTileFloor(ctx, r.x, r.y, r.w, r.h, r.type === 'bathroom' ? 22 : 34, 40 + i);
     else drawWoodFloor(ctx, r.x, r.y, r.w, r.h, 20 + i);
   });
@@ -171,7 +180,7 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Rect[] = []): void {
   // Shadows first, so every block sits on top of every shadow.
   for (const b of map.blocks) if (b.kind !== 'window') drawBlockShadow(ctx, b);
   map.blocks.forEach((b, i) => {
-    if (drawNamedBlock(ctx, b, i)) return;
+    if (drawPropArt(ctx, b, i) || drawNamedBlock(ctx, b, i)) return;
     if (b.kind === 'window') drawWindow(ctx, b);
     else if (b.kind === 'crate') drawCrate(ctx, b, i);
     else if (b.kind === 'low') drawCounter(ctx, b, i);
