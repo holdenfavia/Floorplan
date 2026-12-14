@@ -50,6 +50,7 @@ export interface LobbyInfo {
 export interface RosterEntry {
   id: number; name: string; team: number; alive: boolean;
   kills: number; deaths: number;
+  wins: number; // rounds won with your team
   level: number; // Gun Game
   lives: number; // One in the Chamber
   money: number; // Search and Destroy, yours and your teammates' (-1 = hidden)
