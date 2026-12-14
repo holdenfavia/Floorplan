@@ -1,12 +1,13 @@
 import type { Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
 import type { Gear, RoleGadgets } from './gear';
+import type { Hole } from './breach';
 import type { MapPick } from './environments';
 import type { ModeId } from './modes';
 import type { MapDef } from './map';
 import type { TrainingView } from './training';
 import type { TrainingAction } from './trainingmap';
 import type { SoundEvent } from './sound';
-import type { InputState, Rect } from './types';
+import type { InputState } from './types';
 import type { KillcamFrame } from './killcam';
 import type { Loadout } from './weapons';
 
@@ -68,7 +69,9 @@ export interface Snapshot {
   bannerUntil: number;
   doors: number[]; // how far each door has swung, in radians (0 = shut)
   broken: boolean[]; // blown off by a breaching charge?
-  breaches: Rect[]; // holes blown through inside walls this round, in order
+  breaches: Hole[]; // holes blown through walls this round, in order (outer: by a shaped charge)
+  wood?: number[]; // chipped wooden cover still standing: [block id, health, block id, health...]
+  smashed?: number[]; // wooden cover broken this round, by block id, in the order it broke
   locked: boolean[]; // barricaded?
   mode: ModeId;
   objective: Objective; // bomb sites, the bomb, the hostage, the round clock...
