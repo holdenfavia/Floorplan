@@ -18,6 +18,7 @@ import { WEAPONS } from '../sim/weapons';
 import { buildSettings } from './home';
 import { controlsHint, isMenuKey, key } from './keybinds';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
+import { TouchControls } from './touch';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
  *  server says you can see. Your own player is predicted (see predict.ts) so moving and shooting
@@ -79,6 +80,17 @@ for (const m of [{ id: 'random', name: 'Random', blurb: RANDOM_BLURB }, ...ENV_L
   b.title = m.blurb;
   b.addEventListener('click', () => conn?.send({ t: 'map', pick: m.id as 'random' }));
   mapButtons.append(b);
+}
+// Lobby size: 2 vs 2 (the default) or Unlimited. Only the host can switch it.
+const sizeButtons = $<HTMLDivElement>('sizes');
+const sizeBlurb = $<HTMLParagraphElement>('size-blurb');
+for (const [size, label] of [['2v2', '2 vs 2'], ['unlimited', 'Unlimited']] as const) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.dataset.size = size;
+  b.addEventListener('click', () => conn?.send({ t: 'size', unlimited: size === 'unlimited' }));
+  sizeButtons.append(b);
 }
 const loadoutScreen = $<HTMLDivElement>('loadout-screen');
 const trainingPanel = $<HTMLDivElement>('training-panel');
@@ -161,7 +173,14 @@ $('pause-settings').addEventListener('click', openSheet);
 $('sheet-done').addEventListener('click', closeSheet);
 
 const raw = new RawInput(canvas);
-const controller = new LocalController(raw, 0);
+const touch = new TouchControls(canvas);
+const controller = new LocalController(raw, 0, touch);
+/** The II button on the touch controls: same as pressing Esc in a match. */
+function togglePause(): void {
+  pauseScreen.hidden = !pauseScreen.hidden;
+  if (pauseScreen.hidden) canvas.focus();
+}
+touch.onMenu = () => { if (conn?.inMatch && sheet.hidden && loadoutScreen.hidden) togglePause(); };
 const game = new Game(); // a local copy, filled from the server's snapshots, used for drawing
 let conn: Connection | null = null;
 let view: View = { x: 0, y: 0, w: 1, h: 1, scale: 1, camX: 0, camY: 0 };
@@ -176,7 +195,7 @@ const touchDrag = { id: -1, x: 0, y: 0, moved: 0 };
 canvas.addEventListener('pointerdown', (e) => {
   // A quick mouse click can also come and go between two input reads.
   if (e.pointerType === 'mouse') { if (e.button === 0) spectateDir = 1; if (e.button === 2) spectateDir = -1; return; }
-  if (e.pointerType !== 'touch') return;
+  if (e.pointerType !== 'touch' || settings.touchControls) return; // touch controls: FIRE = next, STEADY = back, left stick floats
   Object.assign(touchDrag, { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 });
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -275,13 +294,23 @@ function wire(c: Connection): void {
     mapBlurb.textContent = (lobby.mode === 'laststand' ? pick.replace('Every round is a new place', 'One place for the whole game') : pick) + (iAmHost ? '' : '  (the host picks the map)');
     picker.setMode(lobby.mode);
     endMatchButton.hidden = !iAmHost;
-    $('team-1').parentElement!.hidden = !!mode.coop;
-    $('team-1').parentElement!.parentElement!.style.gridTemplateColumns = mode.coop ? '1fr' : '';
-    $('team-0').parentElement!.querySelector('h3')!.textContent = mode.coop ? 'Your squad' : 'Blue';
+    for (const b of sizeButtons.querySelectorAll('button')) {
+      const on = (b.dataset.size === 'unlimited') === lobby.unlimited;
+      b.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !iAmHost;
+    }
+    sizeBlurb.textContent = (lobby.unlimited ? 'Anyone with the code can join.' : 'Up to 4 players.') + (iAmHost ? '' : '  (the host picks)');
+    // Co-op and free-for-all show one list of everyone; team modes show Blue and Orange.
+    const oneList = !!mode.coop || !!mode.ffa;
+    $('team-1').parentElement!.hidden = oneList;
+    $('team-1').parentElement!.parentElement!.style.gridTemplateColumns = oneList ? '1fr' : '';
+    $('team-0').parentElement!.querySelector('h3')!.textContent = mode.coop ? 'Your squad' : mode.ffa ? 'Players (free-for-all)' : 'Blue';
+    const perTeam = lobby.unlimited ? 0 : 2; // 0 = no open slots shown
     for (const team of [0, 1]) {
       const list = teamLists[team];
       list.replaceChildren();
-      const members = lobby.members.filter((m) => m.team === team);
+      const members = oneList ? (team === 0 ? lobby.members : []) : lobby.members.filter((m) => m.team === team);
       for (const m of members) {
         const li = document.createElement('li');
         li.textContent = m.name + (m.id === lobby.host ? '  (host)' : '') + (m.id === lobby.you ? '  (you)' : '');
@@ -291,7 +320,7 @@ function wire(c: Connection): void {
         li.append(guns);
         list.append(li);
       }
-      for (let i = members.length; i < (mode.coop ? 4 : 2); i++) {
+      for (let i = members.length; i < (oneList ? perTeam * 2 : perTeam); i++) {
         const li = document.createElement('li');
         li.className = 'empty';
         li.textContent = 'open slot';
@@ -299,8 +328,8 @@ function wire(c: Connection): void {
       }
     }
     const other = me ? 1 - me.team : 0;
-    switchButton.disabled = lobby.members.filter((m) => m.team === other).length >= 2;
-    switchButton.hidden = !!mode.coop;
+    switchButton.disabled = !lobby.unlimited && lobby.members.filter((m) => m.team === other).length >= 2;
+    switchButton.hidden = oneList;
     startButton.hidden = !iAmHost;
     lobbyStatus.textContent = iAmHost
       ? (lobby.members.length < 2 ? 'You can start alone to look around, or wait for friends.' : '')
@@ -378,10 +407,7 @@ window.addEventListener('keydown', (e) => {
   if (pickerBox.isConnected && pickerBox.offsetParent !== null && picker.back()) return; // close the gun grid first
   if (!loadoutScreen.hidden) { closeLoadout(); return; }
   if (!sheet.hidden) { closeSheet(); return; }
-  if (conn?.inMatch) {
-    pauseScreen.hidden = !pauseScreen.hidden;
-    if (pauseScreen.hidden) canvas.focus();
-  }
+  if (conn?.inMatch) togglePause();
 });
 
 function layout(): void {
@@ -390,6 +416,7 @@ function layout(): void {
   canvas.height = Math.floor(window.innerHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   view = { ...view, w: window.innerWidth, h: window.innerHeight, scale: window.innerHeight / WORLD_HEIGHT_ON_SCREEN };
+  touch.layout(window.innerWidth, window.innerHeight);
 }
 
 /** Copies the server's view of the world into our local Game, smoothing other players' movement.
@@ -463,7 +490,9 @@ function frame(now: number): void {
   }
 
   if (conn && me) {
-    if (!pauseScreen.hidden || !loadoutScreen.hidden || !sheet.hidden) { raw.keys.clear(); raw.mouseButtons.clear(); } // don't walk while a menu is open
+    const menuOpen = !pauseScreen.hidden || !loadoutScreen.hidden || !sheet.hidden;
+    if (menuOpen) { raw.keys.clear(); raw.mouseButtons.clear(); } // don't walk while a menu is open
+    if (touch.enabled === menuOpen) { touch.enabled = !menuOpen; touch.release(); }
     // Send input at a steady 60 per second.
     controller.mouseWorld = screenToWorld(view, raw.mouseX, raw.mouseY);
     controller.playerPos = ghost ? { ...ghost } : { x: me.x, y: me.y };
@@ -531,15 +560,18 @@ function frame(now: number): void {
       if (difficulty) $('training-difficulty').textContent = difficulty.title;
     }
     const spectating = !!watched || !!ghost;
-    drawView(ctx, game, eyes, view, spectating ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
+    const touchOn = settings.touchControls;
+    drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
     if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
     if (spectating) {
       const mates = latestSnap.roster.filter((r) => r.team === me!.team && r.alive && r.id !== me!.id).length;
       drawSpectating(ctx, watched ?? null, mates, GHOST_SEES_ALL || !mates, view.w, view.h);
     }
     if (!training && settings.showScoreboard) {
-      const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, view.w - 14, 36);
-      drawKillFeed(ctx, game.kills, game.time, view.w - 14, 46 + rows * 20);
+      // With touch controls the top-right corner holds FIRE and SWAP, so the list sits below them.
+      const rx = touchOn ? touch.rightColumnLeft - 12 : view.w - 14, ry = touchOn ? touch.topBarBottom + 10 : 36;
+      const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, rx, ry);
+      drawKillFeed(ctx, game.kills, game.time, rx, ry + 10 + rows * 20, MODES[game.mode].ffa ? me.team : undefined);
     }
     if (game.time < game.bannerUntil) {
       ctx.font = '600 36px system-ui, sans-serif';
@@ -550,8 +582,28 @@ function frame(now: number): void {
       ctx.fillText(game.banner, view.w / 2, view.h * 0.28);
       ctx.shadowBlur = 0;
     }
-  }
+    if (touchOn && !menuOpen) {
+      touch.draw(ctx);
+      if (view.h > view.w) drawRotateHint();
+    }
+  } else if (touch.enabled) { touch.enabled = false; touch.release(); }
   requestAnimationFrame(frame);
+}
+
+/** Claw grip only works sideways, so ask portrait players to turn the device. */
+function drawRotateHint(): void {
+  ctx.fillStyle = 'rgba(10,10,12,0.96)';
+  ctx.fillRect(0, 0, view.w, view.h);
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 20px system-ui, sans-serif';
+  ctx.fillText('Turn your device sideways', view.w / 2, view.h / 2 - 14);
+  ctx.font = '15px system-ui, sans-serif';
+  ctx.fillStyle = '#a9adb3';
+  ctx.fillText('Hold it with both hands: thumbs on the sticks,', view.w / 2, view.h / 2 + 16);
+  ctx.fillText('index fingers on the top buttons.', view.w / 2, view.h / 2 + 36);
+  ctx.textBaseline = 'alphabetic';
 }
 
 window.addEventListener('resize', layout);

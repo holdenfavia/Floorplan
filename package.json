@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx tests/predict.test.ts && tsx tests/cushion.test.ts && tsx tests/aimassist.test.ts && tsx tests/doors.test.ts && tsx tests/gear.test.ts && tsx tests/breach.test.ts && tsx tests/training.test.ts && tsx tests/modes.test.ts && tsx tests/spectate.test.ts && tsx tests/maps.test.ts"
+    "test": "tsx tests/predict.test.ts && tsx tests/cushion.test.ts && tsx tests/aimassist.test.ts && tsx tests/doors.test.ts && tsx tests/gear.test.ts && tsx tests/breach.test.ts && tsx tests/training.test.ts && tsx tests/modes.test.ts && tsx tests/spectate.test.ts && tsx tests/melee.test.ts && tsx tests/maps.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

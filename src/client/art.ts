@@ -1146,6 +1146,7 @@ const OUTLINE = '#0b0c0d';
 const anim = new Map<number, { x: number; y: number; dist: number; shots: number; kickAt: number; now: number }>();
 const STRIDE = 34; // units walked per full step cycle (left + right foot)
 const KICK_TIME = 0.13;
+const MELEE_TIME = 0.34; // a whole melee strike, wind-up to recovery
 
 function animFor(p: Player, now: number) {
   let a = anim.get(p.id);
@@ -1229,13 +1230,16 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): v
   const reloadT = reloading ? 1 - p.reloadLeft / p.reloadTotal : 0;
   const equipT = p.equipLeft > 0 ? 1 - p.equipLeft / Math.max(w.equipTime, 0.01) : 1;
   const raise = 1 - (1 - equipT) * (1 - equipT); // gun comes up fast, then settles
+  // Melee (V): wind up, drive the gun forward stock-first, then bring it back to aim.
+  const mt = (now - p.knifeAt) / MELEE_TIME;
+  const strike = mt < 0 || mt >= 1 ? 0 : mt < 0.22 ? -0.45 * (mt / 0.22) : mt < 0.42 ? -0.45 + 1.45 * ((mt - 0.22) / 0.2) : 1 - (mt - 0.42) / 0.58;
 
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(a);
 
   ctx.save();
-  ctx.rotate(sway + (steady ? 0.1 : 0));
+  ctx.rotate(sway + (steady ? 0.1 : 0) - strike * 0.32); // shoulders twist into a strike
   ctx.translate(-kick * 1.3, 0);
   ctx.scale(1, 1 + breath * 0.025);
 
@@ -1279,6 +1283,7 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): v
     gr -= 0.4 * tilt; gx -= 3 * tilt;
   }
   gr += (1 - raise) * 1.0; gx -= (1 - raise) * 7; // swapping: gun swings up from low on the right
+  if (strike) { gx += strike * (pistol ? 12 : 9); gr += strike * (pistol ? 0.45 : 0.8); } // the stock (or pistol butt) leads
   ctx.save();
   ctx.translate(gx, gy); ctx.rotate(gr);
   drawGun(ctx, weapon);

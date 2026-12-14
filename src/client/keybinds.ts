@@ -4,7 +4,7 @@
 
 export type Action =
   | 'up' | 'down' | 'left' | 'right'
-  | 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'grenade' | 'gadget';
+  | 'fire' | 'steady' | 'reload' | 'swap' | 'melee' | 'interact' | 'grenade' | 'gadget';
 
 export interface ActionInfo { id: Action; name: string; group: 'Move' | 'Shoot' | 'Use' }
 
@@ -17,6 +17,7 @@ export const ACTIONS: ActionInfo[] = [
   { id: 'steady', name: 'Steady aim (double barrel: fire both)', group: 'Shoot' },
   { id: 'reload', name: 'Reload', group: 'Shoot' },
   { id: 'swap', name: 'Swap gun', group: 'Shoot' },
+  { id: 'melee', name: 'Melee', group: 'Shoot' },
   { id: 'interact', name: 'Door / use / objective', group: 'Use' },
   { id: 'grenade', name: 'Throw grenade', group: 'Use' },
   { id: 'gadget', name: 'Use gadget', group: 'Use' },
@@ -24,7 +25,7 @@ export const ACTIONS: ActionInfo[] = [
 
 export const DEFAULT_BINDS: Record<Action, string> = {
   up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD',
-  fire: 'Space', steady: 'Mouse2', reload: 'KeyR', swap: 'KeyQ',
+  fire: 'Space', steady: 'Mouse2', reload: 'KeyR', swap: 'KeyQ', melee: 'KeyV',
   interact: 'KeyE', grenade: 'KeyG', gadget: 'KeyF',
 };
 
@@ -109,5 +110,5 @@ export function controlsHint(): string {
   const move = [binds.up, binds.left, binds.down, binds.right].map((c) => keyLabel(c));
   const moveText = move.join('') === 'WASD' ? 'WASD' : move.join(' ');
   return `${moveText} move · Mouse aim · ${key('fire')}${binds.fire !== 'Mouse0' && clickFires() ? ' / click' : ''} fire · ${key('steady')} steady aim · ${key('reload')} reload · ` +
-    `${key('swap')} swap gun · ${key('interact')} door · hold ${key('interact')} objective · ${key('grenade')} grenade · ${key('gadget')} gadget`;
+    `${key('swap')} swap gun · ${key('melee')} melee · ${key('interact')} door · hold ${key('interact')} objective · ${key('grenade')} grenade · ${key('gadget')} gadget`;
 }
