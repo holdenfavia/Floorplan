@@ -8,10 +8,10 @@ export type SampleName =
   | 'dry' | 'mag-out' | 'mag-in' | 'shell-ready' | 'shell' | 'pump' | 'bolt' | 'swap' | 'knife'
   | 'step-wood' | 'step-tile' | 'step-concrete' | 'step-grass' | 'step-gravel'
   | 'dooropen' | 'doorclose' | 'doorshut' | 'barricade' | 'plant' | 'throw' | 'bounce' | 'smoke' | 'gadget' | 'alarm'
-  | 'impact' | 'hit' | 'hurt' | 'death'
+  | 'impact' | 'hit' | 'hurt' | 'death' | 'glass'
   | 'ui-click' | 'ui-toggle';
 
-/** 'ring' (flashbang ringing) has no file: it's a pure tone, made in audio.ts. */
+/** 'ring' (flashbang ringing) and 'glass' (a window shattering) have no file: they're made in audio.ts. */
 export const SAMPLES: Partial<Record<SampleName, string[]>> = {
   'alarm': ['alarm-1.mp3'],
   'barricade': ['barricade-1.mp3'],

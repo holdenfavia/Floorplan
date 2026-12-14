@@ -941,6 +941,7 @@ function drawDrywall(ctx: Ctx, b: Block, seed: number) {
 
 /** A wall blown open: scorch on the floor, broken plaster chunks and splintered stud ends on both sides. */
 function drawBreachRubble(ctx: Ctx, h: Hole, seed: number) {
+  if (h.glass) { drawBrokenWindow(ctx, h, seed); return; }
   const concrete = !!h.outer; // a shaped charge through an outside wall: grey block chunks, not plaster
   const r = rng(9001 + seed * 131 + Math.round(h.x + h.y));
   const vertical = h.h > h.w; // the hole runs along a vertical wall
@@ -977,6 +978,47 @@ function drawBreachRubble(ctx: Ctx, h: Hole, seed: number) {
       const x = vertical ? cx + v : cx + u, y = vertical ? cy + u : cy + v;
       ctx.fillRect(x - s / 2, y - s / 2, s, s);
     }
+  }
+}
+
+/** A punched-out window: an empty frame with jagged glass left in its corners and shards glittering
+ *  on the floor on both sides. */
+function drawBrokenWindow(ctx: Ctx, h: Hole, seed: number) {
+  const r = rng(4242 + seed * 71 + Math.round(h.x + h.y));
+  const vertical = h.h > h.w;
+  const cx = h.x + h.w / 2, cy = h.y + h.h / 2;
+  const along = vertical ? h.h : h.w, thick = vertical ? h.w : h.h;
+  const pt = (u: number, v: number): [number, number] => (vertical ? [cx + v, cy + u] : [cx + u, cy + v]);
+  // Shards on the floor, mostly close to the frame.
+  for (let i = 0; i < 40; i++) {
+    const u = (r() - 0.5) * along * 1.05;
+    const v = (r() < 0.5 ? -1 : 1) * (thick / 2 + 1 + Math.pow(r(), 1.8) * 26);
+    const [x, y] = pt(u, v);
+    const s = 1.2 + r() * (i < 10 ? 3.5 : 2);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(r() * Math.PI);
+    ctx.fillStyle = r() < 0.3 ? 'rgba(255,255,255,0.85)' : 'rgba(170,215,240,0.75)';
+    ctx.beginPath(); ctx.moveTo(-s, 0); ctx.lineTo(0, -s * 0.6); ctx.lineTo(s * 0.8, s * 0.5); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  // The frame: a thin dark sill along each side, so you can still tell a window was here.
+  ctx.fillStyle = '#3a3c3e';
+  if (vertical) { ctx.fillRect(h.x + 1, h.y, 2, h.h); ctx.fillRect(h.x + h.w - 3, h.y, 2, h.h); }
+  else { ctx.fillRect(h.x, h.y + 1, h.w, 2); ctx.fillRect(h.x, h.y + h.h - 3, h.w, 2); }
+  // Jagged glass still stuck in the ends of the frame.
+  ctx.fillStyle = 'rgba(170,215,240,0.85)';
+  for (const end of [-1, 1]) {
+    const base = end * (along / 2);
+    ctx.beginPath();
+    const [a0, a1] = pt(base, -3), [b0, b1] = pt(base, 3);
+    ctx.moveTo(a0, a1);
+    const [t0, t1] = pt(base - end * (6 + r() * 10), (r() - 0.5) * 3);
+    ctx.lineTo(t0, t1);
+    const [m0, m1] = pt(base - end * (3 + r() * 4), 2);
+    ctx.lineTo(m0, m1);
+    ctx.lineTo(b0, b1);
+    ctx.closePath(); ctx.fill();
   }
 }
 
