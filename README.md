@@ -76,7 +76,7 @@ The server goes to sleep when nobody is playing, so a small game like this costs
 | Open / close door | E | A / Cross |
 | Throw grenade | G | RB / R1 |
 | Use gadget 1 | F | LB / L1 |
-| Use gadget 2 | C | B / Circle |
+| Use gadget 2 | T | B / Circle |
 
 These are the default keys. Change any of them on the home screen's **Keybinds** tab (or Esc → **Keybinds** during a match); they're saved in your browser.
 
@@ -139,7 +139,7 @@ All mode tuning (round times, money, prices, the Gun Game ladder) is in `src/sim
   - **Pistols**: Service pistol, Revolver, Machine pistol.
   - Every gun's numbers (damage, magazine, reload, accuracy, recoil, pellets, bursts, how much it slows you) are in `src/sim/weapons.ts`.
 - **Grenades** (G, thrown to your crosshair, they bounce off walls and fly over low cover and windows): **Frag** explodes after 2.5s (walls stop the blast, it hurts teammates too). **Flashbang** blinds anyone who can see it; look away to shrug it off. **Smoke** makes a cloud nobody can see through for 14s (bullets still go through).
-- **Gadgets** (F for the first, C for the second; you carry two different ones): **Breaching charge** sticks to the door or inside wall you're next to and after 2.5s blows the door off or a walk-through hole in the wall, hurting and stunning whoever is behind it (inside walls are paler drywall; outside brick walls can't be breached). **Motion sensor** marks enemies near it for your team every 1.5s (enemies can shoot it). **Decoy** fakes bursts of gunfire for 8s.
+- **Gadgets** (F for the first, T for the second; you carry two different ones): **Breaching charge** sticks to the door or inside wall you're next to and after 2.5s blows the door off or a walk-through hole in the wall, hurting and stunning whoever is behind it (inside walls are paler drywall; outside brick walls can't be breached). **Motion sensor** marks enemies near it for your team every 1.5s (enemies can shoot it). **Decoy** fakes bursts of gunfire for 8s.
 - Grenade and gadget numbers are in `src/sim/gear.ts`.
 - **Recoil** kicks your aim sideways each shot and recovers over a fraction of a second.
 - **Cover.** Grey walls, brown crates and doors block everything. Green counters are **low cover**: they block movement but you can see and shoot over them.

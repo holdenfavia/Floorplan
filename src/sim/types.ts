@@ -15,7 +15,7 @@ export interface InputState {
   interactHeld: boolean; // E held down: planting or defusing a bomb
   grenadePressed: boolean; // throw your grenade (G)
   gadgetPressed: boolean; // use your first gadget (F)
-  gadget2Pressed: boolean; // use your second gadget (C)
+  gadget2Pressed: boolean; // use your second gadget (T)
   meleePressed?: boolean; // melee strike (V)
   seq?: number; // online: counts up with every input you send, so the server can say which one it used last
 }

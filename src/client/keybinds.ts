@@ -27,7 +27,7 @@ export const ACTIONS: ActionInfo[] = [
 export const DEFAULT_BINDS: Record<Action, string> = {
   up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD',
   fire: 'Space', steady: 'Mouse2', reload: 'KeyR', swap: 'KeyQ', melee: 'KeyV',
-  interact: 'KeyE', grenade: 'KeyG', gadget: 'KeyF', gadget2: 'KeyC',
+  interact: 'KeyE', grenade: 'KeyG', gadget: 'KeyF', gadget2: 'KeyT',
 };
 
 /** Keys you can't bind: Escape always opens the menu, and so does ` / ~ (iPad keyboards often have no Esc). */
