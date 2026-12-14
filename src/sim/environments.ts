@@ -11,7 +11,8 @@ import { generateWarehouse } from './warehousegen';
  * round is a new layout. The host picks one in the lobby, or "Random" to rotate through them all.
  */
 
-export type MapPick = EnvId | 'random';
+/** 'custom': a map someone drew in the map editor (the lobby keeps its share code). */
+export type MapPick = EnvId | 'random' | 'custom';
 
 export interface EnvInfo { id: EnvId; name: string; blurb: string }
 
@@ -28,7 +29,7 @@ export const ENVS = Object.fromEntries(ENV_LIST.map((e) => [e.id, e])) as Record
 export const DEFAULT_PICK: MapPick = 'random';
 
 export function cleanPick(p: unknown): MapPick {
-  return p === 'random' || ENVS[p as EnvId] ? (p as MapPick) : DEFAULT_PICK;
+  return p === 'random' || p === 'custom' || ENVS[p as EnvId] ? (p as MapPick) : DEFAULT_PICK;
 }
 
 const GENERATORS: Record<EnvId, (seed: number) => MapDef> = {
@@ -47,7 +48,7 @@ export function generateMap(env: EnvId, seed: number): MapDef {
 
 /** Which kind of place the next round is in. Random: any kind except the one just played. */
 export function nextEnv(pick: MapPick, last: EnvId | null, random = Math.random): EnvId {
-  if (pick !== 'random') return pick;
+  if (pick !== 'random' && pick !== 'custom') return pick;
   const choices = ENV_LIST.map((e) => e.id).filter((id) => id !== last);
   return choices[Math.floor(random() * choices.length)];
 }
