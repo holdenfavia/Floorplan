@@ -9,8 +9,8 @@ const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m)
 function run(g: Game, secs: number, inputs = new Map()) { for (let i = 0; i < secs * 60; i++) g.step(inputs, 1 / 60); }
 function setup(mode: ModeId, seed = 12345) {
   const g = new Game(generateHouse(seed), mode);
-  const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['frag', 'sensor'], ['doorcam', 'alarm'])!;
-  const b = g.addPlayer('B', 2, 1, ['marksman', 'revolver'], ['flash', 'decoy'], ['breach', 'barricade'])!;
+  const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['frag', 'sensor', 'alarm'], ['doorcam', 'decoy', 'alarm', 'sensor'])!;
+  const b = g.addPlayer('B', 2, 1, ['marksman', 'revolver'], ['flash', 'decoy', 'alarm'], ['breach', 'doorcam', 'barricade', 'alarm'])!;
   return { g, a, b };
 }
 /** Puts a right next to b, aiming at them, and pulls the trigger once. */
@@ -91,11 +91,12 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
 {
   const { g, a, b } = setup('snd');
   ok(a.loadout.length === 1 && a.loadout[0] === 'pistol', `start money ${MONEY.start} can't buy a carbine: pistol only (${a.loadout})`);
-  ok(a.money === MONEY.start - 600, `paid for a frag and a sensor, not twice (${a.money})`);
+  ok(a.money === MONEY.start - 800, `paid for a frag, a sensor and an alarm, not twice (${a.money})`);
   kill(g, a, b);
   ok(g.scores[0] === 1, 'elimination wins the round');
-  ok(a.money === 400 + MONEY.win + MONEY.kill, `winner paid (${a.money})`);
-  ok(b.money === 100 + MONEY.loss, `loser paid (revolver, flash, decoy bought) (${b.money})`);
+  ok(a.money === 200 + MONEY.win + MONEY.kill, `winner paid (${a.money})`);
+  ok(b.money === 100 + MONEY.loss, `loser paid (revolver, flash, decoy bought; can't afford the alarm) (${b.money})`);
+  ok(b.gearLeft[2] === 0, 'unaffordable second gadget left out');
   run(g, 3.2);
   ok(a.loadout[0] === 'carbine', `winner can afford the carbine next round (${a.loadout})`);
 }
@@ -104,7 +105,8 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
   const { g, a, b } = setup('bomb');
   const o = g.objective;
   ok(o.sites.length === 2 && o.attackers === 0, 'two bomb sites, Blue attacks round 1');
-  ok(b.gear[1] === 'barricade' && a.gear[1] === 'doorcam', 'attacker and defender get their own gadgets');
+  ok(b.gear[1] === 'barricade' && b.gear[2] === 'alarm' && a.gear[1] === 'doorcam' && a.gear[2] === 'decoy', 'attacker and defender get their own two gadgets');
+  ok(a.gearLeft[1] === 4 && a.gearLeft[2] === 2, `double gadget counts (${a.gearLeft})`);
   const s = o.sites[0];
   a.x = s.x + s.w / 2; a.y = s.y + s.h / 2;
   const e = emptyInput(0); e.interactPressed = e.interactHeld = true;
@@ -156,7 +158,7 @@ const kill = (g: Game, a: Player, b: Player) => { for (let n = 0; n < 6 && b.ali
 {
   const { g, b } = setup('elimination');
   const d = g.doors[0];
-  b.gear = ['flash', 'barricade']; b.gearLeft = [1, 2];
+  b.gear = ['flash', 'barricade', 'alarm']; b.gearLeft = [1, 2, 2];
   b.x = d.x + d.w / 2 + (d.h >= d.w ? 40 : 0); b.y = d.y + d.h / 2 + (d.h >= d.w ? 0 : 40);
   d.open = true;
   const f = emptyInput(0); f.gadgetPressed = true;

@@ -8,12 +8,12 @@ import { DEFAULT_MODE, MODES, PRICES, type ModeId } from '../sim/modes';
 import { drawGearIcon } from './hud';
 import { drawGunSprite } from './gunsprites';
 
-/** The loadout screen: main gun, pistol, grenade and gadget. It opens from the home screen,
+/** The loadout screen: main gun, pistol, grenade and two gadgets. It opens from the home screen,
  *  the lobby and the Esc menu. You keep three preferred loadouts in this browser (localStorage);
  *  the one you picked last is used whenever you join a lobby.
  *
  *  Layout: the saved loadouts are a column of cards on the left. The one you picked fills the big
- *  panel on the right: a large tile for the main gun, then the pistol, grenade and gadget. Each gun
+ *  panel on the right: a large tile for the main gun, then the pistol, grenade and gadgets. Each gun
  *  shows bars for damage, fire rate, range, accuracy, mobility and reload. Click any tile to open a
  *  grid of everything that fits that slot; hovering an option compares it to what you carry now. */
 
@@ -32,8 +32,8 @@ interface Presets { active: number; list: Preset[] }
 const read = (key: string) => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
 const cleanKit = (k: Partial<Record<keyof Kit, string[]>> | null | undefined): Kit => ({
   guns: cleanLoadout(k?.guns?.[0], k?.guns?.[1]),
-  gear: cleanGear(k?.gear?.[0], k?.gear?.[1]),
-  roles: cleanRoleGadgets(k?.roles?.[0], k?.roles?.[1]),
+  gear: cleanGear(k?.gear),
+  roles: cleanRoleGadgets(k?.roles),
 });
 const defaultName = (i: number) => `Loadout ${i + 1}`;
 
@@ -61,10 +61,10 @@ export function savedKit(): Kit {
   return presets.list[presets.active].kit;
 }
 
-/** e.g. "Carbine + Pistol · Flashbang + Breaching charge" */
+/** e.g. "Carbine + Pistol · Flashbang + Breaching charge + Door camera" */
 export function kitLabel(guns: Loadout, gear?: Gear): string {
   const g = `${WEAPONS[guns[0]].name} + ${WEAPONS[guns[1]].name}`;
-  return gear ? `${g} · ${GEAR[gear[0]].name} + ${GEAR[gear[1]].name}` : g;
+  return gear ? `${g} · ${gear.map((id) => GEAR[id].name).join(' + ')}` : g;
 }
 
 /** Short stats line, e.g. "3 hits to kill · 20 rounds · 500 per min · 2.4s reload". */
@@ -82,11 +82,13 @@ function gunStats(w: Weapon): string {
   return parts.join(' · ');
 }
 
-function gearStats(g: GearInfo, action: 'grenade' | 'gadget'): string {
+function gearStats(g: GearInfo, action: GearAction): string {
   const verb = g.id === 'breach' ? 'use it at a door or inside wall' : g.id === 'doorcam' || g.id === 'barricade' ? 'use it at a door' : 'throw';
   return `${g.count} per round · press ${key(action)} to ${verb}`;
 }
 
+
+type GearAction = 'grenade' | 'gadget' | 'gadget2';
 
 // ---------------------------------------------------------------- stat bars
 
@@ -122,22 +124,26 @@ function statFill(s: Stat, w: Weapon): number {
 
 interface Choice { id: string; name: string; blurb: string; stats: () => string; gun?: Weapon; gear?: GearInfo }
 /** kind says when the slot is shown: gadget = modes without sides, attack/defend = modes with sides. */
-interface Slot { label: string; title: string; choices: Choice[]; kind: 'gun' | 'grenade' | 'gadget' | 'attack' | 'defend' }
+/** partner: the other slot of a gadget pair. The two always hold different gadgets. */
+interface Slot { label: string; title: string; choices: Choice[]; kind: 'gun' | 'grenade' | 'gadget' | 'attack' | 'defend'; partner?: number }
 
 const gunChoice = (w: Weapon): Choice => ({ id: w.id, name: w.name, blurb: w.blurb, stats: () => gunStats(w), gun: w });
-const gearChoice = (g: GearInfo, action: 'grenade' | 'gadget'): Choice =>
+const gearChoice = (g: GearInfo, action: GearAction): Choice =>
   ({ id: g.id, name: g.name, blurb: g.blurb, stats: () => gearStats(g, action), gear: g });
 const SLOTS: Slot[] = [
   { label: 'Primary', title: 'Choose a main gun', kind: 'gun', choices: PRIMARIES.map(gunChoice) },
   { label: 'Secondary', title: 'Choose a pistol', kind: 'gun', choices: SECONDARIES.map(gunChoice) },
   { label: 'Grenade', title: 'Choose a grenade', kind: 'grenade', choices: GRENADES.map((g) => gearChoice(g, 'grenade')) },
-  { label: 'Gadget', title: 'Choose a gadget', kind: 'gadget', choices: GADGETS.map((g) => gearChoice(g, 'gadget')) },
-  { label: 'Gadget · attacking', title: 'Choose a gadget for attacking', kind: 'attack', choices: ATTACK_GADGETS.map((g) => gearChoice(g, 'gadget')) },
-  { label: 'Gadget · defending', title: 'Choose a gadget for defending', kind: 'defend', choices: DEFEND_GADGETS.map((g) => gearChoice(g, 'gadget')) },
+  { label: 'Gadget 1', title: 'Choose your first gadget', kind: 'gadget', partner: 4, choices: GADGETS.map((g) => gearChoice(g, 'gadget')) },
+  { label: 'Gadget 2', title: 'Choose your second gadget', kind: 'gadget', partner: 3, choices: GADGETS.map((g) => gearChoice(g, 'gadget2')) },
+  { label: 'Gadget 1 · attacking', title: 'Choose your first gadget for attacking', kind: 'attack', partner: 6, choices: ATTACK_GADGETS.map((g) => gearChoice(g, 'gadget')) },
+  { label: 'Gadget 2 · attacking', title: 'Choose your second gadget for attacking', kind: 'attack', partner: 5, choices: ATTACK_GADGETS.map((g) => gearChoice(g, 'gadget2')) },
+  { label: 'Gadget 1 · defending', title: 'Choose your first gadget for defending', kind: 'defend', partner: 8, choices: DEFEND_GADGETS.map((g) => gearChoice(g, 'gadget')) },
+  { label: 'Gadget 2 · defending', title: 'Choose your second gadget for defending', kind: 'defend', partner: 7, choices: DEFEND_GADGETS.map((g) => gearChoice(g, 'gadget2')) },
 ];
 
 const toArray = (k: Kit): string[] => [...k.guns, ...k.gear, ...k.roles];
-const toKit = (a: string[]): Kit => ({ guns: cleanLoadout(a[0], a[1]), gear: cleanGear(a[2], a[3]), roles: cleanRoleGadgets(a[4], a[5]) });
+const toKit = (a: string[]): Kit => ({ guns: cleanLoadout(a[0], a[1]), gear: cleanGear(a.slice(2, 5)), roles: cleanRoleGadgets(a.slice(5, 9)) });
 
 // ---------------------------------------------------------------- little DOM helpers
 
@@ -270,6 +276,9 @@ export class LoadoutPicker {
   private pick(slot: number, id: string): void {
     this.open = null;
     if (this.picks[slot] !== id) {
+      // Picking the gadget your other slot holds swaps the two.
+      const partner = SLOTS[slot].partner;
+      if (partner !== undefined && this.picks[partner] === id) this.picks[partner] = this.picks[slot];
       this.picks[slot] = id;
       presets.list[presets.active].kit = this.value;
       savePresets();
@@ -312,7 +321,7 @@ export class LoadoutPicker {
     if (!m.ownGuns) notes.push(`${m.name} hands out its own guns. Your pick here is used in the other modes.`);
     if (!m.gear) notes.push(`No grenades or gadgets in ${m.name}.`);
     if (m.economy) notes.push(`${m.name}: you pay for this at the start of each round. Anything you can't afford is left out (the service pistol is free). Survivors keep their guns.`);
-    if (m.roles) notes.push('Attackers and defenders get different gadgets. Pick one for each side.');
+    if (m.roles) notes.push('Attackers and defenders get different gadgets. Pick two for each side.');
     this.note.textContent = notes.join(' ');
     this.note.hidden = !notes.length;
     if (document.activeElement !== this.presetName) this.presetName.value = presets.list[presets.active].name;
@@ -398,6 +407,7 @@ export class LoadoutPicker {
       if (p) name.append(p);
       b.append(artCanvas(c, c.gun ? 170 : 50, c.gun ? 58 : 44), name);
       if (c.id === current.id) b.append(el('span', 'lo-badge', 'Equipped'));
+      else if (s.partner !== undefined && c.id === this.picks[s.partner]) b.append(el('span', 'lo-badge', `In ${SLOTS[s.partner].label.split(' · ')[0]}`));
       b.addEventListener('mouseenter', () => show(c));
       b.addEventListener('focus', () => show(c));
       b.addEventListener('mouseleave', () => show(current));

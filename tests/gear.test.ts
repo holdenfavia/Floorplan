@@ -4,13 +4,13 @@ import { emptyInput } from '../src/sim/types';
 const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 function setup() {
   const g = new Game();
-  const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['frag', 'sensor'])!;
-  const b = g.addPlayer('B', 2, 1, ['carbine', 'pistol'], ['flash', 'decoy'])!;
+  const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['frag', 'sensor', 'decoy'])!;
+  const b = g.addPlayer('B', 2, 1, ['carbine', 'pistol'], ['flash', 'decoy', 'alarm'])!;
   return { g, a, b };
 }
 function run(g: Game, secs: number, inputs = new Map()) { for (let i = 0; i < secs * 60; i++) { g.step(inputs, 1 / 60); inputs = new Map(); } }
 function place(p: any, x: number, y: number, aim: number) { p.x = x; p.y = y; p.aim = aim; p.vx = p.vy = 0; }
-const throwInput = (p: any, which: 'grenadePressed' | 'gadgetPressed', dist: number) => {
+const throwInput = (p: any, which: 'grenadePressed' | 'gadgetPressed' | 'gadget2Pressed', dist: number) => {
   const i = emptyInput(p.aim); i.aimDistance = dist; (i as any)[which] = true; return new Map([[p.id, i]]);
 };
 // Frag: A in open yard throws at B 200 away -> B dies
@@ -18,7 +18,7 @@ const throwInput = (p: any, which: 'grenadePressed' | 'gadgetPressed', dist: num
   const { g, a, b } = setup();
   place(a, 150, 150, 0); place(b, 350, 150, Math.PI);
   run(g, 0.02, throwInput(a, 'grenadePressed', 200));
-  ok(g.thrown.length === 1 && a.gearLeft[0] === 0, 'frag thrown and used up');
+  ok(g.thrown.length === 1 && a.gearLeft[0] === 1, 'frag thrown, one of two used up');
   run(g, 2.6);
   ok(!b.alive, 'frag kills target at landing spot');
   ok(a.alive, 'thrower 200 away survives');
@@ -94,5 +94,18 @@ const throwInput = (p: any, which: 'grenadePressed' | 'gadgetPressed', dist: num
   g.addPlayer('B', 2, 1);
   place(a, 150, 150, 0);
   run(g, 0.02, throwInput(a, 'gadgetPressed', 100));
-  ok(g.thrown.length === 0 && a.gearLeft[1] === 1, 'no charge without a door, not used up');
+  ok(g.thrown.length === 0 && a.gearLeft[1] === 2, 'no charge without a door, not used up');
+}
+
+// Two gadgets: the second one is used with its own button, and the two are always different.
+{
+  const { cleanGear, cleanRoleGadgets } = await import('../src/sim/gear');
+  const { g, a } = setup();
+  ok(a.gearLeft.join() === '2,4,2', `double counts: 2 frags, 4 sensors, 2 decoys (${a.gearLeft})`);
+  run(g, 0.02, throwInput(a, 'gadget2Pressed', 150));
+  ok(g.thrown.length === 1 && g.thrown[0].kind === 'decoy' && a.gearLeft[2] === 1 && a.gearLeft[1] === 4, 'second gadget button uses the second gadget');
+  ok(cleanGear(['frag', 'breach', 'breach'])[2] !== 'breach', 'the two gadgets are never the same');
+  ok(cleanGear(['flash', 'sensor']).length === 3, 'an old save with one gadget gets a second one');
+  const r = cleanRoleGadgets(['decoy', 'alarm']);
+  ok(r[0] === 'decoy' && r[2] === 'alarm' && r[1] !== 'decoy' && r[3] !== 'alarm', `old role saves upgrade to two per side (${r})`);
 }

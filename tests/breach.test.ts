@@ -79,7 +79,7 @@ const ny = outside.y + outside.h / 2;
 const nearDoor = map.doors.some((d) => Math.abs(d.y + d.h / 2 - ny) < 120 && Math.abs(d.x - outside.x) < 40);
 place(c, outside.x - PLAYER.radius - 6, nearDoor ? outside.y + 60 : ny);
 run(g2, 0.02, press(c, 'gadgetPressed'));
-ok(!g2.thrown.some((t) => t.kind === 'breach') && c.gearLeft[1] === 1, 'outside brick walls can\'t be breached');
+ok(!g2.thrown.some((t) => t.kind === 'breach') && c.gearLeft[1] === 2, 'outside brick walls can\'t be breached');
 
 // Next round in the same house: walls are patched up again.
 g.startRound();
