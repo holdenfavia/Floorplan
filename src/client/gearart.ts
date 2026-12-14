@@ -1,5 +1,5 @@
 import type { Blast, Game, Ping, Player } from '../sim/game';
-import { ALARM, BREACH, DOORCAM, FLASH, FRAG, SENSOR, SMOKE, type GearId } from '../sim/gear';
+import { ALARM, BREACH, DOORCAM, SHAPED, FLASH, FRAG, SENSOR, SMOKE, type GearId } from '../sim/gear';
 
 /** Drawing for grenades and gadgets: the things on the ground, smoke clouds, explosions,
  *  motion-sensor pings, and the white-out when you're flashed. */
@@ -45,11 +45,12 @@ export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
       ctx.fillStyle = 'rgba(127,178,255,0.06)';
       ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.arc(t.x, t.y, DOORCAM.range, t.dir - 1.4, t.dir + 1.4); ctx.closePath(); ctx.fill();
     }
-    if (t.kind === 'breach' && t.team === viewer.team) {
+    if ((t.kind === 'breach' || t.kind === 'shaped') && t.team === viewer.team) {
       // Fuse ring counting down on your own charges.
+      const fuse = t.kind === 'shaped' ? SHAPED.fuse : BREACH.fuse;
       ctx.strokeStyle = 'rgba(255,90,70,0.9)';
       ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(t.x, t.y, 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (t.timer / BREACH.fuse)); ctx.stroke();
+      ctx.beginPath(); ctx.arc(t.x, t.y, t.kind === 'shaped' ? 13 : 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (t.timer / fuse)); ctx.stroke();
     }
   }
 }
@@ -72,6 +73,16 @@ function drawItemShape(ctx: Ctx, kind: GearId, spin: number): void {
     ctx.fillRect(-4, -9, 8, 18);
     ctx.fillStyle = '#c7b98f';
     ctx.fillRect(-3, -7, 6, 4);
+  } else if (kind === 'shaped') {
+    // A long strip of charge along the wall, with a detonator box in the middle.
+    ctx.fillStyle = '#4a4436';
+    ctx.fillRect(-3, -14, 6, 28);
+    ctx.fillStyle = '#d7c79a';
+    ctx.fillRect(-2, -12, 4, 2); ctx.fillRect(-2, 10, 4, 2);
+    ctx.fillStyle = '#26282a';
+    ctx.fillRect(-5, -4, 10, 8);
+    ctx.fillStyle = '#e04a3a';
+    ctx.fillRect(-1.5, -1.5, 3, 3); // armed light
   } else if (kind === 'sensor') {
     ctx.fillStyle = '#2f3330';
     ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill();
@@ -134,7 +145,7 @@ export function drawBlasts(ctx: Ctx, blasts: Blast[], now: number): void {
       ctx.beginPath(); ctx.arc(b.x, b.y, 160, 0, Math.PI * 2); ctx.fill();
       continue;
     }
-    const R = b.kind === 'frag' ? FRAG.radius : BREACH.radius;
+    const R = b.kind === 'frag' ? FRAG.radius : b.kind === 'shaped' ? SHAPED.radius : BREACH.radius;
     // Scorch that lingers.
     ctx.fillStyle = `rgba(20,16,12,${0.45 * Math.min(1, (2 - age) / 0.6)})`;
     ctx.beginPath(); ctx.arc(b.x, b.y, R * 0.28, 0, Math.PI * 2); ctx.fill();

@@ -196,7 +196,8 @@ export class Openings {
 
 /** Turns room outlines into wall blocks, leaving gaps for openings (doors and windows fill theirs).
  *  Inside walls (not on the building's outline) are drywall: a breaching charge can blow a hole through
- *  them, unless they touch one of the `strong` rooms (a bank vault). */
+ *  them, unless they touch one of the `strong` rooms (a bank vault). Outside walls are `exterior`: only a
+ *  shaped charge gets through those. */
 export function buildWalls(rooms: PlanRoom[], openings: Opening[], blocks: Block[], doors: DoorDef[], house: Rect, strong: Rect[] = []): void {
   const lines = new Map<string, { axis: 'h' | 'v'; at: number; spans: [number, number][] }>();
   for (const r of rooms) {
@@ -217,7 +218,8 @@ export function buildWalls(rooms: PlanRoom[], openings: Opening[], blocks: Block
     });
     const wall = (a: number, b: number): Block => {
       const r = edgeRect(axis, at, a, b);
-      return outside || hard(a, b) ? { ...r, kind: 'wall' } : { ...r, kind: 'wall', breakable: true };
+      if (hard(a, b)) return { ...r, kind: 'wall' };
+      return outside ? { ...r, kind: 'wall', exterior: true } : { ...r, kind: 'wall', breakable: true };
     };
     // Join overlapping pieces of the same wall line.
     spans.sort((p, q) => p[0] - q[0]);

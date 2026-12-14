@@ -37,7 +37,7 @@ const CARRY: Record<SoundKind, { ref: number; far: number; gain: number }> = {
   barricade: { ref: 250, far: 800, gain: 0.7 }, plant: { ref: 140, far: 500, gain: 0.6 },
   throw: { ref: 110, far: 420, gain: 0.45 }, bounce: { ref: 200, far: 650, gain: 0.55 },
   smoke: { ref: 220, far: 700, gain: 0.5 }, gadget: { ref: 90, far: 300, gain: 0.4 }, alarm: { ref: 400, far: 1200, gain: 0.6 },
-  impact: { ref: 220, far: 900, gain: 0.4 }, hit: { ref: 250, far: 900, gain: 0.7 }, death: { ref: 250, far: 900, gain: 0.7 },
+  impact: { ref: 220, far: 900, gain: 0.4 }, splinter: { ref: 260, far: 900, gain: 0.6 }, hit: { ref: 250, far: 900, gain: 0.7 }, death: { ref: 250, far: 900, gain: 0.7 },
 };
 
 const MAX_VOICES = 40;
@@ -183,6 +183,7 @@ class GameAudio {
         this.at(e, 'frag', { echo: true, rate: 1.15, gain: 0.6 });
         this.at(e, 'breach', { gain: 0.9 });
         return;
+      case 'splinter': this.at(e, 'breach', { rate: 1.15 + Math.random() * 0.1 }); return; // a table or crate breaking: wood cracking apart
       case 'frag': case 'flash': this.at(e, e.k, { echo: true }); return;
       case 'death': this.at(e, 'death', { near: mine, rate: 0.8 }); return;
       case 'doorclose': this.at(e, 'doorclose', { near: mine, rate: 0.92 }); return;
