@@ -100,6 +100,24 @@ for (const { id } of ENV_LIST) {
   ok(flats, 'apartments: at least 8 flats');
 }
 
+// Walled compound: an unbreachable outer wall with only the gates through it; breachable mud-brick buildings.
+{
+  let outer = true, inner = true, gates = true, palms = true;
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const m = generateMap('compound', seed);
+    outer &&= m.blocks.filter((b) => b.name === 'compound wall' || b.name === 'tower').every((b) => !b.breakable);
+    inner &&= m.blocks.some((b) => b.name === 'mud brick' && b.breakable);
+    const yard = m.rooms!.find((r) => r.type === 'courtyard')!;
+    const onPerimeter = m.doors.filter((d) => d.h > d.w && (Math.abs(d.x + d.w / 2 - (yard.x - 8)) < 1 || Math.abs(d.x + d.w / 2 - (yard.x + yard.w + 8)) < 1));
+    gates &&= onPerimeter.length === 3; // a double gate and a back door
+    palms &&= m.blocks.some((b) => b.name === 'well');
+  }
+  ok(outer, 'compound: the outer wall and towers cannot be breached');
+  ok(inner, 'compound: building walls are mud brick you can breach');
+  ok(gates, 'compound: the only ways in are a double gate and a back door');
+  ok(palms, 'compound: the courtyard has a well');
+}
+
 // Every mode starts in every kind of map.
 for (const { id } of ENV_LIST) {
   let fine = true;
