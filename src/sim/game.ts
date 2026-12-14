@@ -207,8 +207,9 @@ export interface Thrown {
 /** An explosion or flash going off, shown for a moment to everyone (they're loud). */
 export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped'; x: number; y: number; time: number }
 
-/** A motion sensor spotted an enemy here. Only the sensor owner's team gets these. */
-export interface Ping { team: number; x: number; y: number; time: number; until?: number }
+/** A gadget spotted an enemy here. Only the owner's team gets these.
+ *  With r set it's a motion sensor zone: it only says someone is inside that circle, not where. */
+export interface Ping { team: number; x: number; y: number; time: number; until?: number; r?: number }
 
 interface Circle { x: number; y: number; r: number }
 
@@ -1616,12 +1617,11 @@ export class Game {
         t.next -= dt;
         if (t.next <= 0) {
           t.next = SENSOR.scanEvery;
-          for (const o of this.players) {
-            if (!o.alive || o.team === t.team) continue;
-            if (Math.hypot(o.x - t.x, o.y - t.y) > SENSOR.radius) continue;
-            if (!this.clearLine(t.x, t.y, o.x, o.y, false)) continue; // walls block it, smoke doesn't
-            this.pings.push({ team: t.team, x: o.x, y: o.y, time: this.time });
-          }
+          // Only says SOMEONE is in the zone: the whole circle flashes red, it never shows where they are.
+          const someone = this.players.some((o) => o.alive && o.team !== t.team
+            && Math.hypot(o.x - t.x, o.y - t.y) <= SENSOR.radius
+            && this.clearLine(t.x, t.y, o.x, o.y, false)); // walls block it, smoke doesn't
+          if (someone) this.pings.push({ team: t.team, x: t.x, y: t.y, time: this.time, r: SENSOR.radius });
         }
       } else if (t.kind === 'decoy') {
         this.stepDecoy(t, dt);
