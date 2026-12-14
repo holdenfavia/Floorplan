@@ -96,8 +96,9 @@ class Pen {
     this.rect(x + 9, y - 2.5, 6, 3);
   }
 
-  /** Telescopic sight: tube, eyepiece, objective bell, turrets and rings. */
-  scope(x: number, y: number, len: number): void {
+  /** Telescopic sight: tube, eyepiece, objective bell, turrets, and rings reaching down to `base`
+   *  (the top of the rail or receiver it is mounted on). */
+  scope(x: number, y: number, len: number, base = y + 17): void {
     const mid = y + 5;
     this.poly([[x, mid - 6], [x + 14, mid - 4], [x + 14, mid + 4], [x, mid + 6]]); // eyepiece
     this.rect(x + 14, mid - 3.5, len - 40, 7);
@@ -106,8 +107,9 @@ class Pen {
     this.slots(x + len * 0.42 + 1, mid - 10, 1.2, 5, 4, 0.9);
     this.rect(x + 2, mid - 5, 2, 10, 'hi');
     this.rect(x + len - 3, mid - 7, 2, 14, 'hi');
-    this.rect(x + 22, mid + 3, 7, 9); // rings
-    this.rect(x + len - 40, mid + 3, 7, 9);
+    const ring = Math.max(2, base - (mid + 3) + 0.5);
+    this.rect(x + 22, mid + 3, 7, ring); // rings
+    this.rect(x + len - 40, mid + 3, 7, ring);
   }
 }
 
@@ -158,12 +160,12 @@ const SPRITES: Record<WeaponId, Sprite> = {
     p.rect(98, 34, 18, 5, 'cut', 1);
     p.line([[100, 42], [92, 52]], 'metal', 2.6); // bolt handle
     p.circle(91, 53, 4);
-    p.trigger(112, 50, 16, 11);
-    p.rect(126, 50, 14, 8); // short box magazine
+    p.trigger(106, 52, 15, 10);
+    p.rect(124, 51, 15, 8, 'metal', 1); // short box magazine, ahead of the trigger guard
     p.poly([[144, 33], [214, 35], [270, 36], [270, 40], [214, 41], [144, 42]]); // tapered barrel
     p.rect(266, 34, 12, 8, 'metal', 1); // muzzle brake
     p.slots(268, 34, 1.6, 3, 3, 2);
-    p.scope(70, 12, 104);
+    p.scope(70, 12, 104, 32);
     p.circle(186, 46, 1.6, 'cut'); // sling stud
   } },
 
@@ -173,22 +175,21 @@ const SPRITES: Record<WeaponId, Sprite> = {
     p.rect(10, 29, 56, 3);
     p.rect(10, 48, 56, 3);
     // Receiver tube
-    p.rect(62, 26, 92, 16, 'metal', 3);
+    p.rect(62, 26, 82, 16, 'metal', 3);
     p.rect(98, 29, 16, 6, 'cut', 1);
-    p.line([[150, 28], [150, 40]], 'cut');
-    // Lower, grip, trigger
-    p.poly([[64, 42], [120, 42], [120, 52], [76, 52]], 'poly');
+    // Lower (the stock struts lock into its back), grip, trigger
+    p.poly([[62, 42], [120, 42], [120, 52], [62, 52]], 'poly');
     p.poly([[74, 50], [90, 50], [84, 80], [70, 80], [70, 70]], 'poly');
     p.slots(75, 60, 9, 1.4, 1, 0); p.slots(74, 64, 9, 1.4, 1, 0); p.slots(73, 68, 9, 1.4, 1, 0);
     p.trigger(90, 50, 16, 11);
     // Curved magazine
     p.poly([[118, 42], [130, 42], [136, 64], [142, 84], [130, 87], [124, 64]]);
-    // Ribbed handguard, barrel, front sight hood
-    p.rect(132, 40, 30, 12, 'poly', 4);
-    p.slots(136, 43, 2, 6, 6, 2.5);
-    p.rect(154, 30, 30, 7);
+    // Ribbed handguard around the barrel, barrel, front sight hood
+    p.rect(140, 25, 28, 18, 'poly', 5);
+    p.slots(144, 29, 2, 10, 6, 2.5);
+    p.rect(166, 30.5, 20, 7);
     p.rect(184, 29, 12, 9, 'metal', 1);
-    p.poly([[174, 30], [184, 30], [184, 22], [178, 20], [174, 22]]);
+    p.poly([[174, 31], [184, 31], [184, 22], [178, 20], [174, 22]]); // front sight hood, standing on the barrel
     p.circle(179, 25, 2, 'cut');
     p.rail(66, 22, 60);
     p.redDot(80, 8);
@@ -222,7 +223,6 @@ const SPRITES: Record<WeaponId, Sprite> = {
     p.rect(108, 33, 26, 6, 'cut', 1); // ejection port
     p.line([[112, 36], [148, 36]], 'metal', 2.6);
     p.circle(146, 36, 2.8); // charging handle
-    p.poly([[96, 34], [118, 30], [114, 34]], 'hi');
     p.circle(80, 44, 1.6, 'cut');
     // Grip, trigger, fire selector
     p.poly([[80, 50], [94, 50], [86, 80], [72, 80], [74, 66]], 'wood');
@@ -240,7 +240,8 @@ const SPRITES: Record<WeaponId, Sprite> = {
     p.poly([[226, 33], [234, 33], [233, 18], [228, 18]]); // front sight post
     p.rect(242, 31, 14, 9, 'metal', 1);
     p.slots(245, 31, 2, 3, 3, 2);
-    p.poly([[118, 30], [132, 30], [130, 24], [120, 24]]); // rear sight
+    p.rect(136, 21, 16, 10, 'metal', 1); // rear sight block: joins receiver and gas tube
+    p.poly([[138, 21], [150, 21], [148, 17], [140, 17]]); // rear sight leaf
   } },
 
   lmg: { w: 290, h: 96, draw: (p) => {
@@ -269,16 +270,17 @@ const SPRITES: Record<WeaponId, Sprite> = {
     p.slots(275, 30, 2, 4, 3, 2);
     p.poly([[250, 32], [258, 32], [257, 20], [252, 20]]); // front sight
     // Folded bipod under the shroud
-    p.line([[234, 48], [176, 54]], 'metal', 3);
-    p.line([[234, 50], [180, 58]], 'metal', 3);
-    p.rect(228, 44, 10, 8);
+    p.rect(226, 44, 10, 8); // bipod hinge
+    p.line([[230, 50], [180, 50]], 'metal', 3);
+    p.line([[230, 54], [184, 54]], 'metal', 3);
+    p.rect(176, 48, 6, 4, 'metal', 1); p.rect(180, 52, 6, 4, 'metal', 1); // feet
   } },
 
   dmr: { w: 286, h: 92, draw: (p) => {
     // Semi-auto precision rifle: adjustable stock, long rail, scope, 20-round mag
     p.rect(44, 34, 32, 9, 'metal', 2);
     p.poly([[6, 24], [20, 24], [24, 30], [46, 32], [48, 48], [36, 50], [20, 62], [6, 64]], 'poly');
-    p.rect(14, 24, 18, 5, 'poly', 2); // cheek riser
+    p.rect(14, 24, 18, 8, 'poly', 2); // cheek riser
     p.rect(6, 24, 4, 40);
     p.rect(74, 27, 68, 15);
     p.poly([[74, 42], [142, 42], [142, 52], [130, 52], [126, 57], [96, 57], [92, 52], [74, 52]]);
@@ -295,7 +297,7 @@ const SPRITES: Record<WeaponId, Sprite> = {
     p.rect(264, 31, 16, 9, 'metal', 1);
     p.slots(267, 31, 2, 3, 3, 3);
     p.rail(74, 23, 156);
-    p.scope(72, 2, 96);
+    p.scope(72, 2, 96, 23);
   } },
 
   // ---------------------------------------------------------------- shotguns
@@ -328,8 +330,8 @@ const SPRITES: Record<WeaponId, Sprite> = {
     p.rect(230, 42, 6, 8, 'metal', 1);
     p.rect(150, 41, 44, 12, 'poly', 4);
     p.slots(154, 43, 2, 8, 8, 3, 'cut', 1);
-    p.rect(120, 30, 50, 5); // cantilever mount
-    p.scope(94, 12, 88);
+    p.rect(112, 30, 58, 5); // cantilever mount
+    p.scope(94, 12, 88, 30);
     p.line([[150, 35], [256, 35]], 'hi');
   } },
 
@@ -353,7 +355,7 @@ const SPRITES: Record<WeaponId, Sprite> = {
 
   spas12: { w: 266, h: 92, draw: (p) => {
     // Combat shotgun: top-folding stock with butt hook, pistol grip, perforated heat shield
-    p.line([[90, 30], [16, 24], [10, 28], [10, 36], [16, 34], [70, 34]], 'metal', 3);
+    p.line([[88, 30], [16, 24], [10, 28], [10, 36], [16, 34], [88, 38]], 'metal', 3);
     p.curve([10, 36], [2, 44], [10, 52], 'metal', 3); // butt hook
     p.poly([[86, 28], [150, 28], [150, 52], [86, 52]]);
     p.rect(100, 32, 24, 7, 'cut', 1);
@@ -368,7 +370,9 @@ const SPRITES: Record<WeaponId, Sprite> = {
     p.rect(150, 41, 82, 7, 'metal', 2); // tube
     p.rect(156, 39, 50, 14, 'poly', 4); // forend
     p.slots(160, 42, 2, 8, 9, 3, 'cut', 1);
-    p.redDot(108, 12);
+    p.rect(230, 40, 6, 9, 'metal', 1); // magazine tube cap
+    p.poly([[132, 28], [146, 28], [144, 22], [134, 22]]); // rear aperture sight
+    p.rect(250, 23, 4, 6); // front sight on the barrel
   } },
 
   // ---------------------------------------------------------------- pistols
@@ -389,13 +393,14 @@ const SPRITES: Record<WeaponId, Sprite> = {
     // Double-action revolver: fluted cylinder, full-lug barrel, wooden grip
     p.poly([[24, 20], [52, 18], [52, 46], [62, 46], [60, 52], [30, 50], [22, 40]]); // frame
     p.poly([[26, 22], [20, 14], [15, 15], [20, 26]]); // hammer
+    p.rect(48, 15, 38, 4); // top strap joining frame and barrel
     p.rect(50, 18, 34, 26, 'metal', 4); // cylinder
     p.slots(54, 22, 26, 3, 1, 0, 'cut', 1.5);
     p.slots(54, 30, 26, 3, 1, 0, 'cut', 1.5);
     p.slots(54, 38, 26, 3, 1, 0, 'cut', 1.5);
-    p.rect(84, 18, 56, 12, 'metal', 1); // barrel
+    p.rect(84, 15, 56, 15, 'metal', 1); // barrel
     p.rect(84, 30, 54, 8, 'metal', 2); // underlug
-    p.rect(132, 12, 5, 6); // front sight
+    p.rect(132, 10, 5, 5); // front sight
     p.line([[86, 24], [138, 24]], 'hi');
     p.poly([[22, 40], [34, 50], [36, 58], [28, 80], [12, 80], [10, 72], [18, 52]], 'wood'); // grip
     p.circle(24, 64, 2, 'cut');
@@ -411,8 +416,8 @@ const SPRITES: Record<WeaponId, Sprite> = {
     p.slots(114, 17, 3, 6, 3, 2.5, 'cut');
     p.rect(104, 14, 4, 4); p.rect(20, 14, 6, 4);
     p.poly([[18, 36], [108, 36], [108, 46], [74, 46], [70, 50], [46, 50], [40, 72], [16, 72], [24, 44]], 'poly');
-    p.rect(22, 72, 18, 18, 'metal', 1.5); // extended magazine
-    p.line([[24, 80], [38, 80]], 'hi');
+    p.poly([[17, 71], [40, 71], [35.5, 89], [12.5, 89]]); // extended magazine, same slant as the grip
+    p.line([[16.5, 80], [37, 80]], 'hi');
     p.rect(24, 40, 10, 4, 'cut', 2); // selector
     p.trigger(46, 46, 24, 14);
   } },
