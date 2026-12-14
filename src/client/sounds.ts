@@ -11,7 +11,50 @@ export type SampleName =
   | 'impact' | 'hit' | 'hurt' | 'death'
   | 'ui-click' | 'ui-toggle';
 
-export const SAMPLES: Partial<Record<SampleName, string[]>> = {};
+/** 'ring' (flashbang ringing) has no file: it's a pure tone, made in audio.ts. */
+export const SAMPLES: Partial<Record<SampleName, string[]>> = {
+  'alarm': ['alarm-1.mp3'],
+  'barricade': ['barricade-1.mp3'],
+  'bolt': ['bolt-1.mp3', 'bolt-2.mp3'],
+  'bounce': ['bounce-1.mp3', 'bounce-2.mp3'],
+  'breach': ['breach-1.mp3', 'breach-2.mp3'],
+  'death': ['hit-1.mp3', 'hit-2.mp3'],
+  'doorclose': ['dooropen-1.mp3', 'dooropen-2.mp3', 'dooropen-3.mp3'],
+  'dooropen': ['dooropen-1.mp3', 'dooropen-2.mp3', 'dooropen-3.mp3'],
+  'doorshut': ['doorshut-1.mp3', 'doorshut-2.mp3', 'doorshut-3.mp3'],
+  'dry': ['dry-1.mp3', 'dry-2.mp3', 'dry-3.mp3'],
+  'flash': ['flash-1.mp3', 'flash-2.mp3', 'flash-3.mp3'],
+  'frag': ['frag-1.mp3', 'frag-2.mp3', 'frag-3.mp3'],
+  'gadget': ['gadget-1.mp3', 'gadget-2.mp3'],
+  'hit': ['hit-1.mp3', 'hit-2.mp3'],
+  'hurt': ['hit-1.mp3', 'hit-2.mp3'],
+  'impact': ['impact-1.mp3', 'impact-2.mp3', 'impact-3.mp3'],
+  'knife': ['knife-1.mp3', 'knife-2.mp3'],
+  'mag-in': ['mag-in-1.mp3', 'mag-in-2.mp3'],
+  'mag-out': ['mag-out-1.mp3', 'mag-out-2.mp3', 'mag-out-3.mp3'],
+  'plant': ['plant-1.mp3', 'plant-2.mp3'],
+  'pump': ['pump-1.mp3', 'pump-2.mp3', 'pump-3.mp3'],
+  'shell': ['shell-1.mp3', 'shell-2.mp3'],
+  'shell-ready': ['shell-ready-1.mp3'],
+  'shot-carbine': ['shot-carbine-1.mp3', 'shot-carbine-2.mp3'],
+  'shot-lmg': ['shot-lmg-1.mp3', 'shot-lmg-2.mp3'],
+  'shot-pistol': ['shot-pistol-1.mp3', 'shot-pistol-2.mp3', 'shot-pistol-3.mp3'],
+  'shot-revolver': ['shot-revolver-1.mp3', 'shot-revolver-2.mp3', 'shot-revolver-3.mp3'],
+  'shot-rifle': ['shot-rifle-1.mp3', 'shot-rifle-2.mp3', 'shot-rifle-3.mp3'],
+  'shot-shotgun': ['shot-shotgun-1.mp3', 'shot-shotgun-2.mp3', 'shot-shotgun-3.mp3'],
+  'shot-smg': ['shot-smg-1.mp3', 'shot-smg-2.mp3'],
+  'shot-sniper': ['shot-sniper-1.mp3', 'shot-sniper-2.mp3', 'shot-sniper-3.mp3'],
+  'smoke': ['smoke-1.mp3', 'smoke-2.mp3', 'smoke-3.mp3'],
+  'step-concrete': ['step-concrete-1.mp3', 'step-concrete-2.mp3', 'step-concrete-3.mp3', 'step-concrete-4.mp3', 'step-concrete-5.mp3', 'step-concrete-6.mp3', 'step-concrete-7.mp3'],
+  'step-grass': ['step-grass-1.mp3', 'step-grass-2.mp3', 'step-grass-3.mp3', 'step-grass-4.mp3'],
+  'step-gravel': ['step-gravel-1.mp3', 'step-gravel-2.mp3', 'step-gravel-3.mp3', 'step-gravel-4.mp3', 'step-gravel-5.mp3', 'step-gravel-6.mp3'],
+  'step-tile': ['step-tile-1.mp3', 'step-tile-2.mp3', 'step-tile-3.mp3', 'step-tile-4.mp3'],
+  'step-wood': ['step-wood-1.mp3', 'step-wood-2.mp3', 'step-wood-3.mp3', 'step-wood-4.mp3', 'step-wood-5.mp3', 'step-wood-6.mp3', 'step-wood-7.mp3'],
+  'swap': ['swap-1.mp3', 'swap-2.mp3', 'swap-3.mp3'],
+  'throw': ['throw-1.mp3', 'throw-2.mp3'],
+  'ui-click': ['ui-click-1.mp3', 'ui-click-2.mp3'],
+  'ui-toggle': ['ui-click-1.mp3', 'ui-click-2.mp3'],
+};
 
 /** Gunshot per gun. rate < 1 = deeper. pumpAfter / boltAfter: seconds after the shot to rack it. */
 export const WEAPON_SOUNDS: Record<string, { sample: SampleName; gain: number; rate: number; pumpAfter?: number; boltAfter?: number }> = {

@@ -10,7 +10,7 @@ import { SAMPLES, WEAPON_SOUNDS, type SampleName } from './sounds';
  * - The low-pass filter dulls far sounds a little (air soaks up the high end) and sounds behind a wall or a
  *   shut door a lot, so you can tell "next room" from "in the room with me".
  * - Gunshots and explosions also go through a short echo when you're indoors.
- * Recorded sounds (public/sfx, CC0, see public/sfx/CREDITS.md) are used when they've loaded; until then, or
+ * Recorded sounds (public/sfx, all CC0 from Freesound, see public/sfx/CREDITS.md) are used when they've loaded; until then, or
  * if one fails, a small synthesized stand-in plays instead, so the game is never silent.
  */
 
@@ -32,7 +32,7 @@ const CARRY: Record<SoundKind, { ref: number; far: number; gain: number }> = {
   breach: { ref: 450, far: Infinity, gain: 0.95 }, flash: { ref: 450, far: Infinity, gain: 0.85 },
   dry: { ref: 80, far: 260, gain: 0.6 }, reload: { ref: 120, far: 420, gain: 0.55 }, magin: { ref: 120, far: 420, gain: 0.6 },
   shell: { ref: 110, far: 380, gain: 0.5 }, pump: { ref: 150, far: 520, gain: 0.65 }, swap: { ref: 90, far: 320, gain: 0.45 },
-  step: { ref: 130, far: 560, gain: 0.5 }, knife: { ref: 90, far: 320, gain: 0.6 },
+  step: { ref: 130, far: 560, gain: 0.8 }, knife: { ref: 90, far: 320, gain: 0.6 },
   dooropen: { ref: 180, far: 650, gain: 0.55 }, doorclose: { ref: 180, far: 650, gain: 0.5 }, doorshut: { ref: 220, far: 750, gain: 0.6 },
   barricade: { ref: 250, far: 800, gain: 0.7 }, plant: { ref: 140, far: 500, gain: 0.6 },
   throw: { ref: 110, far: 420, gain: 0.45 }, bounce: { ref: 200, far: 650, gain: 0.55 },
@@ -67,7 +67,7 @@ class GameAudio {
     // Menu clicks.
     document.addEventListener('click', (e) => {
       const t = (e.target as HTMLElement | null)?.closest('button, summary, label.setting, a');
-      if (t && !(t as HTMLButtonElement).disabled) this.ui_(t.matches('.segmented button, label.setting') ? 'ui-toggle' : 'ui-click');
+      if (t && !(t as HTMLButtonElement).disabled) { const toggle = t.matches('.segmented button, label.setting'); this.play(toggle ? 'ui-toggle' : 'ui-click', { bus: 'ui', gain: 0.8, rate: toggle ? 1.2 : 1 }); }
     }, true);
   }
 
@@ -175,14 +175,17 @@ class GameAudio {
       case 'hit':
         this.at(e, mine ? 'hurt' : 'hit', { gain: mine ? 1 : undefined, near: mine });
         return;
-      case 'death':
-        this.at(e, 'death', { near: mine });
-        return;
       case 'reload': this.at(e, isShells(e.w) ? 'shell-ready' : 'mag-out', { near: mine }); return;
       case 'magin': this.at(e, 'mag-in', { near: mine }); return;
       case 'shell': this.at(e, 'shell', { near: mine, rate: 0.95 + Math.random() * 0.1 }); return;
       case 'bomb': this.at(e, 'frag', { echo: true, rate: 0.8, gain: 1.2 }); return;
-      case 'frag': case 'breach': case 'flash': this.at(e, e.k, { echo: true }); return;
+      case 'breach': // a small charge going off and the door splintering
+        this.at(e, 'frag', { echo: true, rate: 1.15, gain: 0.6 });
+        this.at(e, 'breach', { gain: 0.9 });
+        return;
+      case 'frag': case 'flash': this.at(e, e.k, { echo: true }); return;
+      case 'death': this.at(e, 'death', { near: mine, rate: 0.8 }); return;
+      case 'doorclose': this.at(e, 'doorclose', { near: mine, rate: 0.92 }); return;
       default: this.at(e, e.k as SampleName, { near: mine });
     }
   }
@@ -202,8 +205,6 @@ class GameAudio {
     const echo = o.echo && this.world ? (this.world.indoors(this.listener.x, this.listener.y) || this.world.indoors(e.x, e.y) ? 1 : 0.35) : 0;
     this.play(name, { gain, rate: o.rate, cutoff: Math.max(300, cutoff), pan, echo, delay: o.delay, bus: 'fx' });
   }
-
-  private ui_(name: SampleName): void { this.play(name, { bus: 'ui', gain: 0.8 }); }
 
   private play(name: SampleName, o: { gain?: number; rate?: number; cutoff?: number; pan?: number; echo?: number; delay?: number; bus: 'fx' | 'ui'; dry?: boolean }): void {
     const ctx = this.ctx;
