@@ -1,6 +1,6 @@
 import { GHOST, GHOST_SEES_ALL } from './spectate';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
-import { cutHole, wallSpot, type Hole } from './breach';
+import { cutHole, wallSpot, windowSpot, type Hole } from './breach';
 import { WOOD, woodHealth, distToRect } from './wood';
 import { blocksSight, objectiveRooms, TEST_MAP, type Block, type DoorDef, type MapDef } from './map';
 import { inConvex, NIGHT, outdoorsAt, windowLights, windowPool } from './night';
@@ -8,7 +8,7 @@ import { COVER, CUSHION, cushionAcceleration, DOOR, MELEE, PLAYER, ROUND_RESTART
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, SENSOR, SMOKE, THROW,
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, PUNCH, SENSOR, SMOKE, THROW,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -77,6 +77,7 @@ export interface Player {
   knifeAt: number; // game time of your last melee strike (V, or the One in the Chamber knife), for drawing it
   meleeLeft: number; // seconds until you can melee again
   escorting: boolean; // Hostage Rescue: the hostage is following you
+  inGlass: boolean; // standing in a punched-out window (the broken glass cuts you once each time you climb in)
   bot?: BotKind; // training range enemies and targets; real players leave this out
 }
 
@@ -322,7 +323,7 @@ export class Game {
 
   /** Browsers: match the server's list of holes. */
   syncBreaches(holes: Hole[]): void {
-    const same = (a: Hole, b: Hole) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && !a.outer === !b.outer;
+    const same = (a: Hole, b: Hole) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && !a.outer === !b.outer && !a.glass === !b.glass;
     if (holes.length < this.breaches.length || this.breaches.some((h, i) => !same(h, holes[i]))) this.resyncMap(holes, this.smashed);
     for (let i = this.breaches.length; i < holes.length; i++) this.breach(holes[i]);
   }
@@ -946,6 +947,7 @@ export class Game {
     // Sliding along a wall shouldn't keep building up speed into it.
     if (dt > 0) { p.vx = (p.x - ox) / dt; p.vy = (p.y - oy) / dt; }
     this.footsteps(p, Math.hypot(p.x - ox, p.y - oy), dt);
+    if (!this.predicting) this.glassCuts(p);
 
     if (!this.predicting) {
       if (inp.interactPressed && !this.startObjectiveAction(p)) this.interact(p);
@@ -1500,6 +1502,17 @@ export class Game {
 
   // --- Grenades and gadgets -------------------------------------------------------
 
+  /** Climbing through a punched-out window: the broken glass cuts you a little, once each time you
+   *  step into the frame. It can't finish you off. */
+  private glassCuts(p: Player): void {
+    const inside = this.breaches.some((h) => h.glass && distToRect(p.x, p.y, h) < PLAYER.radius * 0.5); // half-way into the frame
+    if (inside && !p.inGlass && p.health > 1) {
+      this.damage(p, Math.min(PUNCH.cut, p.health - 1), null, 'glass');
+      this.sound('glass', p.x, p.y, p.id);
+    }
+    p.inGlass = inside;
+  }
+
   /** slot 0 = grenade, 1 and 2 = gadgets. Throws it toward your crosshair, or plants a breaching charge. */
   private useGear(p: Player, slot: number): void {
     if (p.gearLeft[slot] <= 0 || p.throwLeft > 0) return;
@@ -1508,6 +1521,18 @@ export class Game {
       id: this.nextThrownId++, kind, owner: p.id, team: p.team, vx: 0, vy: 0,
       active: false, life: 0, radius: 0, door: -1, next: 0, burst: 3, dir: p.aim,
     };
+    if (kind === 'punch') {
+      // Window punch: knock the glass out of the window you're next to. Never runs out.
+      const hole = windowSpot(this.map.blocks, p.x, p.y, PLAYER.radius, PUNCH.reach);
+      if (!hole) return; // no window in reach
+      this.breach(hole);
+      p.throwLeft = PUNCH.busyTime;
+      p.knifeAt = this.time; // swing your arm like a melee strike
+      p.reloadLeft = 0;
+      p.burstLeft = 0;
+      this.sound('glass', hole.x + hole.w / 2, hole.y + hole.h / 2, p.id);
+      return;
+    }
     const charge = kind === 'breach' ? BREACH : kind === 'shaped' ? SHAPED : null;
     // A shaped charge also sticks to a building's outside walls.
     const wall = charge ? wallSpot(this.map.blocks, p.x, p.y, PLAYER.radius, kind === 'shaped') : null;
@@ -1562,7 +1587,7 @@ export class Game {
       p.throwLeft = THROW.busyTime;
       this.sound('throw', p.x, p.y, p.id);
     }
-    p.gearLeft[slot]--;
+    if (!GEAR[kind].unlimited) p.gearLeft[slot]--;
     p.reloadLeft = 0;
     p.burstLeft = 0;
   }
@@ -1742,7 +1767,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9,
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
     nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, wins: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
-    respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false,
+    respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false, inGlass: false,
   };
 }
 

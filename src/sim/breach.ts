@@ -19,8 +19,12 @@ export const HOLE = {
   reach: 22, // how close to the wall (from your edge) you must stand to plant on it
 };
 
-/** A hole blown through a wall. `outer`: made by a shaped charge, so it also cuts outside walls. */
-export type Hole = Rect & { outer?: boolean };
+/** A hole blown through a wall. `outer`: made by a shaped charge, so it also cuts outside walls.
+ *  `glass`: a window punched out (window punch): only takes out the glass, nothing else. */
+export type Hole = Rect & { outer?: boolean; glass?: boolean };
+
+/** Windows that can be punched out: house and office glass, not grilles or the training cage. */
+export const punchable = (b: Block) => b.kind === 'window' && b.name !== 'grille' && b.name !== 'cage';
 
 const overlaps = (p: Rect, q: Rect) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
 
@@ -29,6 +33,10 @@ export function cutHole(blocks: Block[], hole: Hole): boolean {
   let changed = false;
   for (let i = blocks.length - 1; i >= 0; i--) {
     const b = blocks[i];
+    if (hole.glass) {
+      if (punchable(b) && overlaps(b, hole)) { blocks.splice(i, 1); changed = true; }
+      continue;
+    }
     if (!(b.breakable || (hole.outer && b.exterior)) || !overlaps(b, hole)) continue;
     changed = true;
     const pieces: Block[] = [];
@@ -96,6 +104,21 @@ export function wallSpot(blocks: Block[], x: number, y: number, radius: number, 
       best = { hole: { x: at - half, y: b.y - 1, w: HOLE.width, h: b.h + 2, ...(b.exterior ? { outer: true } : {}) }, cx: at, cy: b.y + b.h / 2 + side * (b.h / 2 + 3), dir: Math.PI / 2 };
     }
     bestDist = dist;
+  }
+  return best;
+}
+
+/** The window a player standing at (x, y) could punch out: the nearest punchable glass within reach.
+ *  Returns the hole (the whole pane, a hair thicker so it's sure to overlap), or null. */
+export function windowSpot(blocks: Block[], x: number, y: number, radius: number, reach: number): Hole | null {
+  let best: Hole | null = null, bestDist = radius + reach;
+  for (const b of blocks) {
+    if (!punchable(b)) continue;
+    const px = Math.max(b.x, Math.min(x, b.x + b.w)), py = Math.max(b.y, Math.min(y, b.y + b.h));
+    const d = Math.hypot(px - x, py - y);
+    if (d >= bestDist) continue;
+    bestDist = d;
+    best = b.h > b.w ? { x: b.x - 1, y: b.y, w: b.w + 2, h: b.h, glass: true } : { x: b.x, y: b.y - 1, w: b.w, h: b.h + 2, glass: true };
   }
   return best;
 }
