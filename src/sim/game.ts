@@ -10,7 +10,7 @@ import {
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
-  BOMB, CHAMBER, DEFAULT_MODE, GUN_GAME_ORDER, HOSTAGE, MATCH_OVER_DELAY, MODES, MONEY, PRICES, RESPAWN_DELAY, SPAWN_PROTECTION,
+  BOMB, CHAMBER, DEFAULT_MODE, FFA_TEAM_BASE, GUN_GAME_ORDER, HOSTAGE, MATCH_OVER_DELAY, MODES, MONEY, PRICES, RESPAWN_DELAY, SPAWN_PROTECTION,
   type ModeId, type ModeInfo,
 } from './modes';
 import type { KillEvent, Snapshot } from './protocol';
@@ -298,6 +298,7 @@ export class Game {
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
   addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number, loadout: Loadout = DEFAULT_LOADOUT, gear: Gear = DEFAULT_GEAR, roles: RoleGadgets = DEFAULT_ROLE_GADGETS): Player | null {
+    if (this.rules.ffa && !this.director) return this.addFfaPlayer(name, loadout, gear, roles);
     const counts = [0, 1].map((t) => this.players.filter((p) => p.team === t).length);
     const team = wantedTeam ?? (counts[0] <= counts[1] ? 0 : 1);
     if (counts[team] >= maxPerTeam) return null;
@@ -313,6 +314,24 @@ export class Game {
       // Joining between rounds (or mid-round in a one-life mode): you play from the next round.
       p.alive = this.roundActive && (this.rules.respawn || !this.rules.rounds || this.roundJustStarted());
       if (!p.alive && this.rules.respawn && this.roundActive) p.respawnAt = this.time + RESPAWN_DELAY;
+    }
+    return p;
+  }
+
+  /** Free-for-all: everyone is on a team of their own. */
+  private addFfaPlayer(name: string, loadout: Loadout, gear: Gear, roles: RoleGadgets): Player {
+    const id = this.nextId++;
+    const p = newPlayer(id, name, FFA_TEAM_BASE + id, loadout, gear);
+    p.nextRoles = [...roles];
+    p.money = MONEY.start;
+    const others = this.players.length;
+    this.players.push(p);
+    if (others === 1 && !this.objective.matchOver) {
+      this.startRound(); // the first opponent just arrived: start fresh
+    } else {
+      this.spawn(p, 0);
+      p.alive = this.roundActive;
+      if (others > 0) p.protectedUntil = this.time + SPAWN_PROTECTION;
     }
     return p;
   }
@@ -347,9 +366,28 @@ export class Game {
       const attackerYard = this.map.spawns[o.attackers % this.map.spawns.length];
       return { x: s.x, y: s.y, angle: Math.atan2(attackerYard.y - s.y, attackerYard.x - s.x) };
     }
+    if (this.rules.ffa && !this.director) return this.ffaSpawnPoint(p);
     const s = this.map.spawns[p.team % this.map.spawns.length];
-    const offset = nthOnTeam === 0 ? 0 : nthOnTeam % 2 ? 50 : -50;
-    return { x: s.x, y: s.y + offset, angle: s.angle };
+    // Teammates line up 50 apart (0, +50, -50, +100, -100), a second line a step ahead of the first.
+    const row = nthOnTeam % 5, line = Math.floor(nthOnTeam / 5) % 2;
+    const offset = row === 0 ? 0 : (row % 2 ? 1 : -1) * 50 * Math.ceil(row / 2);
+    return { x: s.x + Math.cos(s.angle) * 50 * line, y: s.y + offset, angle: s.angle };
+  }
+
+  /** Free-for-all: the spot (both yards, or a free place in any room) furthest from everyone else alive,
+   *  facing the middle of the map. */
+  private ffaSpawnPoint(p: Player): { x: number; y: number; angle: number } {
+    const spots: { x: number; y: number }[] = this.map.spawns.map((s) => ({ x: s.x, y: s.y }));
+    for (const r of this.map.rooms ?? this.map.indoor) spots.push(...this.freeSpots(r, 1, PLAYER.radius));
+    const others = this.players.filter((o) => o !== p && o.alive);
+    const room = (s: { x: number; y: number }) => others.length
+      ? Math.min(...others.map((o) => Math.hypot(o.x - s.x, o.y - s.y))) : Math.random();
+    let best = spots[0], bestRoom = -1;
+    for (const s of spots) {
+      const r = room(s) + Math.random() * 40; // a little randomness so you don't always land in the same place
+      if (r > bestRoom) { best = s; bestRoom = r; }
+    }
+    return { x: best.x, y: best.y, angle: Math.atan2(this.map.height / 2 - best.y, this.map.width / 2 - best.x) };
   }
 
   /** Puts a player at their start with a fresh body and the guns and gear this mode gives them. */
@@ -1070,7 +1108,7 @@ export class Game {
       const others = all.filter((r) => r !== home);
       defendRoom = others.length ? others[Math.floor(Math.random() * others.length)] : home;
     }
-    this.defenderSpots = this.freeSpots(defendRoom, 2, PLAYER.radius);
+    this.defenderSpots = this.freeSpots(defendRoom, Math.max(2, Math.ceil(this.players.length / 2)), PLAYER.radius);
   }
 
   /** Random places inside `area` where a circle of radius r fits without touching anything. */
@@ -1445,6 +1483,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
   let eyes: Player[] | null = null;
   if (viewer?.alive) eyes = [viewer];
   else if (watched) eyes = [watched];
+  else if (viewer && game.rules.ffa && !ghost) eyes = [viewer]; // free-for-all: no teammates, just what your body still sees
   else if (viewer && !(ghost && GHOST_SEES_ALL)) {
     // Dead (just died, waiting to respawn, or a ghost): your living teammates' eyes, so you can't
     // call out enemies they haven't seen. Nobody left alive on your team: you see everything.

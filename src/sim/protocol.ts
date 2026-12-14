@@ -15,6 +15,7 @@ export type ClientMessage =
   | { t: 'team'; team: number } // switch to the other team while in the lobby
   | { t: 'start' } // host only: start the match
   | { t: 'mode'; mode: ModeId } // host only, in the lobby: pick the game mode
+  | { t: 'size'; unlimited: boolean } // host only, in the lobby: 2 vs 2 (default) or Unlimited players
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
   | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets } // your guns and grenade/gadget(s); in a match they apply from your next spawn
   | { t: 'cushion'; cushion: number } // your movement cushion setting, 0 snappy .. 100 fluid
@@ -34,6 +35,7 @@ export interface LobbyInfo {
   members: LobbyMember[];
   playing: boolean; // a match is running in this lobby
   mode: ModeId; // the game mode the host picked
+  unlimited: boolean; // false: 2 vs 2, true: the host switched the lobby to Unlimited players
 }
 
 export interface RosterEntry {
