@@ -41,6 +41,7 @@ export interface MapDef {
   ground?: Ground[]; // training range: grass, paths, gravel...
   entries?: { x: number; y: number }[]; // where Last Stand bots come in (default: anywhere round the map's edge)
   labels?: Label[];
+  night?: boolean; // lights off: see night.ts
 }
 
 /** Rooms that game modes can use for bomb sites, the hostage and defenders: not hallways or stairwells,
