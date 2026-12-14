@@ -4,7 +4,7 @@ import type { InputState } from '../sim/types';
 
 export interface ReceivedSnapshot { at: number; s: Snapshot } // at = performance.now() when it arrived
 
-/** The connection to the game server. Opens once, then carries the menu, the lobby and the match. */
+/** The connection to the game server. Opens when the page loads, then carries the menu, the lobby and the match. */
 export class Connection {
   myId = -1; // your player id in the match (-1 until the match starts)
   team = -1;
@@ -18,6 +18,7 @@ export class Connection {
   onError: (message: string) => void = () => {};
   onClosed: () => void = () => {};
   onMap: (map: MapDef) => void = () => {};
+  onOnline: (count: number) => void = () => {};
   readonly ready: Promise<void>;
   private ws: WebSocket;
 
@@ -51,6 +52,8 @@ export class Connection {
         this.myId = -1;
         this.snapshots.length = 0;
         this.onEnded();
+      } else if (msg.t === 'online') {
+        this.onOnline(msg.count);
       } else if (msg.t === 'map') {
         this.onMap(msg.map);
       } else if (msg.t === 'error') {
