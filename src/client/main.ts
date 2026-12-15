@@ -25,6 +25,7 @@ import { audio, type Surface } from './audio';
 import { pointInRect } from '../sim/geometry';
 import { TouchControls } from './touch';
 import { MapEditor, savedMaps, saveSharedMap } from './editor';
+import { ANY_FILTER, detailLabel, filterListings, hasRoom, mapLabel, statusLabel, type ListingFilter, type LobbyListing } from '../sim/lobbylist';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
  *  server says you can see. Your own player is predicted (see predict.ts) so moving and shooting
@@ -125,7 +126,7 @@ editor.onClose = () => { menu.hidden = false; };
 editor.onPlay = (code) => {
   menu.hidden = false;
   pendingCustom = code;
-  void connectAndSend({ t: 'create', name: playerName() });
+  void connectAndSend({ t: 'create', name: playerName(), public: newPublic });
 };
 // Map size: Tiny .. Gigantic. Only the host can pick. Custom maps keep the size they were drawn at.
 const mapSizeButtons = $<HTMLDivElement>('mapsizes');
@@ -301,6 +302,98 @@ audio.world = {
 };
 let lastTime = performance.now();
 
+// --- Lobby browser (home screen) ---------------------------------------------------------
+// The server sends every public lobby whenever something changes; filters work right here.
+
+const lobbyList = $<HTMLDivElement>('lobby-list');
+const filterMode = $<HTMLSelectElement>('filter-mode');
+const filterMap = $<HTMLSelectElement>('filter-map');
+const roomButtons = [...document.querySelectorAll<HTMLButtonElement>('.browser [data-room]')];
+const filter: ListingFilter = { ...ANY_FILTER };
+let listings: LobbyListing[] = [];
+let listKnown = false; // false until the server has sent the list once
+
+const option = (value: string, text: string) => { const o = document.createElement('option'); o.value = value; o.textContent = text; return o; };
+filterMode.append(option('any', 'Any mode'), ...MODE_LIST.map((m) => option(m.id, m.name)));
+filterMap.append(option('any', 'Any map'), option('random', 'Random'), ...ENV_LIST.map((e) => option(e.id, e.name)), option('custom', 'Custom'));
+filterMode.addEventListener('change', () => { filter.mode = filterMode.value as ListingFilter['mode']; renderLobbyList(); });
+filterMap.addEventListener('change', () => { filter.map = filterMap.value as ListingFilter['map']; renderLobbyList(); });
+for (const b of roomButtons) b.addEventListener('click', () => {
+  filter.roomOnly = b.dataset.room === '1';
+  for (const o of roomButtons) o.classList.toggle('picked', o === b);
+  renderLobbyList();
+});
+
+function renderLobbyList(): void {
+  const shown = filterListings(listings, filter);
+  const rows: HTMLElement[] = shown.map((l) => {
+    const row = document.createElement('div');
+    row.className = 'lb-row';
+    row.setAttribute('role', 'listitem');
+    const cell = (cls: string, ...kids: (string | Node)[]) => { const d = document.createElement('div'); d.className = cls; d.append(...kids); return d; };
+    const name = document.createElement('span'); name.className = 'lb-name'; name.textContent = l.name;
+    const sub = document.createElement('span'); sub.className = 'lb-sub'; sub.textContent = detailLabel(l);
+    const players = document.createElement('b'); players.textContent = String(l.players);
+    const status = document.createElement('span');
+    status.className = 'pill ' + (!hasRoom(l) ? 'full' : l.playing ? 'live' : 'wait');
+    status.textContent = statusLabel(l);
+    const join = document.createElement('button');
+    join.type = 'button';
+    join.disabled = !hasRoom(l);
+    join.textContent = hasRoom(l) ? 'Join' : 'Full';
+    join.addEventListener('click', () => void connectAndSend({ t: 'join', name: playerName(), code: l.code }));
+    row.append(
+      cell('lb-lobby', name, sub),
+      cell('lb-mode', MODES[l.mode]?.name ?? l.mode),
+      cell('lb-map', mapLabel(l)),
+      cell('lb-players', players, ` / ${l.cap}`),
+      cell('lb-status', status),
+      cell('lb-join', join),
+      // Narrow screens show this one line instead of the four columns.
+      cell('lb-info', `${MODES[l.mode]?.name ?? l.mode} · ${mapLabel(l)} · ${l.players}/${l.cap}  `, status.cloneNode(true)),
+    );
+    return row;
+  });
+  if (!rows.length) {
+    const empty = document.createElement('p');
+    empty.className = 'lb-empty';
+    empty.textContent = !listKnown ? 'Looking for lobbies...'
+      : listings.length ? 'No lobbies match. Try Any mode, Any map or All.'
+      : 'No open lobbies right now. Create one and it shows up here for everyone.';
+    rows.push(empty);
+  } else {
+    const head = document.createElement('div');
+    head.className = 'lb-row lb-head';
+    head.setAttribute('aria-hidden', 'true');
+    for (const [cls, text] of [['lb-lobby', 'Lobby'], ['lb-mode', 'Mode'], ['lb-map', 'Map'], ['lb-players', 'Players'], ['lb-status', 'Status'], ['lb-join', '']]) {
+      const d = document.createElement('div'); d.className = cls; d.textContent = text; head.append(d);
+    }
+    rows.unshift(head);
+  }
+  lobbyList.replaceChildren(...rows);
+}
+renderLobbyList();
+
+// New lobby: public (in everyone's list) or private (code only). Remembered in this browser.
+let newPublic = localStorage.getItem('floorplan-new-public') !== '0';
+const newPrivacyNote = $<HTMLParagraphElement>('new-privacy-note');
+const PUBLIC_NOTE = 'Shows up in everyone\'s list.';
+const PRIVATE_NOTE = 'Hidden. Friends join with the code.';
+function showNewPrivacy(): void {
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#new-privacy button')) b.classList.toggle('picked', (b.dataset.public === '1') === newPublic);
+  newPrivacyNote.textContent = newPublic ? PUBLIC_NOTE : PRIVATE_NOTE;
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>('#new-privacy button')) b.addEventListener('click', () => {
+  newPublic = b.dataset.public === '1';
+  try { localStorage.setItem('floorplan-new-public', newPublic ? '1' : '0'); } catch { /* private mode */ }
+  showNewPrivacy();
+});
+showNewPrivacy();
+
+// In the lobby: the host can make it public or private at any time.
+const lobbyPrivacy = [...document.querySelectorAll<HTMLButtonElement>('#lobby-privacy button')];
+for (const b of lobbyPrivacy) b.addEventListener('click', () => conn?.send({ t: 'privacy', public: b.dataset.public === '1' }));
+
 // --- Screens -------------------------------------------------------------------------
 
 type Screen = 'menu' | 'lobby' | 'game';
@@ -385,10 +478,17 @@ void connect();
 function wire(c: Connection): void {
   c.onMap = (map) => game.setMap(map);
   c.onOnline = (count) => { if (conn === c || connecting) showOnline(count); };
+  c.onLobbies = (list) => { listings = list; listKnown = true; renderLobbyList(); };
   c.onLobby = (lobby) => {
     if (!c.inMatch) show('lobby');
     menuStatus.textContent = '';
     lobbyCode.textContent = lobby.code;
+    $('lobby-name').textContent = lobby.name;
+    for (const b of lobbyPrivacy) {
+      b.classList.toggle('picked', (b.dataset.public === '1') === lobby.public);
+      b.disabled = lobby.host !== lobby.you;
+    }
+    $('privacy-blurb').textContent = (lobby.public ? 'Public: anyone can find it in Open lobbies.' : 'Private: only people with the code can join.') + (lobby.host === lobby.you ? '' : '  (the host picks)');
     $<HTMLSpanElement>('pause-code').textContent = lobby.code;
     const link = `${location.origin}/?code=${lobby.code}`;
     invite.replaceChildren('Friends type this code on the menu, or send them this link:', document.createElement('br'), link);
@@ -512,7 +612,7 @@ for (const b of trainingPanel.querySelectorAll<HTMLButtonElement>('button[data-a
 }
 
 createButton.addEventListener('click', () => {
-  void connectAndSend({ t: 'create', name: playerName() });
+  void connectAndSend({ t: 'create', name: playerName(), public: newPublic });
 });
 playForm.addEventListener('submit', (e) => {
   e.preventDefault();

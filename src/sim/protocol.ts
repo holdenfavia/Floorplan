@@ -12,11 +12,12 @@ import type { InputState } from './types';
 import type { KillcamFrame } from './killcam';
 import type { Loadout } from './weapons';
 import type { LoadoutAttach } from './attachments';
+import type { LobbyListing } from './lobbylist';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
 
 export type ClientMessage =
-  | { t: 'create'; name: string } // make a new lobby and get its code
+  | { t: 'create'; name: string; public?: boolean } // make a new lobby and get its code (public: listed in the lobby browser, the default)
   | { t: 'join'; name: string; code: string } // join a friend's lobby by its 2-digit code
   | { t: 'team'; team: number } // switch to the other team while in the lobby
   | { t: 'start' } // host only: start the match
@@ -24,6 +25,7 @@ export type ClientMessage =
   | { t: 'map'; pick: MapPick; code?: string } // host only, in the lobby: pick the kind of map (or random, or 'custom' with a map editor share code)
   | { t: 'time'; pick: TimePick } // host only, in the lobby: day, night, or mixed
   | { t: 'mapsize'; size: MapSize } // host only, in the lobby: tiny, small, average, large or gigantic
+  | { t: 'privacy'; public: boolean } // host only: show the lobby in the lobby browser, or keep it code-only
   | { t: 'size'; unlimited: boolean } // host only, in the lobby: 2 vs 2 (default) or Unlimited players
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
   | { t: 'loadout'; loadout: Loadout; gear?: Gear; roles?: RoleGadgets; attach?: LoadoutAttach } // your guns and grenade/gadget(s); in a match they apply from your next spawn
@@ -39,6 +41,8 @@ export interface LobbyMember { id: number; name: string; team: number; loadout: 
 export interface LobbyInfo {
   t: 'lobby';
   code: string;
+  name: string; // "Holden's lobby"
+  public: boolean; // listed in the lobby browser (private: code or invite link only)
   you: number;
   host: number;
   members: LobbyMember[];
@@ -102,6 +106,7 @@ export type ServerMessage =
   | { t: 'started'; id: number; team: number; training?: boolean } // you're in the match (or the training range) now
   | { t: 'left' } // you're back at the menu
   | { t: 'ended' } // the host ended the match: you're back in the lobby
+  | { t: 'lobbies'; list: LobbyListing[] } // the lobby browser: every public lobby (sent to players on the home screen when it changes)
   | { t: 'online'; count: number } // how many players have the game open right now (sent when it changes)
   | { t: 'map'; map: MapDef } // the house you're playing in; sent on joining a match and when a new round brings a new house
   | Snapshot;

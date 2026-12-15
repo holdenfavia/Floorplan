@@ -1,6 +1,7 @@
 import type { MapDef } from '../sim/map';
 import type { ClientMessage, LobbyInfo, ServerMessage, Snapshot } from '../sim/protocol';
 import type { InputState } from '../sim/types';
+import type { LobbyListing } from '../sim/lobbylist';
 
 export interface ReceivedSnapshot { at: number; s: Snapshot } // at = performance.now() when it arrived
 
@@ -19,6 +20,7 @@ export class Connection {
   onClosed: () => void = () => {};
   onMap: (map: MapDef) => void = () => {};
   onOnline: (count: number) => void = () => {};
+  onLobbies: (list: LobbyListing[]) => void = () => {};
   readonly ready: Promise<void>;
   private ws: WebSocket;
 
@@ -52,6 +54,8 @@ export class Connection {
         this.myId = -1;
         this.snapshots.length = 0;
         this.onEnded();
+      } else if (msg.t === 'lobbies') {
+        this.onLobbies(msg.list);
       } else if (msg.t === 'online') {
         this.onOnline(msg.count);
       } else if (msg.t === 'map') {
