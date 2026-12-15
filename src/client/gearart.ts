@@ -1,4 +1,5 @@
 import type { Blast, Game, Ping, Player } from '../sim/game';
+import { DOOR_BLOW } from '../sim/tuning';
 import { ALARM, BREACH, DOORCAM, SHAPED, FLASH, FRAG, SENSOR, SMOKE, type GearId } from '../sim/gear';
 
 /** Drawing for grenades and gadgets: the things on the ground, smoke clouds, explosions,
@@ -131,6 +132,59 @@ export function drawSmoke(ctx: Ctx, game: Game): void {
   }
 }
 
+/** A shotgun tearing a door off its hinges: a spray of wood splinters and hinge screws flying into the
+ *  room the way the shot went, a puff of dust and paint from the doorway, then another where the door slaps down. */
+function drawDoorBlow(ctx: Ctx, b: Blast, age: number): void {
+  const a = b.a ?? 0;
+  let s = (Math.round(b.time * 1000) * 31 + Math.round(b.x) * 7 + Math.round(b.y)) >>> 0;
+  const r = () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296);
+  const fade = Math.max(0, 1 - age / 1.1);
+  // Dust from the doorway, rolling into the room.
+  const dust = Math.max(0, 1 - age / 1.5);
+  if (dust > 0) {
+    const R = 22 + 50 * Math.min(1, age / 0.6);
+    const x = b.x + Math.cos(a) * 20 * Math.min(1, age * 2), y = b.y + Math.sin(a) * 20 * Math.min(1, age * 2);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, R);
+    g.addColorStop(0, `rgba(170,155,130,${0.45 * dust})`);
+    g.addColorStop(1, 'rgba(170,155,130,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
+  }
+  // Where the door lands: a flatter puff spreading out sideways.
+  const land = age - DOOR_BLOW.flightTime;
+  if (land > 0 && land < 1.2) {
+    const k = 1 - land / 1.2, R = 30 + 40 * Math.min(1, land / 0.4);
+    const x = b.x + Math.cos(a) * 45, y = b.y + Math.sin(a) * 45;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, R);
+    g.addColorStop(0, `rgba(150,138,118,${0.35 * k})`);
+    g.addColorStop(1, 'rgba(150,138,118,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
+  }
+  if (fade <= 0) return;
+  // A sharp crack of light the instant the shell hits.
+  if (age < 0.08) {
+    ctx.fillStyle = `rgba(255,240,200,${0.7 * (1 - age / 0.08)})`;
+    ctx.beginPath(); ctx.arc(b.x, b.y, 16, 0, Math.PI * 2); ctx.fill();
+  }
+  // Splinters and screws: fast, slowing down as they skid along the floor.
+  for (let i = 0; i < 22; i++) {
+    const dir = a + (r() - 0.5) * 1.5, v = 180 + r() * 320, spin = (r() - 0.5) * 20;
+    const go = (v * (1 - Math.exp(-5 * age))) / 5;
+    const x = b.x + Math.cos(dir) * go, y = b.y + Math.sin(dir) * go;
+    const screw = i % 7 === 0;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(dir + spin * (1 - Math.exp(-3 * age)));
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = screw ? '#b9b4aa' : i % 3 === 0 ? '#c7a274' : '#6a4629';
+    if (screw) ctx.fillRect(-1.5, -1, 3, 2);
+    else ctx.fillRect(-3 - (i % 4), -1, 6 + (i % 4) * 2, 2);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
 /** Explosions (fireball, shock ring, scorch) and flashbang pops. Over the fog: you'd hear these anywhere. */
 export function drawBlasts(ctx: Ctx, blasts: Blast[], now: number): void {
   for (const b of blasts) {
@@ -145,6 +199,7 @@ export function drawBlasts(ctx: Ctx, blasts: Blast[], now: number): void {
       ctx.beginPath(); ctx.arc(b.x, b.y, 160, 0, Math.PI * 2); ctx.fill();
       continue;
     }
+    if (b.kind === 'doorblow') { drawDoorBlow(ctx, b, age); continue; }
     const R = b.kind === 'frag' ? FRAG.radius : b.kind === 'shaped' ? SHAPED.radius : BREACH.radius;
     // Scorch that lingers.
     ctx.fillStyle = `rgba(20,16,12,${0.45 * Math.min(1, (2 - age) / 0.6)})`;

@@ -5,7 +5,7 @@ import { cutHole, wallSpot, windowSpot, type Hole } from './breach';
 import { WOOD, woodHealth, distToRect } from './wood';
 import { blocksSight, objectiveRooms, TEST_MAP, type Block, type DoorDef, type MapDef } from './map';
 import { inConvex, NIGHT, outdoorsAt, windowLights, windowPool } from './night';
-import { COVER, CUSHION, cushionAcceleration, DOOR, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
+import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
@@ -131,6 +131,8 @@ export interface Door extends Rect {
   target: number; // where it is swinging to (0 = shut)
   /** How far it can open on each side before it would hit a wall or furniture: [+ side, - side]. */
   room: [number, number];
+  /** Blown off its hinges by a shotgun: which way it fell (radians), how much floor it had to land on, and when (game time). */
+  flung?: { a: number; room: number; at: number };
 }
 
 /** A fresh door, the way the map starts it. Doors that start open stand fully open. */
@@ -152,6 +154,7 @@ export function resetDoor(d: Door): void {
   d.open = d.angle !== 0;
   d.broken = false;
   d.locked = false;
+  delete d.flung;
 }
 
 /** How far (radians) a door can swing to one side before it hits a wall, crate or prop. */
@@ -213,7 +216,8 @@ export interface Thrown {
 }
 
 /** An explosion or flash going off, shown for a moment to everyone (they're loud). */
-export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped'; x: number; y: number; time: number }
+/** doorblow: a door blown off its hinges by a shotgun; `a` is the way it flew. */
+export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped' | 'doorblow'; x: number; y: number; time: number; a?: number }
 
 /** What one viewer last saw of things that change where they may not be looking. */
 export interface SightMemory { epoch: number; doors: number[]; broken: boolean[]; holes: Hole[]; blasts: Set<Blast> }
@@ -1132,10 +1136,13 @@ export class Game {
     const rand = seededRandom(p.id * 100003 + shot * 7919);
     const angle = p.aim + p.recoil + (rand() - rand()) * this.spread(p) * 0.5;
     const pellets = (w.pellets ?? 1) * shells;
+    this.doorHits.clear();
     for (let i = 0; i < pellets; i++) {
       const fan = pellets > 1 ? (rand() - 0.5) * deg(w.pelletSpreadDeg ?? 0) : 0;
       this.fireHitscan(p, angle + fan, w, shot, i);
     }
+    // Shotgun shell into a door from up close: it comes off its hinges.
+    for (const [i, dmg] of this.doorHits) if (dmg >= DOOR_BLOW.minDamage) this.blowDoor(this.doors[i], p);
     p.instability = Math.min(p.instability + w.shotInstability * shells, 1);
     this.sound('shot', p.x + Math.cos(p.aim) * PLAYER.radius, p.y + Math.sin(p.aim) * PLAYER.radius, p.id, w.id, shells > 1 ? 1 : undefined, w.suppressed);
     if (!this.predicting) this.director?.shot(this, p);
@@ -1194,8 +1201,38 @@ export class Game {
     // Hit a wooden crate, or a table someone is crouched behind: chip it.
     else if (!gadget && dist < w.maxRange - 1) {
       const wood = this.woodAt(tracer.x2, tracer.y2);
-      if (wood) this.damageWood(wood.id!, damageAt(w, dist));
+      // Shotguns tear wooden cover apart.
+      if (wood) this.damageWood(wood.id!, damageAt(w, dist) * (w.woodFactor ?? 1));
+      else if (w.woodFactor && dist <= DOOR_BLOW.range) {
+        const i = this.doorAt(tracer.x2, tracer.y2);
+        if (i >= 0) this.doorHits.set(i, (this.doorHits.get(i) ?? 0) + damageAt(w, dist));
+      }
     }
+  }
+
+  /** Shotgun pellets that hit each door during the shot being fired: door index -> damage. */
+  private readonly doorHits = new Map<number, number>();
+
+  /** Index of the door (shut, or its open slab) that a bullet stopping at (x, y) hit, or -1. */
+  private doorAt(x: number, y: number): number {
+    return this.doors.findIndex((d) => !d.broken && pointInRect(x, y, doorShape(d), 1.5));
+  }
+
+  /** A shotgun blows the door off its hinges: it tips over into the room away from the shooter and lies
+   *  flat on the floor there (just art: the doorway is open from now on, and you can walk over it). */
+  blowDoor(d: Door, from: { x: number; y: number }): void {
+    if (!d || d.broken) return;
+    const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+    // Out through the far side of the doorway, square to the wall, leaning a little the way the shot went.
+    const shot = Math.atan2(cy - from.y, cx - from.x);
+    const normal = d.h >= d.w ? (Math.cos(shot) >= 0 ? 0 : Math.PI) : (Math.sin(shot) >= 0 ? Math.PI / 2 : -Math.PI / 2);
+    const a = normal + clamp(angleDiff(shot, normal), -0.3, 0.3);
+    d.open = true; d.broken = true; d.locked = false; d.angle = d.target = 0;
+    // How much floor there is to land on before a wall or furniture.
+    const room = castRay(cx, cy, a, DOOR_BLOW.room, this.sightBlockers());
+    d.flung = { a: Math.round(a * 1000) / 1000, room: Math.round(room), at: this.time };
+    this.blasts.push({ kind: 'doorblow', x: cx, y: cy, time: this.time, a });
+    this.sound('splinter', cx, cy, -1);
   }
 
   /** One in the Chamber, out of bullets: a short knife swing that kills whoever is right in front. */
@@ -1909,6 +1946,8 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     // Doors, blown holes and explosions only as you've seen them: nothing gives away a quiet breach behind a wall.
     doors: (seen ? seen.doors : game.doors.map((d) => d.angle)).map((a) => Math.round(a * 1000) / 1000),
     broken: seen ? [...seen.broken] : game.doors.map((d) => d.broken),
+    // Doors a shotgun blew off: [door, way it fell, floor room, when] so browsers draw it lying in the room.
+    flung: game.doors.flatMap((d, i) => (d.flung && (seen ? seen.broken[i] : d.broken) ? [i, d.flung.a, d.flung.room, d.flung.at] : [])),
     breaches: seen ? [...seen.holes] : game.breaches,
     wood: game.woodHp.flatMap((hp, id) => (hp > 0 && hp < game.woodMax[id] ? [id, Math.ceil(hp)] : [])),
     smashed: game.smashed,
