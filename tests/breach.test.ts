@@ -60,7 +60,7 @@ ok(map.blocks.includes(target) && g.baseMap === map, 'the original map is untouc
 // Walk through the hole.
 b.alive = false;
 place(a, me.x, me.y);
-for (let i = 0; i < 120; i++) { const inp = emptyInput(0); if (vertical) inp.moveX = 1; else inp.moveY = 1; g.step(new Map([[a.id, inp]]), 1 / 60); }
+for (let i = 0; i < 120; i++) { const inp = emptyInput(0); if (vertical) inp.moveX = 1; else inp.moveY = 1; g.step(new Map([[a.id, inp]]), 1 / 60); snapshotFor(g, a.id); } // the server sends one every tick
 ok(vertical ? a.x > mid.x + 20 : a.y > mid.y + 20, 'you can walk through the hole');
 
 // Browsers: the snapshot carries the holes; applying them gives the same walls (and again changes nothing).
@@ -133,7 +133,7 @@ ok(HOLE.width > PLAYER.radius * 2 + 10, 'holes are wide enough to walk through')
   t.alive = false;
   place(s, out.x, out.y);
   const dx = Math.sign(inn.x - out.x), dy = Math.sign(inn.y - out.y);
-  for (let i = 0; i < 120; i++) { const inp = emptyInput(0); inp.moveX = dx; inp.moveY = dy; g3.step(new Map([[s.id, inp]]), 1 / 60); }
+  for (let i = 0; i < 120; i++) { const inp = emptyInput(0); inp.moveX = dx; inp.moveY = dy; g3.step(new Map([[s.id, inp]]), 1 / 60); snapshotFor(g3, s.id); }
   ok((s.x - spot.x) * dx + (s.y - spot.y) * dy > 20, 'you can walk in through the hole');
   run(g3, 0.6);
   run(g3, 0.02, press(s, 'gadgetPressed'));
