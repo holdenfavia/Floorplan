@@ -4,6 +4,7 @@
  *
  * Players meet in lobbies: one player creates a lobby and gets a 2-digit code (10 to 99), friends
  * join with that code, and the host starts the match. Every lobby runs its own separate match.
+ * Public lobbies (the default) also show up in the lobby browser on everyone's home screen.
  *
  *   npm run dev    starts this on port 3000 together with the browser dev server (port 5173)
  *   npm start      serves the built game (dist/) and the WebSocket from one port (used on Fly.io)
@@ -19,6 +20,7 @@ import { mapFromCode } from '../src/sim/custommap';
 import { cleanPick, cleanSize, DEFAULT_PICK, DEFAULT_SIZE, generateMap, nextEnv, type MapPick, type MapSize } from '../src/sim/environments';
 import type { EnvId, MapDef } from '../src/sim/map';
 import { uniqueName } from '../src/sim/names';
+import { lobbyName, sortListings, type LobbyListing } from '../src/sim/lobbylist';
 import { cleanTime, DEFAULT_TIME, nightRound, type TimePick } from '../src/sim/night';
 import type { ClientMessage, ServerMessage } from '../src/sim/protocol';
 import { Training } from '../src/sim/training';
@@ -78,6 +80,8 @@ interface Lobby {
   timePick: TimePick; // day, night, or mixed (each round at random)
   mapSize: MapSize; // tiny .. gigantic (custom maps keep their own size)
   unlimited: boolean; // false: 2 vs 2 (the default), true: the host opened it up to any number of players
+  isPublic: boolean; // listed in the lobby browser (private: code or invite link only)
+  listedRound: number; // the round the lobby browser last heard about
   sentMap: MapDef | null; // the house every player in the match has been sent
   training: Training | null; // set for a solo training range "lobby" (nobody else can join it)
   recorder: KillcamRecorder; // the last few seconds of the match, for killcams
@@ -162,11 +166,40 @@ function shareOnline(): void {
   }, 500);
 }
 
+// --- Lobby browser: everyone on the home screen sees the public lobbies -------------
+
+function lobbyList(): LobbyListing[] {
+  const list: LobbyListing[] = [];
+  for (const l of lobbies.values()) {
+    if (l.training || !l.isPublic) continue;
+    list.push({
+      code: l.code, name: lobbyName(l.host.name), mode: l.mode, mapPick: l.mapPick, customName: l.custom?.name, mapSize: l.mapSize, timePick: l.timePick,
+      players: l.members.length, cap: lobbyCap(l), playing: !!l.game, round: l.game?.round ?? 0,
+    });
+  }
+  return sortListings(list);
+}
+
+const homeScreen = new Set<Client>(); // connected browsers that aren't in a lobby
+let lobbiesTimer: ReturnType<typeof setTimeout> | null = null;
+/** Sends the lobby list to everyone on the home screen. Batched, so a burst of changes sends one update. */
+function shareLobbies(): void {
+  if (lobbiesTimer) return;
+  lobbiesTimer = setTimeout(() => {
+    lobbiesTimer = null;
+    const msg = JSON.stringify({ t: 'lobbies', list: lobbyList() } satisfies ServerMessage);
+    for (const c of homeScreen) if (!c.lobby && c.ws.readyState === c.ws.OPEN) c.ws.send(msg);
+  }, 250);
+}
+
 wss.on('connection', (ws) => {
   shareOnline();
+  send(ws, { t: 'lobbies', list: lobbyList() });
   const client: Client = {
     ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: new InputQueue(), spectate: newSpectateState(), killcam: newKillcamState(),
   };
+
+  homeScreen.add(client);
 
   ws.on('message', (data) => {
     let msg: ClientMessage;
@@ -179,7 +212,7 @@ wss.on('connection', (ws) => {
       const code = freeCode();
       if (!code) { send(ws, { t: 'error', message: 'Every lobby code is in use right now. Try again in a minute.' }); return; }
       client.name = cleanName(msg.name);
-      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, unlimited: false, mapPick: DEFAULT_PICK, lastEnv: null, timePick: DEFAULT_TIME, mapSize: DEFAULT_SIZE, custom: null, training: null, recorder: new KillcamRecorder() };
+      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, unlimited: false, isPublic: msg.public !== false, listedRound: 0, mapPick: DEFAULT_PICK, lastEnv: null, timePick: DEFAULT_TIME, mapSize: DEFAULT_SIZE, custom: null, training: null, recorder: new KillcamRecorder() };
       lobbies.set(code, lobby);
       addToLobby(client, lobby);
       console.log(`${client.name} created lobby ${code} (${lobbies.size} lobbies)`);
@@ -231,6 +264,9 @@ wss.on('connection', (ws) => {
     } else if (msg.t === 'mapsize' && client.lobby && client.lobby.host === client && !client.lobby.game) {
       client.lobby.mapSize = cleanSize(msg.size);
       sendLobby(client.lobby);
+    } else if (msg.t === 'privacy' && client.lobby && client.lobby.host === client && !client.lobby.training) {
+      client.lobby.isPublic = !!msg.public;
+      sendLobby(client.lobby);
     } else if (msg.t === 'size' && client.lobby && client.lobby.host === client && !client.lobby.game && !client.lobby.training) {
       setLobbySize(client.lobby, !!msg.unlimited);
     } else if (msg.t === 'end' && client.lobby && client.lobby.host === client && client.lobby.game) {
@@ -243,10 +279,11 @@ wss.on('connection', (ws) => {
     } else if (msg.t === 'leave' && client.lobby) {
       leaveLobby(client);
       send(ws, { t: 'left' });
+      send(ws, { t: 'lobbies', list: lobbyList() }); // back on the home screen: show what's open now
     }
   });
 
-  ws.on('close', () => { if (client.lobby) leaveLobby(client); shareOnline(); });
+  ws.on('close', () => { homeScreen.delete(client); if (client.lobby) leaveLobby(client); shareOnline(); });
 });
 
 function cleanName(name: unknown): string {
@@ -298,6 +335,7 @@ function leaveLobby(client: Client): void {
   client.inputs.clear();
   if (lobby.members.length === 0) {
     lobbies.delete(lobby.code); // empty: the code is free again
+    shareLobbies();
     console.log(`${lobby.training ? 'Training range' : 'Lobby'} ${lobby.code} closed (${lobbies.size} lobbies)`);
     return;
   }
@@ -307,9 +345,10 @@ function leaveLobby(client: Client): void {
 
 function sendLobby(lobby: Lobby): void {
   if (lobby.training) return; // no lobby screen in training
+  shareLobbies(); // something the lobby browser shows may have changed
   const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout, gear: m.gear, roles: m.roles }));
   for (const m of lobby.members) {
-    send(m.ws, { t: 'lobby', code: lobby.code, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode, mapPick: lobby.mapPick, timePick: lobby.timePick, mapSize: lobby.mapSize, custom: lobby.custom ? { name: lobby.custom.name, code: lobby.custom.code } : undefined, unlimited: lobby.unlimited });
+    send(m.ws, { t: 'lobby', code: lobby.code, name: lobbyName(lobby.host.name), public: lobby.isPublic, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode, mapPick: lobby.mapPick, timePick: lobby.timePick, mapSize: lobby.mapSize, custom: lobby.custom ? { name: lobby.custom.name, code: lobby.custom.code } : undefined, unlimited: lobby.unlimited });
   }
 }
 
@@ -342,7 +381,7 @@ function endMatch(lobby: Lobby): void {
 function startTraining(client: Client): void {
   const game = new Game();
   const training = new Training(game);
-  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE, unlimited: false, mapPick: 'house', lastEnv: null, timePick: 'day', mapSize: DEFAULT_SIZE, custom: null, recorder: new KillcamRecorder() };
+  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE, unlimited: false, isPublic: false, listedRound: 0, mapPick: 'house', lastEnv: null, timePick: 'day', mapSize: DEFAULT_SIZE, custom: null, recorder: new KillcamRecorder() };
   lobbies.set(lobby.code, lobby);
   client.lobby = lobby;
   client.team = 0;
@@ -389,6 +428,7 @@ setInterval(() => {
     for (const lobby of lobbies.values()) {
       const game = lobby.game;
       if (!game) continue;
+      if (game.round !== lobby.listedRound) { lobby.listedRound = game.round; shareLobbies(); }
       const inputs = new Map<number, InputState>();
       const hold = new Set<number>();
       for (const c of lobby.members) {

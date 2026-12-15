@@ -6,7 +6,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Floorplan</title>
-    <meta name="claude:search" content="Floorplan, a slow top-down shooter prototype played online in the browser. Players create a lobby with a 2-digit code that friends enter to join; up to four players, two teams, clear a small two-room building with doors and cover, using vision cones that walls block and guns that kill in one or two hits. Drawn in a grounded style: a concrete yard, a wooden-floored building, crates, counters and top-down operators in helmets." />
+    <meta name="claude:search" content="Floorplan, a slow top-down shooter prototype played online in the browser. Players pick an open lobby from a live list, or create one (public or private) with a 2-digit code that friends enter to join; up to four players, two teams, clear a small two-room building with doors and cover, using vision cones that walls block and guns that kill in one or two hits. Drawn in a grounded style: a concrete yard, a wooden-floored building, crates, counters and top-down operators in helmets." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2326282b'/%3E%3Ccircle cx='5' cy='11' r='2' fill='%234d8cff'/%3E%3Ccircle cx='11' cy='5' r='2' fill='%23ff8c33'/%3E%3C/svg%3E" />
     <script>
       try { if (JSON.parse(localStorage.getItem('floorplan-settings') || '{}').menuTheme === 'dark') document.documentElement.classList.add('theme-dark'); } catch (e) {}
@@ -26,21 +26,39 @@
         <p class="online" id="online-now" hidden><span class="dot" aria-hidden="true"></span><span></span></p>
       </nav>
       <main class="home-panel">
-        <!-- Play: pick a name, then create a lobby or join one with a friend's code -->
-        <form id="play-form" class="tab" data-tab="play">
+        <!-- Play: pick a name, then join an open lobby from the list, make your own, or join by code -->
+        <form id="play-form" class="tab tab-wide" data-tab="play">
           <h2>Play</h2>
           <label class="field">Your name
             <input id="name" maxlength="16" placeholder="Player" autocomplete="nickname" autofocus />
           </label>
+          <!-- Lobby browser: every public lobby, live -->
+          <section class="browser" aria-labelledby="browser-title">
+            <div class="browser-bar">
+              <h3 id="browser-title">Open lobbies</h3>
+              <select id="filter-mode" aria-label="Game mode"></select>
+              <select id="filter-map" aria-label="Map"></select>
+              <div class="segmented" role="group" aria-label="Which lobbies">
+                <button type="button" class="picked" data-room="1">Has room</button>
+                <button type="button" data-room="0">All</button>
+              </div>
+            </div>
+            <div class="lb" id="lobby-list" role="list"></div>
+            <p class="note lb-note">Join a match that's already going and you jump right in. Private lobbies don't show here.</p>
+          </section>
           <div class="play-cards">
             <section class="card">
-              <h3>Host a match</h3>
-              <p>Make a lobby and send friends the code.</p>
+              <h3>New lobby</h3>
+              <div class="segmented" id="new-privacy" role="group" aria-label="Who can find it">
+                <button type="button" class="picked" data-public="1">Public</button>
+                <button type="button" data-public="0">Private</button>
+              </div>
+              <p class="note" id="new-privacy-note">Shows up in everyone's list.</p>
               <button type="button" id="create">Create lobby</button>
             </section>
             <section class="card">
-              <h3>Join a friend</h3>
-              <p>Type the 2-digit code they see.</p>
+              <h3>Join by code</h3>
+              <p class="note">Type the 2-digit code a friend sees.</p>
               <div class="row">
                 <input id="code-input" maxlength="2" inputmode="numeric" pattern="[0-9]*" placeholder="00" autocomplete="off" aria-label="Lobby code" />
                 <button type="submit" id="join">Join</button>
@@ -48,7 +66,7 @@
             </section>
             <section class="card">
               <h3>Training range</h3>
-              <p>Practise alone against bots.</p>
+              <p class="note">Practise alone against bots.</p>
               <button type="button" class="quiet" id="training">Start training</button>
             </section>
           </div>
@@ -69,6 +87,12 @@
 
     <!-- Lobby: shows the code, who's on which team, and lets the host start -->
     <div id="lobby" class="screen" hidden>
+      <h2 id="lobby-name">Lobby</h2>
+      <div class="segmented" id="lobby-privacy" role="group" aria-label="Who can find this lobby">
+        <button type="button" data-public="1">Public</button>
+        <button type="button" data-public="0">Private</button>
+      </div>
+      <p class="note" id="privacy-blurb"></p>
       <p>Lobby code</p>
       <div class="code" id="lobby-code">--</div>
       <p id="invite">Friends enter this code on the menu.</p>
