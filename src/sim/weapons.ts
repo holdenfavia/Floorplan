@@ -76,12 +76,12 @@ export const MARKSMAN: Weapon = {
 
 export const SMG: Weapon = {
   id: 'smg', name: 'SMG', slot: 'primary',
-  blurb: 'Full auto. 4 hits. Accurate on the move, weak at range.',
-  assistConeDeg: 10, assistStrength: 0.45,
-  damage: 25, maxRange: 1000, automatic: true, fireInterval: 0.09, magazineSize: 25, reloadTime: 2.0, equipTime: 0.4,
-  baseSpreadDeg: 2.0, maxExtraSpreadDeg: 9, settleTime: 0.35, moveInstability: 0.35, turnInstability: 0.2,
-  shotInstability: 0.12, steadySpreadMultiplier: 0.6, recoilKickDeg: 0.8, recoilRecoveryDegPerSec: 14,
-  falloffStart: 600, falloffMinMultiplier: 0.6, barrelLength: 11,
+  blurb: 'Full auto. 5 hits. Close range only: sprays wide and falls off fast.',
+  assistConeDeg: 9, assistStrength: 0.3,
+  damage: 22, maxRange: 800, automatic: true, fireInterval: 0.1, magazineSize: 22, reloadTime: 2.2, equipTime: 0.4,
+  baseSpreadDeg: 3.0, maxExtraSpreadDeg: 13, settleTime: 0.45, moveInstability: 0.6, turnInstability: 0.3,
+  shotInstability: 0.2, steadySpreadMultiplier: 0.65, recoilKickDeg: 1.5, recoilRecoveryDegPerSec: 11,
+  falloffStart: 350, falloffMinMultiplier: 0.45, barrelLength: 11,
   emptyReloadExtra: 0.4,
 };
 
