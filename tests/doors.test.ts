@@ -1,5 +1,5 @@
 /** Checks for doors: tap E to open (swings away from you) or close, run with: npm test */
-import { doorShape, Game } from '../src/sim/game';
+import { doorShape, Game, pickDoor } from '../src/sim/game';
 import { generateHouse } from '../src/sim/housegen';
 import { pointInRect, pushCircleOutOfRect } from '../src/sim/geometry';
 import { PLAYER } from '../src/sim/tuning';
@@ -63,6 +63,39 @@ ok(!pushCircleOutOfRect({ x: b.x, y: b.y }, PLAYER.radius - 1, doorShape(d)), 'a
 place(b, 1000, 300);
 run(g, a, 0.6);
 ok(d.angle === 0, 'once they step away it finishes closing');
+
+// Easier to reach: an open door can be closed from out by its tip, not just from the doorway.
+place(a, 760, 500);
+run(g, a, 0.6, true);
+ok(deg(d.angle) === 90 && doorShape(d).slab!.x2 > 860, 'door open to the east again');
+place(a, 860, 436); // beside the open slab, out of its way, about 75 from the doorway's middle
+run(g, a, 0.6, true);
+ok(d.angle === 0, 'tapping E next to the open door\'s far end closes it');
+// Out of reach: nothing happens.
+place(a, 700, 500);
+run(g, a, 0.6, true);
+ok(d.angle === 0, 'too far away, E does nothing');
+// Not through a wall: open it west, then stand east of the wall beside where its slab is.
+place(a, 840, 500);
+run(g, a, 0.6, true);
+ok(doorShape(d).slab!.x2 < 760, 'door open to the west');
+place(a, 830, 440);
+run(g, a, 0.6, true);
+ok(deg(d.angle) === 90, 'E doesn\'t reach the door through the wall');
+place(a, 840, 500);
+run(g, a, 0.6, true);
+// Two doors in reach: E uses the one you're facing.
+const twin = { ...d, y: d.y + 100 };
+const pair = [d, twin];
+const between = { x: 770, y: d.y + d.h + 10, aim: -Math.PI / 2 };
+ok(pickDoor(pair, between, []) === 0, 'facing up, E picks the door above');
+ok(pickDoor(pair, { ...between, aim: Math.PI / 2 }, []) === 1, 'facing down, E picks the door below');
+// Your browser guesses the swing right away (for drawing) without moving the real door.
+place(a, 760, 500);
+const tapE = emptyInput(0); tapE.interactPressed = true;
+g.predict(structuredClone(a), tapE, 1 / 60, true);
+ok(g.predictedDoor?.index === g.doors.indexOf(d) && deg(g.predictedDoor.target) === 90 && d.angle === 0, 'the browser guesses which door and which way, the real door waits for the server');
+g.predictedDoor = null;
 
 // Random houses: no door ever swings into a wall or furniture.
 let bad = 0, doors = 0;

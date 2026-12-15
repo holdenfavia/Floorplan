@@ -12,7 +12,6 @@ export const PLAYER = {
   visionRange: 950,
   steadyVisionRange: 1250,
   peripheralRadius: 60, // you always sense this close around you, even behind
-  doorReach: 70,
 };
 
 /** Doors: tap E to open one (it swings away from you) or close it. */
@@ -20,6 +19,9 @@ export const DOOR = {
   swingDegPerSec: 300, // a full swing takes about a third of a second
   maxSwingDeg: 90,
   thickness: 6, // the door slab, for blocking
+  reach: 60, // E reaches a door this far from the edge of your body (to the nearest bit of the door, open or shut)
+  facingBias: 30, // with two doors in reach, one straight ahead counts as this much closer than one behind you
+  facingDeg: 70, // facing a door this squarely (or standing in it), E uses the door before a bomb site or hostage
 };
 
 /** Melee (V): a quick rifle-butt or pistol-whip strike at whoever is right in front of you. */
