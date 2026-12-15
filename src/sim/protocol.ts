@@ -75,9 +75,9 @@ export interface Snapshot {
   scores: number[];
   banner: string;
   bannerUntil: number;
-  doors: number[]; // how far each door has swung, in radians (0 = shut)
+  doors: number[]; // how far each door has swung, in radians (0 = shut), as you last saw it
   broken: boolean[]; // blown off by a breaching charge?
-  breaches: Hole[]; // holes blown through walls this round, in order (outer: by a shaped charge)
+  breaches: Hole[]; // holes blown through walls this round that you have seen, in the order you saw them (outer: by a shaped charge)
   wood?: number[]; // chipped wooden cover still standing: [block id, health, block id, health...]
   smashed?: number[]; // wooden cover broken this round, by block id, in the order it broke
   locked: boolean[]; // barricaded?
@@ -87,7 +87,7 @@ export interface Snapshot {
   players: Player[]; // only the ones you can see (yourself, teammates, visible enemies)
   tracers: Tracer[]; // gunfire is always visible
   thrown: Thrown[]; // grenades and gadgets you can see or hear, and every smoke cloud
-  blasts: Blast[]; // explosions and flashes are always visible
+  blasts: Blast[]; // explosions and flashes you saw go off (not ones behind walls)
   sounds: SoundEvent[]; // noises from the last half second that you're close enough to hear
   beams?: Beam[]; // night: flashlight beams of enemies you can't see that shine into your view
   pings: Ping[]; // enemies your team's gadgets picked up (sensor pings are just a zone)

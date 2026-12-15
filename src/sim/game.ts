@@ -141,9 +141,13 @@ export function newDoor(d: DoorDef, blocks: Rect[] = []): Door {
   return door;
 }
 
+/** How a door stands at the start of a round. Doors that start open stand open on whichever side has more room. */
+export function startAngle(d: Door): number {
+  return d.startsOpen ? (d.room[0] >= d.room[1] ? d.room[0] : -d.room[1]) : 0;
+}
+
 export function resetDoor(d: Door): void {
-  // Doors that start open stand open on whichever side has more room.
-  d.angle = d.startsOpen ? (d.room[0] >= d.room[1] ? d.room[0] : -d.room[1]) : 0;
+  d.angle = startAngle(d);
   d.target = d.angle;
   d.open = d.angle !== 0;
   d.broken = false;
@@ -211,6 +215,9 @@ export interface Thrown {
 /** An explosion or flash going off, shown for a moment to everyone (they're loud). */
 export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped'; x: number; y: number; time: number }
 
+/** What one viewer last saw of things that change where they may not be looking. */
+export interface SightMemory { epoch: number; doors: number[]; broken: boolean[]; holes: Hole[]; blasts: Set<Blast> }
+
 /** A gadget spotted an enemy here. Only the owner's team gets these.
  *  With r set it's a motion sensor zone: it only says someone is inside that circle, not where. */
 /** Where a flashlight is and which way it points. */
@@ -255,6 +262,11 @@ export class Game {
   smashed: number[] = [];
   /** Goes up whenever walls change (new map, new hole), so drawings and bot paths know to update. */
   mapVersion = 0;
+  /** Goes up when doors and walls go back to how the map starts (new map, new round). */
+  layoutEpoch = 0;
+  /** Server: what each viewer last saw of the doors and blown holes (see snapshotFor). Doors that
+   *  move and walls that get blown out where you can't see keep looking the way you last saw them. */
+  readonly sightMemory = new Map<number, SightMemory>();
   readonly players: Player[] = [];
   doors!: Door[];
   /** If set, called at the start of every round to get a fresh map (the server uses this for random houses). */
@@ -300,6 +312,7 @@ export class Game {
 
   /** Swaps in a different map. Doors go back to how the new map starts. */
   setMap(map: MapDef): void {
+    this.layoutEpoch++;
     this.baseMap = map;
     this.freshMap();
     this.doors = map.doors.map((d) => newDoor(d, map.blocks));
@@ -436,6 +449,7 @@ export class Game {
     if (i < 0) return;
     if (this.objective.hostage?.escort === id) this.dropHostage();
     this.players.splice(i, 1);
+    this.sightMemory.delete(id);
     this.checkRoundOver();
   }
 
@@ -593,6 +607,7 @@ export class Game {
     if (this.nextMap) this.setMap(this.nextMap(this.round));
     else this.repairWalls();
     for (const d of this.doors) resetDoor(d);
+    this.layoutEpoch++; // everyone knows how the house starts again
     this.thrown.length = 0;
     this.blasts.length = 0;
     this.pings.length = 0;
@@ -1878,6 +1893,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     || players.some((p) => p.id === t.shooter) // a teammate, or an enemy you can see
     || eyes.some((v) => Math.hypot(t.x1 - v.x, t.y1 - v.y) < SUPPRESSED_RANGE || Math.hypot(t.x2 - v.x, t.y2 - v.y) < 120)); // or it landed right by you
   // Night: enemies you can't see whose flashlight shines into your view. You see the light, not them.
+  const seen = eyes ? rememberSights(game, viewerId, eyes) : null;
   const beams = game.night && eyes ? game.players.filter((q) => !players.includes(q) && eyes.some((e) => game.beamSeenBy(e, q)))
     .map((q) => ({ x: Math.round(q.x), y: Math.round(q.y), aim: Math.round(q.aim * 1000) / 1000 })) : [];
   return {
@@ -1890,9 +1906,10 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     scores: game.scores,
     banner: game.banner,
     bannerUntil: game.bannerUntil,
-    doors: game.doors.map((d) => Math.round(d.angle * 1000) / 1000),
-    broken: game.doors.map((d) => d.broken),
-    breaches: game.breaches,
+    // Doors, blown holes and explosions only as you've seen them: nothing gives away a quiet breach behind a wall.
+    doors: (seen ? seen.doors : game.doors.map((d) => d.angle)).map((a) => Math.round(a * 1000) / 1000),
+    broken: seen ? [...seen.broken] : game.doors.map((d) => d.broken),
+    breaches: seen ? [...seen.holes] : game.breaches,
     wood: game.woodHp.flatMap((hp, id) => (hp > 0 && hp < game.woodMax[id] ? [id, Math.ceil(hp)] : [])),
     smashed: game.smashed,
     locked: game.doors.map((d) => d.locked),
@@ -1903,7 +1920,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     players: players.map((p) => (p.id === viewerId ? p : slimPlayer(p))),
     tracers,
     thrown,
-    blasts: game.blasts,
+    blasts: seen ? game.blasts.filter((b) => seen.blasts.has(b)) : game.blasts,
     sounds,
     pings: game.pings.filter((p) => p.team === team),
     roster: game.players.filter((p) => !p.bot).map((p) => ({
@@ -1912,6 +1929,53 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
       money: game.rules.economy && p.team === team ? p.money : -1,
     })),
   };
+}
+
+/** Brings `viewerId`'s memory of doors, holes and explosions up to date with what `eyes` can see right now,
+ *  and returns it. Anything out of sight stays the way they last saw it (or how the round started). */
+function rememberSights(game: Game, viewerId: number, eyes: Player[]): SightMemory {
+  let m = game.sightMemory.get(viewerId);
+  if (!m || m.epoch !== game.layoutEpoch || m.doors.length !== game.doors.length) {
+    m = { epoch: game.layoutEpoch, doors: game.doors.map(startAngle), broken: game.doors.map(() => false), holes: [], blasts: new Set() };
+    game.sightMemory.set(viewerId, m);
+  }
+  const blockers = game.sightBlockers();
+  const smokes = game.smokes();
+  const seesAny = (pts: { x: number; y: number }[], bl: Rect[]) =>
+    eyes.some((e) => pts.some((q) => game.canSeePoint(e, q.x, q.y, bl, smokes)));
+  game.doors.forEach((d, i) => {
+    if (m!.doors[i] === d.angle && m!.broken[i] === d.broken) return; // nothing new to see
+    // Look at the door as it is now (it can't hide itself), and at where you remember it.
+    const now = d.broken ? null : doorShape(d);
+    const without = now ? blockers.filter((b) => b !== now && !(b.slab && now.slab && b.slab.x1 === now.slab.x1 && b.slab.y1 === now.slab.y1 && b.slab.x2 === now.slab.x2 && b.slab.y2 === now.slab.y2)) : blockers;
+    const was = m!.broken[i] ? null : doorShape(d, m!.doors[i]);
+    const pts = [...doorPoints(now ?? d), ...doorPoints(was ?? d)];
+    if (seesAny(pts, without)) { m!.doors[i] = d.angle; m!.broken[i] = d.broken; }
+  });
+  // Holes: once you've seen one it stays on your map. Only holes still there this round count.
+  m.holes = m.holes.filter((h) => game.breaches.includes(h));
+  for (const h of game.breaches) {
+    if (m.holes.includes(h)) continue;
+    const cx = h.x + h.w / 2, cy = h.y + h.h / 2;
+    if (seesAny([{ x: cx, y: cy }, { x: h.x + 2, y: h.y + 2 }, { x: h.x + h.w - 2, y: h.y + h.h - 2 }], blockers)) m.holes.push(h);
+  }
+  // Explosions: seen if you can see the spot it went off (or right around it). Once seen, you see it play out.
+  for (const b of m.blasts) if (!game.blasts.includes(b)) m.blasts.delete(b);
+  for (const b of game.blasts) {
+    if (m.blasts.has(b)) continue;
+    const R = BLAST_LOOK;
+    if (seesAny([{ x: b.x, y: b.y }, { x: b.x + R, y: b.y }, { x: b.x - R, y: b.y }, { x: b.x, y: b.y + R }, { x: b.x, y: b.y - R }], blockers)) m.blasts.add(b);
+  }
+  return m;
+}
+/** How far around an explosion's centre we look for a clear view of it (a charge sits right on a wall). */
+const BLAST_LOOK = 14;
+
+/** A few spots along a door (or the middle of its gap when shut) to check whether you can see it. */
+function doorPoints(r: Rect): { x: number; y: number }[] {
+  const s = r.slab;
+  if (!s) return [{ x: r.x + r.w / 2, y: r.y + r.h / 2 }, { x: r.x + r.w * 0.2, y: r.y + r.h * 0.2 }, { x: r.x + r.w * 0.8, y: r.y + r.h * 0.8 }];
+  return [0.3, 0.6, 0.95].map((t) => ({ x: s.x1 + (s.x2 - s.x1) * t, y: s.y1 + (s.y2 - s.y1) * t }));
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
