@@ -1427,6 +1427,40 @@ export function drawDoorArt(ctx: Ctx, d: Door, plywood = false): void {
   ctx.fillRect(0, -thick / 2, len, 1.5);
   ctx.fillRect(0, thick / 2 - 1.5, len, 1.5);
 
+  if (d.broken && d.angle !== 0) {
+    // Kicked in: the door lies flat on the floor on the far side (angle's sign), skewed a little,
+    // with the frame splintered where the hinges and lock tore out.
+    const s = Math.sign(d.angle);
+    const r = rng(Math.round(d.x * 13 + d.y * 29));
+    ctx.save();
+    ctx.translate(len / 2, s * (thick / 2 + 17));
+    ctx.rotate(s * (0.06 + r() * 0.1));
+    const w = len - 6, h = 30;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(-w / 2 + 2, -h / 2 + 3, w, h);
+    ctx.fillStyle = plywood ? '#b88f58' : '#7c5431';
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-w / 2 + 5, -h / 2 + 5, w / 2 - 8, h - 10); // raised panels
+    ctx.strokeRect(3, -h / 2 + 5, w / 2 - 8, h - 10);
+    ctx.fillStyle = 'rgba(255,230,190,0.15)';
+    ctx.fillRect(-w / 2, -h / 2, w, 1.2);
+    ctx.fillStyle = '#c9c3b5';
+    ctx.beginPath(); ctx.arc(w / 2 - 9, 0, 2.4, 0, Math.PI * 2); ctx.fill(); // handle
+    ctx.restore();
+    ctx.fillStyle = '#6a4629';
+    for (let i = 0; i < 6; i++) {
+      ctx.save();
+      const end = i % 2 ? len - 2 - r() * 8 : 2 + r() * 8;
+      ctx.translate(end, s * r() * thick * 1.5);
+      ctx.rotate(r() * Math.PI);
+      ctx.fillRect(-3 - r() * 3, -1, 6 + r() * 4, 2);
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
   if (d.broken) {
     // Blown off its hinges: a scorch mark and splinters where the door was.
     ctx.fillStyle = 'rgba(15,12,10,0.55)';

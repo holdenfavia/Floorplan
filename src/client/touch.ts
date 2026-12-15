@@ -46,8 +46,6 @@ export class TouchControls {
   crouched = false;
   /** Lit up while your flashlight is on. */
   lightOn = true;
-  /** Set by main.ts: a door is in reach, so the DOOR button lights up. */
-  doorReady = false;
   /** Set by main.ts: the LIGHT button only shows on night maps. */
   night = false;
   private move: Stick = { pointer: null, baseX: 0, baseY: 0, x: 0, y: 0, restX: 0, restY: 0 };
@@ -201,9 +199,8 @@ export class TouchControls {
     ctx.textBaseline = 'middle';
     for (const [name, r] of this.buttons) {
       if (name === 'light' && !this.night) continue;
-      const ready = name === 'interact' && this.doorReady;
-      const on = this.showing(name) || (name === 'crouch' && this.crouched) || (name === 'light' && this.lightOn) || (name === 'score' && this.scoreOpen) || ready;
-      const accent = name === 'fire' ? '255,120,80' : name === 'steady' ? '110,170,255' : ready ? '255,205,110' : '255,255,255';
+      const on = this.showing(name) || (name === 'crouch' && this.crouched) || (name === 'light' && this.lightOn) || (name === 'score' && this.scoreOpen);
+      const accent = name === 'fire' ? '255,120,80' : name === 'steady' ? '110,170,255' : '255,255,255';
       ctx.fillStyle = on ? `rgba(${accent},0.45)` : 'rgba(20,22,26,0.45)';
       ctx.strokeStyle = `rgba(${accent},${on ? 0.95 : 0.55})`;
       ctx.lineWidth = 2;

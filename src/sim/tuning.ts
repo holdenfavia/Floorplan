@@ -22,6 +22,11 @@ export const DOOR = {
   reach: 60, // E reaches a door this far from the edge of your body (to the nearest bit of the door, open or shut)
   facingBias: 30, // with two doors in reach, one straight ahead counts as this much closer than one behind you
   facingDeg: 70, // facing a door this squarely (or standing in it), E uses the door before a bomb site or hostage
+  // Kick: hold E while walking into a door and it comes off its hinges (barricaded ones too). Loud.
+  kickHold: 0.25, // seconds E must be held before walking into a door kicks it (a quick tap just opens it)
+  kickDamage: 25, // to whoever is right behind it
+  kickStun: 1.0, // seconds they're dazed (can't see past arm's reach)
+  kickBusy: 0.4, // seconds your hands are busy after kicking: no shooting
 };
 
 /** Melee (V): a quick rifle-butt or pistol-whip strike at whoever is right in front of you. */

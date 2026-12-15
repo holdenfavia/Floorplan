@@ -1,5 +1,4 @@
-import { doorHinge, pickDoor, type Door, type Game, type Player } from '../sim/game';
-import { key } from './keybinds';
+import type { Door, Game, Player } from '../sim/game';
 import type { RosterEntry } from '../sim/protocol';
 import type { TrainingView } from '../sim/training';
 import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
@@ -27,8 +26,7 @@ export function screenToWorld(v: View, sx: number, sy: number) {
 }
 
 /** Draws what one player sees into their part of the screen. */
-/** doorPrompt: 'key' shows the door E would use with its key, 'glow' only outlines it (touch), '' none (spectating). */
-export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, training?: TrainingView, lockedId = -1, doorPrompt: '' | 'key' | 'glow' = ''): void {
+export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, training?: TrainingView, lockedId = -1): void {
   ctx.save();
   ctx.beginPath();
   ctx.rect(v.x, v.y, v.w, v.h);
@@ -66,7 +64,6 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   if (training?.instructor) drawInstructor(ctx, training.instructor, viewer, game.time);
   const locked = game.players.find((p) => p.id === lockedId && p.alive);
   if (viewer.alive && locked) drawLock(ctx, locked);
-  if (viewer.alive && doorPrompt) drawDoorPrompt(ctx, game, viewer, doorPrompt === 'key');
   if (viewer.alive) drawAim(ctx, game, viewer);
   ctx.restore();
 
@@ -123,45 +120,6 @@ function shownDoorAngle(d: Door, dt: number, i: number, now: number): number {
   const a = Math.abs(diff) <= step ? goal : prev! + Math.sign(diff) * step;
   shownDoors.set(d, a);
   return a;
-}
-
-/** The door tapping E would use: a warm outline along it and a small key tag, so you know which
- *  door it is before you press. Barricaded doors outline red (E won't open them). */
-function drawDoorPrompt(ctx: CanvasRenderingContext2D, game: Game, me: Player, withKey: boolean): void {
-  const i = pickDoor(game.doors, me, game.map.blocks);
-  if (i < 0) return;
-  const d = game.doors[i];
-  const h = doorHinge(d);
-  const angle = h.base + (shownDoors.get(d) ?? d.angle);
-  const ex = h.x + Math.cos(angle) * h.len, ey = h.y + Math.sin(angle) * h.len;
-  const rgb = d.locked ? '255,90,80' : '255,205,110';
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = `rgba(${rgb},0.28)`;
-  ctx.lineWidth = 12;
-  ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(ex, ey); ctx.stroke();
-  ctx.strokeStyle = `rgba(${rgb},0.9)`;
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(ex, ey); ctx.stroke();
-  if (withKey && !d.locked) {
-    // The tag sits at the middle of the door, nudged toward you so your body doesn't cover it.
-    const mx = (h.x + ex) / 2, my = (h.y + ey) / 2;
-    const dx = me.x - mx, dy = me.y - my, dl = Math.hypot(dx, dy) || 1;
-    const push = Math.min(6, dl * 0.4);
-    const tx = mx + (dx / dl) * push, ty = my + (dy / dl) * push;
-    const label = key('interact');
-    ctx.font = '700 11px system-ui, sans-serif';
-    const w = Math.max(16, ctx.measureText(label).width + 8);
-    ctx.fillStyle = 'rgba(20,22,26,0.85)';
-    ctx.strokeStyle = `rgba(${rgb},0.95)`;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.roundRect(tx - w / 2, ty - 8, w, 16, 4); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, tx, ty + 0.5);
-  }
-  ctx.restore();
 }
 
 /** Bullet streaks, muzzle flashes and impacts, clipped to what you can see so gunfire never shows through walls. */

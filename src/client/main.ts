@@ -4,7 +4,7 @@ import '@fontsource/ibm-plex-mono/500.css';
 import '@fontsource/ibm-plex-mono/600.css';
 import './menus.css';
 import './canvassafe';
-import { Game, pickDoor, type Player } from '../sim/game';
+import { Game, type Player } from '../sim/game';
 import { angleDiff } from '../sim/geometry';
 import { LocalController, RawInput } from './input';
 import { kitAttach, kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
@@ -889,8 +889,7 @@ function frame(now: number): void {
     }
     const spectating = !!watched || !!ghost || !!killer;
     const touchOn = settings.touchControls;
-    touch.doorReady = !spectating && me.alive && pickDoor(game.doors, me, game.map.blocks) >= 0;
-    drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId, spectating ? '' : touchOn ? 'glow' : 'key');
+    drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
     if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
     if (kc && killer) {
       drawKillcam(ctx, kc.frame, worldToScreen(view, killer.x, killer.y), view.w, view.h);
