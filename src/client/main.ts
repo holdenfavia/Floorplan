@@ -3,6 +3,7 @@ import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import '@fontsource/ibm-plex-mono/600.css';
 import './menus.css';
+import './canvassafe';
 import { Game, type Player } from '../sim/game';
 import { angleDiff } from '../sim/geometry';
 import { LocalController, RawInput } from './input';

@@ -1945,7 +1945,9 @@ const IMPACT_TIME = 0.4;
 /** Muzzle flash, a hot streak along the bullet's path, then dust or blood at the impact. */
 export function drawShotEffects(ctx: Ctx, tracers: Tracer[], now: number): void {
   for (const t of tracers) {
-    const age = now - t.time;
+    // A shot can arrive stamped a hair ahead of our clock; treat it as just fired
+    // (a negative age made the impact circles' radius negative and froze the game).
+    const age = Math.max(0, now - t.time);
     const lineA = 1 - age / TRACER_TIME;
     const ang = Math.atan2(t.y2 - t.y1, t.x2 - t.x1);
     if (lineA > 0) {
