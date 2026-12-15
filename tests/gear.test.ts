@@ -50,7 +50,7 @@ const throwInput = (p: any, which: 'grenadePressed' | 'gadgetPressed' | 'gadget2
   run(g, 14);
   ok(g.smokes().length === 0 && g.canSee(a, b), 'smoke clears after its duration');
 }
-// Sensor pings enemy for the owner's team only
+// Sensor flashes its zone for the owner's team, and for the enemy who set it off (it goes both ways)
 {
   const { g, a, b } = setup();
   place(a, 150, 150, 0); place(b, 400, 260, Math.PI);
@@ -62,7 +62,8 @@ const throwInput = (p: any, which: 'grenadePressed' | 'gadgetPressed' | 'gadget2
   ok(pings.length > 0, 'owner team gets pings');
   const sensor = g.thrown.find((t) => t.kind === 'sensor')!;
   ok(pings.every((p) => p.r && p.x === sensor.x && p.y === sensor.y), 'sensor ping is the zone, not the enemy position');
-  ok(snapshotFor(g, b.id).pings.length === 0, 'enemy gets no pings');
+  const theirs = snapshotFor(g, b.id).pings;
+  ok(theirs.length > 0 && theirs.every((p) => p.r && p.x === sensor.x && p.y === sensor.y), 'the enemy inside sees the same zone flash');
 }
 // Decoy makes tracers
 {
@@ -111,4 +112,28 @@ const throwInput = (p: any, which: 'grenadePressed' | 'gadgetPressed' | 'gadget2
   ok(cleanGear(['flash', 'sensor']).length === 3, 'an old save with one gadget gets a second one');
   const r = cleanRoleGadgets(['decoy', 'alarm']);
   ok(r[0] === 'decoy' && r[2] === 'alarm' && r[1] !== 'decoy' && r[3] !== 'alarm', `old role saves upgrade to two per side (${r})`);
+}
+
+// Door camera: no marks; you see through it only while you aim at it, in a narrow cone the way you aim.
+{
+  const g = new Game();
+  const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['flash', 'doorcam', 'decoy'])!;
+  const b = g.addPlayer('B', 2, 1, ['carbine', 'pistol'], ['flash', 'decoy', 'alarm'])!;
+  // The test map's middle door: vertical at x 792-808, y 460-540. A west of it, B east and a bit north.
+  place(a, 760, 500, 0); place(b, 1000, 455, Math.PI);
+  run(g, 0.02, throwInput(a, 'gadgetPressed', 100));
+  run(g, 1);
+  const cam = g.thrown.find((t) => t.kind === 'doorcam' && t.active)!;
+  ok(!!cam && cam.x > 800, 'camera slid under to the far side');
+  ok(g.pings.length === 0, 'it marks nobody');
+  const toB = Math.atan2(b.y - cam.y, b.x - cam.x);
+  place(a, 700, 500, toB); // aimed at the camera (it is nearly straight ahead) and on through toward B
+  ok(g.activeCam(a) === cam, 'aiming at it looks through it');
+  ok(g.canSee(a, b), 'sees the enemy in the cone through the shut door');
+  ok(snapshotFor(g, a.id).players.some((p) => p.id === b.id), 'the server sends that enemy');
+  a.aim = Math.atan2(cam.y - a.y, cam.x - a.x) + 0.2; // still on the camera, but the cone swings away from B
+  ok(g.activeCam(a) === cam && !g.canSee(a, b), 'the cone only covers where you aim');
+  a.aim = Math.PI / 2; // looking away
+  ok(g.activeCam(a) === null && !g.canSee(a, b), 'look away and the view is gone');
+  ok(g.activeCam(b) === null, 'enemies cannot use it');
 }

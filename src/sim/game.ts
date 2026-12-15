@@ -745,8 +745,58 @@ export class Game {
     const dx = x - p.x, dy = y - p.y;
     const dist = Math.hypot(dx, dy);
     // Flashed: sightLimit is just arm's reach. Otherwise the cone, whose edges touch the small circle.
-    if (dist > PLAYER.peripheralRadius && dist > this.sightLimit(p, Math.atan2(dy, dx))) return false;
-    return this.sightDistance(p.x, p.y, Math.atan2(dy, dx), dist, blockers, smokes) >= dist - 0.01;
+    if ((dist <= PLAYER.peripheralRadius || dist <= this.sightLimit(p, Math.atan2(dy, dx)))
+      && this.sightDistance(p.x, p.y, Math.atan2(dy, dx), dist, blockers, smokes) >= dist - 0.01) return true;
+    return this.thrown.length > 0 && this.seesThroughCam(p, x, y, smokes);
+  }
+
+  // --- Door cameras --------------------------------------------------------------
+
+  /** The door camera p is looking at right now (one of their team's, aimed at, close enough), or null. */
+  activeCam(p: Player): Thrown | null {
+    if (!p.alive || p.blind > BLIND_THRESHOLD) return null;
+    let best: Thrown | null = null, bestOff = deg(DOORCAM.lookHalfDeg);
+    for (const t of this.thrown) {
+      if (t.kind !== 'doorcam' || !t.active || t.team !== p.team) continue;
+      const d = Math.hypot(t.x - p.x, t.y - p.y);
+      if (d > DOORCAM.lookRange) continue;
+      const off = d < 1 ? 0 : Math.abs(angleDiff(p.aim, Math.atan2(t.y - p.y, t.x - p.x)));
+      if (off <= bestOff) { best = t; bestOff = off; }
+    }
+    return best;
+  }
+
+  /** Which way camera t looks for p: the way p aims, but never more than turnDeg off straight into the room. */
+  camAim(p: Player, t: Thrown): number {
+    const turn = deg(DOORCAM.turnDeg);
+    return t.dir + clamp(angleDiff(t.dir, p.aim), -turn, turn);
+  }
+
+  /** Can p see (x, y) through the door camera they're looking at? A narrow cone from the camera, the way they aim. */
+  seesThroughCam(p: Player, x: number, y: number, smokes = this.smokes()): boolean {
+    const t = this.activeCam(p);
+    if (!t) return false;
+    const dist = Math.hypot(x - t.x, y - t.y);
+    if (dist > DOORCAM.range) return false;
+    const a = Math.atan2(y - t.y, x - t.x);
+    if (dist > 2 && Math.abs(angleDiff(this.camAim(p, t), a)) > deg(DOORCAM.viewHalfDeg)) return false;
+    // All walls: callers may pass a list trimmed to around the player, not the camera.
+    return this.sightDistance(t.x, t.y, a, dist, this.sightBlockers(), smokes) >= dist - 0.01;
+  }
+
+  /** The outline of what p sees through the door camera they're looking at (a thin fan), or null. For drawing the fog. */
+  camPolygon(p: Player): { x: number; y: number }[] | null {
+    const t = this.activeCam(p);
+    if (!t) return null;
+    const blockers = nearRects(this.sightBlockers(), t.x, t.y, DOORCAM.range + 5), smokes = this.smokes();
+    const aim = this.camAim(p, t), half = deg(DOORCAM.viewHalfDeg), steps = 24;
+    const pts = [{ x: t.x, y: t.y }];
+    for (let i = 0; i <= steps; i++) {
+      const a = aim - half + (2 * half * i) / steps;
+      const d = this.sightDistance(t.x, t.y, a, DOORCAM.range, blockers, smokes);
+      pts.push({ x: t.x + Math.cos(a) * d, y: t.y + Math.sin(a) * d });
+    }
+    return pts;
   }
 
   /** True if any part of the other player is inside p's vision cone with no wall in between. */
@@ -1721,28 +1771,18 @@ export class Game {
         if (t.next <= 0) {
           t.next = SENSOR.scanEvery;
           // Only says SOMEONE is in the zone: the whole circle flashes red, it never shows where they are.
-          const someone = this.players.some((o) => o.alive && o.team !== t.team
+          const inside = this.players.filter((o) => o.alive && o.team !== t.team
             && Math.hypot(o.x - t.x, o.y - t.y) <= SENSOR.radius
             && this.clearLine(t.x, t.y, o.x, o.y, false)); // walls block it, smoke doesn't
-          if (someone) this.pings.push({ team: t.team, x: t.x, y: t.y, time: this.time, r: SENSOR.radius });
+          // It works both ways: whoever set it off sees the same flash, so they know they've been picked up (and where it is).
+          if (inside.length) {
+            for (const team of new Set([t.team, ...inside.map((o) => o.team)])) {
+              this.pings.push({ team, x: t.x, y: t.y, time: this.time, r: SENSOR.radius });
+            }
+          }
         }
       } else if (t.kind === 'decoy') {
         this.stepDecoy(t, dt);
-      } else if (t.kind === 'doorcam') {
-        // Looks into the room past the door: marks enemies it can see (a closed door doesn't block it, it's underneath).
-        t.next -= dt;
-        if (t.next <= 0) {
-          t.next = DOORCAM.scanEvery;
-          const walls = this.map.blocks.filter((b) => blocksSight(b.kind));
-          for (const o of this.players) {
-            if (!o.alive || o.team === t.team) continue;
-            const dist = Math.hypot(o.x - t.x, o.y - t.y);
-            const a = Math.atan2(o.y - t.y, o.x - t.x);
-            if (dist > DOORCAM.range || Math.abs(angleDiff(t.dir, a)) > deg(80)) continue;
-            if (castRay(t.x, t.y, a, dist, walls) < dist - 0.01) continue;
-            this.pings.push({ team: t.team, x: o.x, y: o.y, time: this.time, until: this.time + DOORCAM.pingTime });
-          }
-        }
       } else if (t.kind === 'alarm') {
         // Trips when an enemy walks close, then marks every enemy nearby for a few seconds. One use.
         if (t.radius > 0) { // radius doubles as "alert seconds left"

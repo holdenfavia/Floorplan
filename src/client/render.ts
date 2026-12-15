@@ -43,6 +43,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   // What this viewer can see. Gunfire only shows inside it; shots fired from out of sight
   // show as a small puff of smoke where the shooter is (drawn over the fog, below).
   const sight = viewer.alive ? game.visionPolygon(viewer) : null;
+  const camSight = viewer.alive ? game.camPolygon(viewer) : null; // looking through a door camera
   drawTracers(ctx, game, sight);
   // The server only sends players this viewer can see, so draw them all.
   // Free-for-all: you wear Blue and everyone else Orange.
@@ -51,8 +52,9 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   drawThrownItems(ctx, game, viewer);
   if (game.night) { drawNight(ctx, game, viewer); drawBeams(ctx, game, viewer); }
   if (sight) {
-    drawFog(ctx, sight, v);
-    drawGunSmokePuffs(ctx, game.tracers.filter((t) => t.shooter !== viewer.id && !insidePolygon(sight, t.x1, t.y1)), game.time);
+    drawFog(ctx, sight, v, camSight);
+    drawGunSmokePuffs(ctx, game.tracers.filter((t) => t.shooter !== viewer.id && !insidePolygon(sight, t.x1, t.y1)
+      && !(camSight && insidePolygon(camSight, t.x1, t.y1))), game.time);
   }
   // Smoke, explosions and sensor pings show through the fog.
   drawSmoke(ctx, game);
@@ -169,8 +171,18 @@ function drawPlayer(ctx: CanvasRenderingContext2D, game: Game, p: Player): void 
 }
 
 /** Darkens everything outside the vision polygon: a huge rectangle with the polygon cut out of it. */
-function drawFog(ctx: CanvasRenderingContext2D, poly: { x: number; y: number }[], v: View): void {
+function drawFog(ctx: CanvasRenderingContext2D, poly: { x: number; y: number }[], v: View, cam: { x: number; y: number }[] | null = null): void {
   const big = Math.max(v.w, v.h) / v.scale + 2000;
+  ctx.save();
+  if (cam) {
+    // Looking through a door camera: keep the fog off its slice too (clip to everything outside it).
+    ctx.beginPath();
+    ctx.rect(v.camX - big, v.camY - big, big * 2, big * 2);
+    ctx.moveTo(cam[0].x, cam[0].y);
+    for (const pt of cam) ctx.lineTo(pt.x, pt.y);
+    ctx.closePath();
+    ctx.clip('evenodd');
+  }
   ctx.beginPath();
   ctx.rect(v.camX - big, v.camY - big, big * 2, big * 2);
   ctx.moveTo(poly[0].x, poly[0].y);
@@ -178,6 +190,7 @@ function drawFog(ctx: CanvasRenderingContext2D, poly: { x: number; y: number }[]
   ctx.closePath();
   ctx.fillStyle = FOG;
   ctx.fill('evenodd');
+  ctx.restore();
 }
 
 /** Four small corner brackets around the enemy your aim assist is locked onto. */
