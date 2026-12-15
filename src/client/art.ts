@@ -1,4 +1,5 @@
 import { drawGunTop } from './gunart';
+import { inPaintArea, rectInPaintArea, setPaintArea } from './paintarea';
 import { drawEnvGround, drawFloorStyle, drawPalm, drawPropArt, floorStyle } from './propart';
 import { key } from './keybinds';
 import type { Door, Player, Tracer } from '../sim/game';
@@ -23,7 +24,7 @@ const BAKE_SCALE = 2; // map texture pixels per world unit (sharp on high-DPI sc
 // Big maps (the training range) get a slightly softer texture so they fit in memory on phones,
 // and are split into tiles because iPhones refuse canvases over about 16 million pixels.
 const BAKE_BUDGET = 26e6; // pixels for the whole map
-const BAKE_TILE = 4000; // pixels per tile side
+const BAKE_TILE = 1024; // pixels per tile side (small, so a blown hole or broken table repaints only a little)
 
 // ---------------------------------------------------------------- small helpers
 
@@ -132,7 +133,21 @@ export function drawMapArt(ctx: Ctx, base: MapDef, map: MapDef = base, holes: Ho
       paintTile(t, map, holes, d);
     }
   }
-  for (const t of baked.tiles) ctx.drawImage(t.canvas, t.x, t.y, t.w, t.h);
+  // Only the tiles on screen: on big maps most of the map is off screen.
+  const view = visibleWorld(ctx);
+  for (const t of baked.tiles) {
+    if (view && (t.x > view.x2 || t.x + t.w < view.x1 || t.y > view.y2 || t.y + t.h < view.y1)) continue;
+    ctx.drawImage(t.canvas, t.x, t.y, t.w, t.h);
+  }
+}
+
+/** The part of the world (in world units) that ctx's canvas shows with its current transform, or null if it can't tell. */
+export function visibleWorld(ctx: Ctx): { x1: number; y1: number; x2: number; y2: number } | null {
+  const m = ctx.getTransform();
+  if (m.b !== 0 || m.c !== 0 || !m.a || !m.d) return null; // rotated or squashed: draw everything
+  const w = ctx.canvas.width, h = ctx.canvas.height;
+  const xa = -m.e / m.a, xb = (w - m.e) / m.a, ya = -m.f / m.d, yb = (h - m.f) / m.d;
+  return { x1: Math.min(xa, xb), x2: Math.max(xa, xb), y1: Math.min(ya, yb), y2: Math.max(ya, yb) };
 }
 
 const sameStart = (a: Rect[], b: Rect[]) => a.every((h, i) => b[i] && h.x === b[i].x && h.y === b[i].y && h.w === b[i].w && h.h === b[i].h);
@@ -161,7 +176,13 @@ function paintTile(t: Tile, map: MapDef, holes: Hole[], debris: Debris): void {
   ctx.clearRect(0, 0, t.canvas.width, t.canvas.height);
   ctx.scale(t.scale, t.scale);
   ctx.translate(-t.x, -t.y);
-  paintMap(ctx, map, holes, debris);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(t.x, t.y, t.w, t.h);
+  ctx.clip(); // the tile's own piece of the map: the rest would land off its canvas anyway
+  setPaintArea({ x1: t.x, y1: t.y, x2: t.x + t.w, y2: t.y + t.h });
+  try { paintMap(ctx, map, holes, debris); } finally { setPaintArea(null); }
+  ctx.restore();
 }
 
 function paintMap(ctx: Ctx, map: MapDef, holes: Hole[] = [], debris: Debris = []): void {
@@ -174,6 +195,7 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Hole[] = [], debris: Debris = []
   // Generated maps: kitchens and bathrooms get tiles, other rooms their own boards;
   // banks, offices, warehouses and apartments have their own floors too (propart.ts).
   map.rooms?.forEach((r, i) => {
+    if (!rectInPaintArea(r, 20)) return; // off the tile being painted
     const style = floorStyle(map, r);
     if (style) drawFloorStyle(ctx, style, r.x, r.y, r.w, r.h, 20 + i);
     else if (r.type === 'concrete' || r.type === 'warehouse' || r.type === 'storeroom') drawConcreteFloor(ctx, r.x, r.y, r.w, r.h, 60 + i);
@@ -196,12 +218,14 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Hole[] = [], debris: Debris = []
   }
 
   // Shadows first, so every block sits on top of every shadow.
-  for (const b of map.blocks) if (b.kind !== 'window') drawBlockShadow(ctx, b);
+  // Blocks off the tile being painted are skipped (each one's look only depends on its own id).
+  const blocks = map.blocks.filter((b) => rectInPaintArea(b, 140));
+  for (const b of blocks) if (b.kind !== 'window') drawBlockShadow(ctx, b);
   // Each block's look is seeded by where it was in the map as made (its id), so it doesn't change
   // when another block breaks and the list shifts.
   const plywood = map.plywood ?? [];
-  map.blocks.forEach((b, j) => {
-    const i = b.id ?? j;
+  blocks.forEach((b) => {
+    const i = b.id ?? map.blocks.indexOf(b);
     if (plywood.length && inPlywood(plywood, b)) { drawPlywoodBlock(ctx, b, i); return; }
     if (drawPropArt(ctx, b, i) || drawNamedBlock(ctx, b, i)) return;
     if (b.kind === 'window') drawWindow(ctx, b);
@@ -210,7 +234,7 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Hole[] = [], debris: Debris = []
     else drawWall(ctx, b, i);
   });
   // Trees last: their leaves hang over everything around them.
-  map.blocks.forEach((b, j) => { const i = b.id ?? j; if (b.name === 'tree') drawTree(ctx, b, i); else if (b.name === 'palm') drawPalm(ctx, b, i); });
+  blocks.forEach((b) => { const i = b.id ?? map.blocks.indexOf(b); if (b.name === 'tree') drawTree(ctx, b, i); else if (b.name === 'palm') drawPalm(ctx, b, i); });
   for (const l of map.labels ?? []) drawGroundLabel(ctx, l);
   for (const s of map.signs ?? []) drawSign(ctx, s);
 }
@@ -459,8 +483,9 @@ function grassTufts(ctx: Ctx, x: number, y: number, w: number, h: number, seed: 
     ctx.strokeStyle = color;
     ctx.beginPath();
     for (let i = 0; i < n / 2; i++) {
-      const gx = x + r() * w, gy = y + r() * h;
-      ctx.moveTo(gx, gy); ctx.lineTo(gx + (r() - 0.5) * 3, gy - 2 - r() * 3);
+      const gx = x + r() * w, gy = y + r() * h, dx = (r() - 0.5) * 3, dy = 2 + r() * 3;
+      if (!inPaintArea(gx, gy, 6)) continue; // off the tile being painted
+      ctx.moveTo(gx, gy); ctx.lineTo(gx + dx, gy - dy);
     }
     ctx.stroke();
   }

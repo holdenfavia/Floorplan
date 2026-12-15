@@ -644,10 +644,25 @@ export class Game {
 
   /** Walls, crates and doors (shut, or the swung slab of an open one): block vision and bullets. */
   sightBlockers(): Rect[] {
+    // Asked for many times a tick (every line of sight check), so the list is kept until a wall or door changes.
+    const c = this.sightCache;
+    if (c && c.map === this.map && c.version === this.mapVersion && c.count === this.map.blocks.length && c.doors === this.doors
+      && this.doors.every((d, i) => d.angle === c.angles[i] && d.broken === c.broken[i])) return c.list;
     const out: Rect[] = this.map.blocks.filter((b) => blocksSight(b.kind));
     for (const d of this.doors) if (!d.broken) out.push(doorShape(d));
+    this.sightCache = {
+      map: this.map, version: this.mapVersion, count: this.map.blocks.length, doors: this.doors,
+      angles: this.doors.map((d) => d.angle), broken: this.doors.map((d) => d.broken), list: out,
+    };
+    this.sightStamp++;
     return out;
   }
+  private sightCache: { map: MapDef; version: number; count: number; doors: Door[]; angles: number[]; broken: boolean[]; list: Rect[] } | null = null;
+  /** Goes up every time the list of things that block sight is rebuilt (for caches that depend on it). */
+  private sightStamp = 0;
+  /** Flashlight beam outlines worked out this tick, so many viewers can share them. */
+  private beamCache = new Map<string, { x: number; y: number }[]>();
+  private beamCacheKey = '';
 
   /** Everything above plus low cover: blocks movement. */
   moveBlockers(): Rect[] {
@@ -775,7 +790,8 @@ export class Game {
   beamSeenBy(e: Player, q: Player): boolean {
     if (!q.alive || !q.light || q.bot === 'target') return false;
     if (Math.hypot(e.x - q.x, e.y - q.y) > this.visionRange(e) + NIGHT.beamRange) return false;
-    const pts = this.beamPolygon(q), blockers = this.sightBlockers(), smokes = this.smokes();
+    const pts = this.beamPolygon(q), smokes = this.smokes();
+    const blockers = nearRects(this.sightBlockers(), e.x, e.y, this.visionRange(e) + 2);
     for (let i = 1; i < pts.length; i += 3) {
       for (const t of [0.3, 0.65, 0.97]) {
         if (this.canSeePoint(e, q.x + (pts[i].x - q.x) * t, q.y + (pts[i].y - q.y) * t, blockers, smokes)) return true;
@@ -786,7 +802,14 @@ export class Game {
 
   /** The outline of q's flashlight beam: a fan of rays stopped by walls, doors and smoke. For drawing. */
   beamPolygon(q: Beam): { x: number; y: number }[] {
-    const blockers = this.sightBlockers(), smokes = this.smokes();
+    const all = this.sightBlockers(), smokes = this.smokes();
+    // The same beam is asked for by every viewer in a tick: work it out once.
+    const stamp = `${this.time}:${this.sightStamp}:${smokes.length}`;
+    if (stamp !== this.beamCacheKey) { this.beamCache.clear(); this.beamCacheKey = stamp; }
+    const key = `${q.x},${q.y},${q.aim}`;
+    const cached = this.beamCache.get(key);
+    if (cached) return cached;
+    const blockers = nearRects(all, q.x, q.y, NIGHT.beamRange + 2);
     const half = deg(NIGHT.beamHalfDeg), steps = 36;
     const pts = [{ x: q.x, y: q.y }];
     for (let i = 0; i <= steps; i++) {
@@ -794,6 +817,7 @@ export class Game {
       const d = this.sightDistance(q.x, q.y, a, NIGHT.beamRange, blockers, smokes);
       pts.push({ x: q.x + Math.cos(a) * d, y: q.y + Math.sin(a) * d });
     }
+    this.beamCache.set(key, pts);
     return pts;
   }
 
@@ -814,9 +838,10 @@ export class Game {
    *  Besides evenly spaced rays, it aims a pair of rays just past every wall corner, smoke edge and cone kink,
    *  so shadow edges sit exactly where they should and slide smoothly as you move instead of jumping between rays. */
   visionPolygon(p: Player): { x: number; y: number }[] {
-    const blockers = this.sightBlockers();
     const smokes = this.smokes();
     const reach = this.visionRange(p);
+    // No ray goes further than `reach`, so walls further away than that can be left out.
+    const blockers = nearRects(this.sightBlockers(), p.x, p.y, reach + 5);
     const front = Math.min(TAU, this.fov(p) + Math.PI), start = p.aim - front / 2;
     // Every angle as an offset from `start`, 0..TAU, so they sort around the circle.
     const offsets: number[] = [];
@@ -1874,7 +1899,8 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     mode: game.mode,
     objective: objectiveFor(game, viewer, eyes),
     kills: game.kills,
-    players,
+    // You get your own record whole (your screen predicts you from it); everyone else's is trimmed.
+    players: players.map((p) => (p.id === viewerId ? p : slimPlayer(p))),
     tracers,
     thrown,
     blasts: game.blasts,
@@ -1888,6 +1914,20 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
   };
 }
 
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+/** Another player as sent to your browser: numbers rounded, and without what only matters on the
+ *  server (what they picked for their next spawn, money spent, guns kept), so each update is smaller. */
+function slimPlayer(p: Player): Player {
+  const { nextLoadout: _l, nextAttach: _a, nextGear: _g, nextRoles: _r, owned: _o, spent: _s, cushion: _c, ...rest } = p;
+  return {
+    ...rest, x: r2(p.x), y: r2(p.y), vx: r2(p.vx), vy: r2(p.vy), aim: r3(p.aim), aimDistance: Math.round(p.aimDistance),
+    instability: r3(p.instability), recoil: r3(p.recoil), reloadLeft: r3(p.reloadLeft), equipLeft: r3(p.equipLeft),
+    cooldown: r3(p.cooldown), hitFlash: r3(p.hitFlash), throwLeft: r3(p.throwLeft), blind: r3(p.blind),
+    actionLeft: r3(p.actionLeft), meleeLeft: r3(p.meleeLeft),
+  } as Player;
+}
+
 /** The objective as `viewer` may know it: an escorted hostage is only shown to defenders who can see them. */
 function objectiveFor(game: Game, viewer: Player | undefined, eyes: Player[] | null): Objective {
   const o = game.objective;
@@ -1895,6 +1935,15 @@ function objectiveFor(game: Game, viewer: Player | undefined, eyes: Player[] | n
   if (!h || !viewer || !eyes || viewer.team === o.attackers || h.escort < 0) return o;
   const seen = eyes.some((e) => game.canSeePoint(e, h.x, h.y));
   return seen ? o : { ...o, hostage: { ...h, x: 0, y: 0, seen: false } };
+}
+
+/** The rectangles that come within `r` of (x, y). Rays from (x, y) no longer than r can only hit these. */
+function nearRects(rects: Rect[], x: number, y: number, r: number): Rect[] {
+  const r2 = r * r;
+  return rects.filter((b) => {
+    const dx = x - clamp(x, b.x, b.x + b.w), dy = y - clamp(y, b.y, b.y + b.h);
+    return dx * dx + dy * dy <= r2;
+  });
 }
 
 const overlapsRect = (p: Rect, q: Rect) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;

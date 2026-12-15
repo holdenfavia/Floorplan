@@ -1,4 +1,5 @@
 import type { Block, MapDef, Room } from '../sim/map';
+import { inPaintArea, paintArea } from './paintarea';
 
 /**
  * Art for the bank, office, warehouse and apartment maps: their floors (marble, carpet, vault plate,
@@ -20,13 +21,25 @@ function rng(seed: number) {
 
 /** Tiny specks of light and dark, for texture. */
 function speckle(ctx: Ctx, x: number, y: number, w: number, h: number, density: number, seed: number, light = 'rgba(255,255,255,0.06)', dark = 'rgba(0,0,0,0.08)') {
-  const r = rng(seed);
-  const n = Math.floor((w * h) / density);
-  for (let i = 0; i < n; i++) {
-    ctx.fillStyle = r() < 0.5 ? light : dark;
-    ctx.fillRect(x + r() * w, y + r() * h, 1 + r() * 1.5, 1 + r() * 1.5);
+  // Scattered in blocks of SPECKLE_CELL units, each with its own seed, so painting one tile of a big
+  // map only works through the blocks on that tile instead of the specks for the whole map.
+  const C = SPECKLE_CELL;
+  const a = paintArea;
+  const cx0 = a ? Math.max(0, Math.floor((a.x1 - 4 - x) / C)) : 0, cx1 = a ? Math.min(Math.ceil(w / C), Math.ceil((a.x2 + 4 - x) / C)) : Math.ceil(w / C);
+  const cy0 = a ? Math.max(0, Math.floor((a.y1 - 4 - y) / C)) : 0, cy1 = a ? Math.min(Math.ceil(h / C), Math.ceil((a.y2 + 4 - y) / C)) : Math.ceil(h / C);
+  for (let cy = cy0; cy < cy1; cy++) {
+    for (let cx = cx0; cx < cx1; cx++) {
+      const bx = x + cx * C, by = y + cy * C, bw = Math.min(C, x + w - bx), bh = Math.min(C, y + h - by);
+      const r = rng(seed * 7919 + cy * 1013 + cx * 31 + 1);
+      const n = Math.floor((bw * bh) / density + r()); // the fraction left over rounds up some of the time
+      for (let i = 0; i < n; i++) {
+        ctx.fillStyle = r() < 0.5 ? light : dark;
+        ctx.fillRect(bx + r() * bw, by + r() * bh, 1 + r() * 1.5, 1 + r() * 1.5);
+      }
+    }
   }
 }
+const SPECKLE_CELL = 256;
 
 function skirting(ctx: Ctx, x: number, y: number, w: number, h: number, a = 0.3) {
   ctx.strokeStyle = `rgba(0,0,0,${a})`;
@@ -278,7 +291,11 @@ function rug(ctx: Ctx, x: number, y: number, w: number, h: number, seed: number)
 function blobs(ctx: Ctx, x: number, y: number, w: number, h: number, n: number, color: string, maxR: number, seed: number) {
   const r = rng(seed);
   ctx.fillStyle = color;
-  for (let i = 0; i < n; i++) { ctx.beginPath(); ctx.arc(x + r() * w, y + r() * h, maxR * (0.3 + r() * 0.7), 0, Math.PI * 2); ctx.fill(); }
+  for (let i = 0; i < n; i++) {
+    const bx = x + r() * w, by = y + r() * h, br = maxR * (0.3 + r() * 0.7);
+    if (!inPaintArea(bx, by, br)) continue;
+    ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+  }
 }
 
 /** Mud brick seen from above: courses of bricks, dusty speckle, a bevel. */
