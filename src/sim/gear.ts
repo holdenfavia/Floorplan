@@ -28,7 +28,7 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'punch', name: 'Window punch', slot: 'gadget', count: 1, unlimited: true, role: 'attack', blurb: 'Never runs out. Stand next to a window and punch the glass out. Then you can climb through the gap, but the broken glass cuts you a little each time.' },
   { id: 'sensor', name: 'Motion sensor', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. Every 1.5s its zone flashes red if an enemy is inside (not where), and they see the flash too. Enemies can shoot it.' },
   { id: 'decoy', name: 'Decoy', slot: 'gadget', count: 2, role: 'attack', blurb: 'Throw it down. It fakes bursts of gunfire for 8s so enemies look the wrong way.' },
-  { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 4, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s, look at it to see a narrow slice of the other side, in the direction you aim.' },
+  { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 4, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s, look at it to see a narrow, fixed slice straight through to the other side.' },
   { id: 'barricade', name: 'Barricade', slot: 'gadget', count: 4, role: 'defend', blurb: 'Board up a door (stand next to one). Nobody can open it; only a breaching charge gets through.' },
   { id: 'alarm', name: 'Trip alarm', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. When an enemy walks past it, it marks them for your team for 3s. Enemies can shoot it.' },
 ];
@@ -91,9 +91,9 @@ export const BREACH = { fuse: 2.5, radius: 140, maxDamage: 70, stun: 1.6, plantT
 export const SHAPED = { fuse: 3, radius: 160, maxDamage: 80, stun: 1.8, plantTime: 1.0 };
 export const SENSOR = { armTime: 1, radius: 260, scanEvery: 1.5, pingTime: 1.2, duration: 60, hitRadius: 8 };
 export const DECOY = { armTime: 0.6, duration: 8, hitRadius: 8 };
-/** Door camera: no marks. While you aim at it (lookHalfDeg, within lookRange) you see a narrow cone
- *  (viewHalfDeg wide each side, out to range) from the camera, pointing the way you aim, turned at most turnDeg off straight in. */
-export const DOORCAM = { plantTime: 0.5, armTime: 0.4, duration: 8, range: 520, lookRange: 420, lookHalfDeg: 18, viewHalfDeg: 11, turnDeg: 65 };
+/** Door camera: no marks. While you aim at it (lookHalfDeg, within lookRange) you see a narrow fixed cone
+ *  (viewHalfDeg wide each side, out to range) from the camera, pointing straight into the room. */
+export const DOORCAM = { plantTime: 0.5, armTime: 0.4, duration: 8, range: 520, lookRange: 420, lookHalfDeg: 18, viewHalfDeg: 11 };
 export const BARRICADE = { plantTime: 1.0 };
 /** Window punch: reach = how close (from your edge) the glass must be; cut = damage from climbing through broken glass. */
 export const PUNCH = { reach: 24, busyTime: 0.5, cut: 8 };

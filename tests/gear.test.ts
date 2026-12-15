@@ -114,13 +114,13 @@ const throwInput = (p: any, which: 'grenadePressed' | 'gadgetPressed' | 'gadget2
   ok(r[0] === 'decoy' && r[2] === 'alarm' && r[1] !== 'decoy' && r[3] !== 'alarm', `old role saves upgrade to two per side (${r})`);
 }
 
-// Door camera: no marks; you see through it only while you aim at it, in a narrow cone the way you aim.
+// Door camera: no marks; you see through it only while you aim at it, in a narrow fixed cone straight in.
 {
   const g = new Game();
   const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['flash', 'doorcam', 'decoy'])!;
   const b = g.addPlayer('B', 2, 1, ['carbine', 'pistol'], ['flash', 'decoy', 'alarm'])!;
   // The test map's middle door: vertical at x 792-808, y 460-540. A west of it, B east and a bit north.
-  place(a, 760, 500, 0); place(b, 1000, 455, Math.PI);
+  place(a, 760, 500, 0); place(b, 1000, 480, Math.PI);
   run(g, 0.02, throwInput(a, 'gadgetPressed', 100));
   run(g, 1);
   const cam = g.thrown.find((t) => t.kind === 'doorcam' && t.active)!;
@@ -131,8 +131,12 @@ const throwInput = (p: any, which: 'grenadePressed' | 'gadgetPressed' | 'gadget2
   ok(g.activeCam(a) === cam, 'aiming at it looks through it');
   ok(g.canSee(a, b), 'sees the enemy in the cone through the shut door');
   ok(snapshotFor(g, a.id).players.some((p) => p.id === b.id), 'the server sends that enemy');
-  a.aim = Math.atan2(cam.y - a.y, cam.x - a.x) + 0.2; // still on the camera, but the cone swings away from B
-  ok(g.activeCam(a) === cam && !g.canSee(a, b), 'the cone only covers where you aim');
+  a.aim = Math.atan2(cam.y - a.y, cam.x - a.x) + 0.25; // still on the camera, aimed off to one side
+  ok(g.activeCam(a) === cam && g.canSee(a, b), 'the cone stays fixed: aiming to the side does not swing it');
+  a.aim = Math.atan2(cam.y - a.y, cam.x - a.x);
+  b.y = 380; // off to the side of the cone
+  ok(g.activeCam(a) === cam && !g.canSee(a, b), 'enemies off to the side of the slice stay hidden');
+  b.y = 480;
   a.aim = Math.PI / 2; // looking away
   ok(g.activeCam(a) === null && !g.canSee(a, b), 'look away and the view is gone');
   ok(g.activeCam(b) === null, 'enemies cannot use it');

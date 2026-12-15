@@ -766,20 +766,14 @@ export class Game {
     return best;
   }
 
-  /** Which way camera t looks for p: the way p aims, but never more than turnDeg off straight into the room. */
-  camAim(p: Player, t: Thrown): number {
-    const turn = deg(DOORCAM.turnDeg);
-    return t.dir + clamp(angleDiff(t.dir, p.aim), -turn, turn);
-  }
-
-  /** Can p see (x, y) through the door camera they're looking at? A narrow cone from the camera, the way they aim. */
+  /** Can p see (x, y) through the door camera they're looking at? A narrow, fixed cone straight out from the camera. */
   seesThroughCam(p: Player, x: number, y: number, smokes = this.smokes()): boolean {
     const t = this.activeCam(p);
     if (!t) return false;
     const dist = Math.hypot(x - t.x, y - t.y);
     if (dist > DOORCAM.range) return false;
     const a = Math.atan2(y - t.y, x - t.x);
-    if (dist > 2 && Math.abs(angleDiff(this.camAim(p, t), a)) > deg(DOORCAM.viewHalfDeg)) return false;
+    if (dist > 2 && Math.abs(angleDiff(t.dir, a)) > deg(DOORCAM.viewHalfDeg)) return false;
     // All walls: callers may pass a list trimmed to around the player, not the camera.
     return this.sightDistance(t.x, t.y, a, dist, this.sightBlockers(), smokes) >= dist - 0.01;
   }
@@ -789,7 +783,7 @@ export class Game {
     const t = this.activeCam(p);
     if (!t) return null;
     const blockers = nearRects(this.sightBlockers(), t.x, t.y, DOORCAM.range + 5), smokes = this.smokes();
-    const aim = this.camAim(p, t), half = deg(DOORCAM.viewHalfDeg), steps = 24;
+    const aim = t.dir, half = deg(DOORCAM.viewHalfDeg), steps = 24;
     const pts = [{ x: t.x, y: t.y }];
     for (let i = 0; i <= steps; i++) {
       const a = aim - half + (2 * half * i) / steps;
