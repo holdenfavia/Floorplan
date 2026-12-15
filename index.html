@@ -85,56 +85,78 @@
       </main>
     </div>
 
-    <!-- Lobby: shows the code, who's on which team, and lets the host start -->
-    <div id="lobby" class="screen" hidden>
-      <h2 id="lobby-name">Lobby</h2>
-      <div class="segmented" id="lobby-privacy" role="group" aria-label="Who can find this lobby">
-        <button type="button" data-public="1">Public</button>
-        <button type="button" data-public="0">Private</button>
-      </div>
-      <p class="note" id="privacy-blurb"></p>
-      <p>Lobby code</p>
-      <div class="code" id="lobby-code">--</div>
-      <p id="invite">Friends enter this code on the menu.</p>
-      <p class="slot-label">Game mode</p>
-      <div class="modes" id="modes"></div>
-      <p id="mode-blurb"></p>
-      <p class="slot-label">Map</p>
-      <div class="modes" id="maps"></div>
-      <p id="map-blurb"></p>
-      <!-- Custom map: the host picks one of their saved maps or pastes a code -->
-      <div id="custom-map" class="custom-map" hidden>
-        <div class="row">
-          <select id="custom-saved" aria-label="Your saved maps"></select>
-          <button type="button" id="custom-use">Use map</button>
+    <!-- Lobby: the host picks mode, map (picture cards), size and time; teams and Start in the side bar -->
+    <div id="lobby" class="screen lobby-room" hidden>
+      <header class="lr-top">
+        <h2 id="lobby-name">Lobby</h2>
+        <div class="segmented" id="lobby-privacy" role="group" aria-label="Who can find this lobby">
+          <button type="button" data-public="1">Public</button>
+          <button type="button" data-public="0">Private</button>
         </div>
-        <div class="row">
-          <input id="custom-code" placeholder="or paste a map code (FP1-...)" autocomplete="off" aria-label="Map code" />
-          <button type="button" class="quiet" id="custom-paste">Use code</button>
+        <p class="note" id="privacy-blurb"></p>
+        <div class="lr-code">
+          <span class="lr-kicker">Code</span>
+          <b id="lobby-code">--</b>
+          <button type="button" class="quiet" id="copy-invite">Copy invite link</button>
         </div>
-      </div>
-      <button type="button" class="link" id="custom-save" hidden>Save this map to My maps</button>
-      <p class="slot-label">Map size</p>
-      <div class="modes" id="mapsizes"></div>
-      <p id="mapsize-blurb"></p>
-      <p class="slot-label">Time of day</p>
-      <div class="modes" id="times"></div>
-      <p id="time-blurb"></p>
-      <p class="slot-label">Players</p>
-      <div class="modes" id="sizes"></div>
-      <p id="size-blurb"></p>
-      <div class="teams">
-        <div class="team team-0"><h3>Blue</h3><ul id="team-0"></ul></div>
-        <div class="team team-1"><h3>Orange</h3><ul id="team-1"></ul></div>
-      </div>
-      <p class="kit" id="lobby-kit"></p>
-      <div class="row">
-        <button type="button" class="quiet" id="lobby-loadout">Loadout</button>
-        <button type="button" class="quiet" id="switch-team">Switch team</button>
-        <button type="button" id="start">Start match</button>
-        <button type="button" class="quiet" id="leave">Leave</button>
-      </div>
-      <p class="status" id="lobby-status"></p>
+      </header>
+      <main class="lr-main">
+        <section>
+          <p class="slot-label">Game mode</p>
+          <div class="lr-chips" id="modes"></div>
+          <p class="lr-blurb" id="mode-blurb"></p>
+        </section>
+        <section>
+          <p class="slot-label">Map</p>
+          <div class="lr-gallery" id="maps"></div>
+          <p class="lr-blurb" id="map-blurb"></p>
+          <!-- Custom map: the host picks one of their saved maps or pastes a code -->
+          <div id="custom-map" class="custom-map" hidden>
+            <div class="row">
+              <select id="custom-saved" aria-label="Your saved maps"></select>
+              <button type="button" id="custom-use">Use map</button>
+            </div>
+            <div class="row">
+              <input id="custom-code" placeholder="or paste a map code (FP1-...)" autocomplete="off" aria-label="Map code" />
+              <button type="button" class="quiet" id="custom-paste">Use code</button>
+            </div>
+          </div>
+          <button type="button" class="link" id="custom-save" hidden>Save this map to My maps</button>
+        </section>
+        <div class="lr-two">
+          <section>
+            <p class="slot-label">Map size</p>
+            <div class="lr-sizes" id="mapsizes"></div>
+            <p class="lr-blurb" id="mapsize-blurb"></p>
+          </section>
+          <section>
+            <p class="slot-label">Time of day</p>
+            <div class="lr-times" id="times"></div>
+            <p class="lr-blurb" id="time-blurb"></p>
+          </section>
+        </div>
+      </main>
+      <aside class="lr-side">
+        <div class="lr-players">
+          <p class="slot-label">Players</p>
+          <div class="segmented" id="sizes"></div>
+        </div>
+        <p class="lr-blurb" id="size-blurb"></p>
+        <div class="teams">
+          <div class="team team-0"><h3>Blue</h3><ul id="team-0"></ul></div>
+          <div class="team team-1"><h3>Orange</h3><ul id="team-1"></ul></div>
+        </div>
+        <p class="kit" id="lobby-kit"></p>
+      </aside>
+      <footer class="lr-actions">
+        <p class="status" id="lobby-status"></p>
+        <div class="lr-buttons">
+          <button type="button" class="quiet" id="lobby-loadout">Loadout</button>
+          <button type="button" class="quiet" id="switch-team">Switch team</button>
+          <button type="button" class="quiet" id="leave">Leave</button>
+          <button type="button" id="start">Start match</button>
+        </div>
+      </footer>
     </div>
 
     <!-- In a match: Esc opens this -->

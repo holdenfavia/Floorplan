@@ -25,6 +25,9 @@ import { audio, type Surface } from './audio';
 import { pointInRect } from '../sim/geometry';
 import { TouchControls } from './touch';
 import { MapEditor, savedMaps, saveSharedMap } from './editor';
+import { clearThumb, showThumb } from './mapthumbs';
+import type { LobbyInfo } from '../sim/protocol';
+import type { EnvId } from '../sim/map';
 import { ANY_FILTER, detailLabel, filterListings, hasRoom, mapLabel, statusLabel, type ListingFilter, type LobbyListing } from '../sim/lobbylist';
 
 /** Online client: joins the server, sends your input 60 times a second, and draws what the
@@ -56,7 +59,6 @@ const DISCONNECTED = 'Disconnected from the server.';
 
 const lobbyScreen = $<HTMLDivElement>('lobby');
 const lobbyCode = $<HTMLDivElement>('lobby-code');
-const invite = $<HTMLParagraphElement>('invite');
 const teamLists = [$<HTMLUListElement>('team-0'), $<HTMLUListElement>('team-1')];
 const switchButton = $<HTMLButtonElement>('switch-team');
 const startButton = $<HTMLButtonElement>('start');
@@ -85,12 +87,29 @@ const CUSTOM_BLURB = 'A map drawn in the Map editor. Pick one you saved, or past
 const customBox = $<HTMLDivElement>('custom-map');
 const customSaved = $<HTMLSelectElement>('custom-saved');
 const customCode = $<HTMLInputElement>('custom-code');
+/** A few words under each map card's name. */
+const MAP_SHORT: Record<string, string> = {
+  random: 'A new place every round', house: 'Yard, kitchen, bedrooms', bank: 'Tellers, offices, vault', office: 'Cubicles, glass rooms',
+  warehouse: 'Shelving, forklifts, catwalk', apartment: 'Hallway, lots of doors', compound: 'Walls, gates, courtyard', custom: 'Drawn in the Map editor',
+};
+const mapThumbs = new Map<string, HTMLCanvasElement>(); // map card id -> its picture
 for (const m of [{ id: 'random', name: 'Random', blurb: RANDOM_BLURB }, ...ENV_LIST, { id: 'custom', name: 'Custom', blurb: CUSTOM_BLURB }]) {
   const b = document.createElement('button');
   b.type = 'button';
-  b.textContent = m.name;
+  b.className = 'lr-map';
   b.dataset.id = m.id;
   b.title = m.blurb;
+  const pic = document.createElement('span');
+  pic.className = 'lr-pic' + (m.id === 'random' || m.id === 'custom' ? ' plain' : '');
+  pic.dataset.mark = m.id === 'random' ? '?' : m.id === 'custom' ? '✎' : '';
+  const canvas = document.createElement('canvas');
+  pic.append(canvas);
+  if (m.id !== 'random') mapThumbs.set(m.id, canvas);
+  const name = document.createElement('b');
+  name.textContent = m.name;
+  const short = document.createElement('small');
+  short.textContent = MAP_SHORT[m.id] ?? '';
+  b.append(pic, name, short);
   if (m.id === 'custom') b.addEventListener('click', () => { fillCustomSaved(); customBox.hidden = !customBox.hidden; });
   else b.addEventListener('click', () => { customBox.hidden = true; conn?.send({ t: 'map', pick: m.id as 'random' }); });
   mapButtons.append(b);
@@ -134,7 +153,10 @@ const mapSizeBlurb = $<HTMLParagraphElement>('mapsize-blurb');
 for (const s of SIZE_LIST) {
   const b = document.createElement('button');
   b.type = 'button';
-  b.textContent = s.name;
+  const icon = document.createElement('i'); // a little building that grows with the size
+  icon.style.width = `${Math.round(22 * s.scale.len)}px`;
+  icon.style.height = `${Math.round(18 * s.scale.depth)}px`;
+  b.append(icon, s.name);
   b.dataset.id = s.id;
   b.title = s.blurb;
   b.addEventListener('click', () => conn?.send({ t: 'mapsize', size: s.id }));
@@ -146,7 +168,10 @@ const timeBlurb = $<HTMLParagraphElement>('time-blurb');
 for (const t of TIME_LIST) {
   const b = document.createElement('button');
   b.type = 'button';
-  b.textContent = t.name;
+  const icon = document.createElement('span');
+  icon.className = 'lr-icon';
+  icon.textContent = t.id === 'day' ? '☀' : t.id === 'night' ? '☾' : '◐';
+  b.append(icon, t.name);
   b.dataset.id = t.id;
   b.title = t.blurb;
   b.addEventListener('click', () => conn?.send({ t: 'time', pick: t.id }));
@@ -394,6 +419,34 @@ showNewPrivacy();
 const lobbyPrivacy = [...document.querySelectorAll<HTMLButtonElement>('#lobby-privacy button')];
 for (const b of lobbyPrivacy) b.addEventListener('click', () => conn?.send({ t: 'privacy', public: b.dataset.public === '1' }));
 
+// --- Lobby screen extras: map pictures and the invite link ------------------------------
+
+/** Each map card shows an example of that kind of map at the lobby's size (the custom card: the picked map). */
+function showMapThumbs(lobby: LobbyInfo): void {
+  mapButtons.classList.toggle('night', lobby.timePick === 'night');
+  for (const [id, canvas] of mapThumbs) {
+    if (id === 'custom') {
+      if (lobby.custom) showThumb(canvas, { code: lobby.custom.code }); else clearThumb(canvas);
+      canvas.parentElement!.classList.toggle('plain', !lobby.custom);
+    } else showThumb(canvas, { env: id as EnvId, size: lobby.mapSize });
+  }
+}
+window.addEventListener('resize', () => { if (conn?.lobby && !lobbyScreen.hidden) showMapThumbs(conn.lobby); });
+
+const copyInvite = $<HTMLButtonElement>('copy-invite');
+copyInvite.addEventListener('click', async () => {
+  const code = conn?.lobby?.code;
+  if (!code) return;
+  const link = `${location.origin}/?code=${code}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    copyInvite.textContent = 'Link copied';
+  } catch {
+    lobbyStatus.textContent = `Send friends this link: ${link}`; // no clipboard (e.g. not https)
+  }
+  setTimeout(() => { copyInvite.textContent = 'Copy invite link'; }, 2000);
+});
+
 // --- Screens -------------------------------------------------------------------------
 
 type Screen = 'menu' | 'lobby' | 'game';
@@ -490,8 +543,7 @@ function wire(c: Connection): void {
     }
     $('privacy-blurb').textContent = (lobby.public ? 'Public: anyone can find it in Open lobbies.' : 'Private: only people with the code can join.') + (lobby.host === lobby.you ? '' : '  (the host picks)');
     $<HTMLSpanElement>('pause-code').textContent = lobby.code;
-    const link = `${location.origin}/?code=${lobby.code}`;
-    invite.replaceChildren('Friends type this code on the menu, or send them this link:', document.createElement('br'), link);
+    showMapThumbs(lobby);
     const iAmHost = lobby.host === lobby.you;
     const me = lobby.members.find((m) => m.id === lobby.you);
     const mode = MODES[lobby.mode];
@@ -557,7 +609,8 @@ function wire(c: Connection): void {
         li.textContent = m.name + (m.id === lobby.host ? '  (host)' : '') + (m.id === lobby.you ? '  (you)' : '');
         const guns = document.createElement('span');
         guns.className = 'member-guns';
-        guns.textContent = kitLabel(m.loadout, m.gear);
+        guns.textContent = kitLabel(m.loadout); // guns only: keeps the side bar short
+        guns.title = kitLabel(m.loadout, m.gear);
         li.append(guns);
         list.append(li);
       }
