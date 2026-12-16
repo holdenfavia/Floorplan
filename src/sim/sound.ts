@@ -40,6 +40,7 @@ export interface SoundEvent {
   w?: string; // weapon id, for gun sounds
   q?: number; // loudness 0..1 where it varies (footsteps)
   sup?: 1; // a suppressed shot: quiet, and only heard close by
+  sil?: 1; // a crossbow or throwing knife: almost no sound at all, only heard right next to it
 }
 
 /** How far away (world units) each kind of sound can be heard by an enemy. A house is about 1000 across.
@@ -56,6 +57,9 @@ export const HEAR_RANGE: Record<SoundKind, number> = {
 /** Kinds your own browser plays the instant you act (it predicts your gun and feet), so the server's
  *  copy of your own ones is skipped. */
 export const PREDICTED_SOUNDS: ReadonlySet<SoundKind> = new Set<SoundKind>(['shot', 'dry', 'reload', 'magin', 'shell', 'pump', 'swap', 'step', 'knife']);
+
+/** Crossbow and throwing knives: enemies further than this from the shooter don't hear or see the shot. */
+export const SILENT_RANGE = 160;
 
 /** How far you walk between footsteps. */
 export const STRIDE = 44;

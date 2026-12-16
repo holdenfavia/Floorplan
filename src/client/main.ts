@@ -835,6 +835,8 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): v
   game.tracers.push(...s.tracers); // your own shots are swapped for your predicted ones later
   game.thrown.length = 0;
   game.thrown.push(...s.thrown);
+  game.knives.length = 0;
+  game.knives.push(...(s.knives ?? []));
   game.blasts.length = 0;
   game.blasts.push(...s.blasts);
   game.pings.length = 0;

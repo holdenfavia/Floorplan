@@ -16,6 +16,14 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 11, date: 'Dec 16', title: 'Riot shield, crossbow, throwing knives',
+    notes: [
+      { text: 'Riot shield: blocks bullets from the front. Pistol only, slow walk.', big: true },
+      { text: 'Crossbow: silent, no smoke puff, 1 hit kills, slow to reload.', big: true },
+      { text: 'Throwing knives (sidearm): silent, short range, walk over them to pick them up.', big: true },
+    ],
+  },
+  {
     id: 10, date: 'Dec 16', title: 'Six new maps',
     notes: [
       { text: 'Six new maps: embassy, cargo ship, subway, prison, mansion, cartel safe house.', big: true },

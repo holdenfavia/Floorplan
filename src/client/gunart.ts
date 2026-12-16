@@ -378,6 +378,34 @@ const GUNS: Record<WeaponId, (p: TopPen, m: number) => void> = {
     p.box(m - 2.4, m, 1.2, POLY, 0.4);                         // compensator
     p.holes(m - 1.8, m - 0.6, 0.6, 0.35, 0.9);
   },
+  // ---------------------------------------------------------------- new kit
+  shield: (p, m) => {
+    // The riot shield's pistol, fired one-handed around the shield's edge (the shield itself is drawn by art.ts).
+    p.box(9, m, 1.3, METAL, 0.5);
+    p.cuts(9.6, 11.4, 0.45, 1.3, 0.5, 0.25);
+    p.boxAt(13, 15.6, CY + 0.3, CY + 1.3, STEEL, 0.2);
+  },
+  crossbow: (p, m) => {
+    // Crossbow: skeleton stock, long rail with a bolt on it, wide limbs near the front with the string drawn back.
+    p.taper([[-4, 2.0], [-3, 2.4], [4, 2.0], [6, 1.2]], POLY);
+    p.box(5, m - 3, 1.4, METAL, 0.5);                           // rail
+    p.box(9, 14, 1.9, POLY, 0.6);                              // trigger housing
+    p.box(m - 7, m - 4, 2.2, METAL, 0.6);                      // riser
+    p.poly([[m - 6, CY - 1.4], [m - 4.5, CY - 9.5], [m - 6.5, CY - 10.5], [m - 8, CY - 1.4]], OLIVE); // limbs
+    p.poly([[m - 6, CY + 1.4], [m - 4.5, CY + 9.5], [m - 6.5, CY + 10.5], [m - 8, CY + 1.4]], OLIVE);
+    p.tube(12, m, 0.45, SILVER);                               // the bolt
+    p.detail((ctx) => {
+      ctx.strokeStyle = 'rgba(220,220,210,0.85)'; ctx.lineWidth = 0.35;   // string, drawn back to the latch
+      ctx.beginPath(); ctx.moveTo(m - 5.8, CY - 10); ctx.lineTo(12.5, CY); ctx.lineTo(m - 5.8, CY + 10); ctx.stroke();
+      ctx.fillStyle = '#c94a3a'; ctx.fillRect(12, CY - 0.8, 1.4, 1.6);    // fletching
+    });
+  },
+  knives: (p, m) => {
+    // A throwing knife held by its handle, blade forward.
+    p.box(9, 13, 1.0, '#2a2b2e', 0.5);                          // wrapped handle
+    p.taper([[13, 1.1], [m - 2, 1.0], [m, 0.15]], SILVER);       // blade
+    p.detail((ctx) => { ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(13.4, CY - 0.2, m - 15.5, 0.35); });
+  },
 };
 
 /** Draws `id` from above, pointing along +x, with its muzzle at x = `muzzle`. */
