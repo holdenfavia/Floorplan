@@ -1,7 +1,7 @@
 /** Grenades and gadgets: the two throwable slots in your loadout.
  *  Every number here is tuning. Change them to make a grenade stronger, longer or rarer. */
 
-export type GrenadeId = 'frag' | 'flash' | 'smoke';
+export type GrenadeId = 'frag' | 'flash' | 'smoke' | 'molotov';
 export type GadgetId = 'breach' | 'shaped' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm' | 'punch';
 export type GearId = GrenadeId | GadgetId;
 
@@ -22,6 +22,7 @@ export interface GearInfo {
 export const GEAR_LIST: GearInfo[] = [
   { id: 'frag', name: 'Frag grenade', slot: 'grenade', count: 2, blurb: 'Bounces, then explodes after 2.5s. Kills up close; walls stop the blast. Hurts teammates too.' },
   { id: 'flash', name: 'Flashbang', slot: 'grenade', count: 4, blurb: 'Pops after 1.5s. Anyone who can see it is blinded for up to 3s. Look away to shrug it off.' },
+  { id: 'molotov', name: 'Molotov', slot: 'grenade', count: 2, blurb: 'Smashes on the first wall it hits, or where it lands. Floods the floor with fire for 8s: anyone standing in it burns. Walls stop the flames. Burns wooden cover too.' },
   { id: 'smoke', name: 'Smoke grenade', slot: 'grenade', count: 4, blurb: 'A thick cloud for 14s. Nobody can see into, out of or through it. Bullets still go through.' },
   { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 2, role: 'attack', blurb: 'Stick it on a door or an inside wall (stand next to one). After 2.5s it blows the door off or a hole through the wall, and stuns whoever is behind it. Outside walls are too thick: that takes a shaped charge.' },
   { id: 'shaped', name: 'Shaped charge', slot: 'gadget', count: 1, role: 'attack', blurb: 'Only one. Stick it on any wall, even a building\'s outside wall (stand next to one). After 3s it cuts a walk-through hole and stuns whoever is behind it. Bank vaults and the compound\'s outer wall still hold.' },
@@ -87,6 +88,10 @@ export const THROW = {
 export const FRAG = { fuse: 2.5, radius: 175, killRadius: 50, maxDamage: 120 };
 export const FLASH = { fuse: 1.5, radius: 560, maxBlind: 3.2, lookingAwayBlind: 0.8, closeRange: 90 };
 export const SMOKE = { fuse: 1.2, radius: 115, growTime: 1.2, duration: 14, fadeTime: 1.5, seeInside: 45 };
+/** Molotov: breaks on a wall or when it stops (or after maxFlight). The fire pool grows to `radius` over growTime,
+ *  burns for `duration`, and hurts `dps` per second (a full health bar in about 3s) to anyone standing in it.
+ *  At night it lights up lightRadius around it. */
+export const MOLOTOV = { maxFlight: 1.6, radius: 100, growTime: 0.5, duration: 8, fadeTime: 1, dps: 35, woodDps: 30, lightRadius: 190 };
 export const BREACH = { fuse: 2.5, radius: 140, maxDamage: 70, stun: 1.6, plantTime: 0.6 };
 export const SHAPED = { fuse: 3, radius: 160, maxDamage: 80, stun: 1.8, plantTime: 1.0 };
 export const SENSOR = { armTime: 1, radius: 260, scanEvery: 1.5, pingTime: 1.2, duration: 60, hitRadius: 8 };

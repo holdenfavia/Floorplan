@@ -20,6 +20,7 @@ export type SoundKind =
   | 'bounce' // a thrown thing hit a wall
   | 'frag' | 'flash' | 'breach' | 'bomb' // explosions
   | 'smoke' // smoke grenade started hissing
+  | 'fire' // a molotov smashed and caught fire
   | 'gadget' // sensor / alarm / camera switched on
   | 'alarm' // an alarm tripped
   | 'impact' // a bullet hit a wall
@@ -48,7 +49,7 @@ export const HEAR_RANGE: Record<SoundKind, number> = {
   dry: 260, reload: 420, magin: 420, shell: 380, pump: 520, swap: 320,
   step: 560, knife: 320,
   dooropen: 650, doorclose: 650, doorshut: 750, kick: 1600, barricade: 800, plant: 500,
-  throw: 420, bounce: 650, smoke: 700, gadget: 300, alarm: 1200,
+  throw: 420, bounce: 650, smoke: 700, fire: 900, gadget: 300, alarm: 1200,
   impact: 900, hit: 900, death: 900, splinter: 900, glass: 900,
 };
 

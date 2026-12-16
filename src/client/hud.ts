@@ -154,6 +154,15 @@ export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: numb
     ctx.rect(7, 2, 6, 3);
     ctx.fill();
     ctx.beginPath(); ctx.moveTo(13, 4); ctx.lineTo(18, 8); ctx.stroke(); // spoon
+  } else if (id === 'molotov') {
+    // A bottle with a rag and a flame.
+    ctx.rect(6, 9, 10, 11);
+    ctx.rect(9, 4, 4, 5);
+    ctx.fill();
+    ctx.fillStyle = cut;
+    ctx.fillRect(6, 13, 10, 3); // label
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(11, 4); ctx.quadraticCurveTo(7, 1, 11, -2); ctx.quadraticCurveTo(15, 1, 11, 4); ctx.fill(); // flame
   } else if (id === 'flash' || id === 'smoke') {
     ctx.rect(5, 4, 12, 16);
     ctx.rect(8, 1, 6, 3);
