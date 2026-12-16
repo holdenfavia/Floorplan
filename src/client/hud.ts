@@ -208,12 +208,6 @@ export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: numb
     ctx.rect(5, 1, 3, 19);
     ctx.rect(14, 1, 3, 19);
     ctx.fill();
-  } else if (id === 'claymore') {
-    // Curved box on scissor legs, seen from the front.
-    ctx.moveTo(2, 5); ctx.quadraticCurveTo(11, 9, 20, 5); ctx.lineTo(20, 14); ctx.quadraticCurveTo(11, 18, 2, 14); ctx.closePath();
-    ctx.fill();
-    ctx.beginPath(); ctx.moveTo(5, 15); ctx.lineTo(3, 21); ctx.moveTo(7, 15.5); ctx.lineTo(9, 21); ctx.moveTo(15, 15.5); ctx.lineTo(13, 21); ctx.moveTo(17, 15); ctx.lineTo(19, 21); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(8, 5.8); ctx.lineTo(8, 2); ctx.moveTo(14, 5.8); ctx.lineTo(14, 2); ctx.stroke(); // detonator wells
   } else if (id === 'alarm') {
     ctx.rect(6, 8, 10, 7);
     ctx.fill();
