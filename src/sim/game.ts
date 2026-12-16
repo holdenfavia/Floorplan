@@ -17,6 +17,7 @@ import {
   type ModeId, type ModeInfo,
 } from './modes';
 import type { KillEvent, Snapshot } from './protocol';
+import { allowedLoadout, applyRules, DEFAULT_RULES, friendlyFactor, type CustomRules } from './customrules';
 import type { MissionView } from './missionplan';
 import { NO_ATTACH, SUPPRESSED_RANGE, withAttach, type Attach } from './attachments';
 import { HEAR_RANGE, SILENT_SPEED, STRIDE, type SoundEvent, type SoundKind } from './sound';
@@ -83,12 +84,20 @@ export interface Player {
   escorting: boolean; // Hostage Rescue: the hostage is following you
   inGlass: boolean; // standing in a punched-out window (the broken glass cuts you once each time you climb in)
   bot?: BotKind; // training range enemies and targets; real players leave this out
+  filler?: boolean; // a bot the host added to a normal match (custom games): shown on the scoreboard
 }
 
 /** Training range: paper targets, guards (stand still), patrollers (walk a route), hunters (come after you). */
 export type BotKind = 'target' | 'guard' | 'patrol' | 'hunter';
 
 /** Training mode plugs into the match through this. Matches between players don't have one. */
+/** Drives bots in an ordinary match (the lobby's Bots setting), without turning it into training. */
+export interface BotDriver {
+  inputs(game: Game, dt: number): Map<number, InputState>;
+  shot(game: Game, shooter: Player): void;
+  hurt(game: Game, victim: Player, from: Player | null): void;
+}
+
 export interface Director {
   /** Inputs for the bots this tick (player id -> input). */
   inputs(game: Game, dt: number): Map<number, InputState>;
@@ -399,8 +408,19 @@ export class Game {
     this.setMap(map);
   }
 
+  /** House rules the host set in the lobby (custom games). The defaults change nothing. */
+  custom: CustomRules = DEFAULT_RULES;
+  /** Computer players added to a normal match by the host's Bots setting (see teambots.ts). */
+  botDriver: BotDriver | null = null;
+  private rulesCache: { mode: ModeId; custom: CustomRules; rules: ModeInfo } | null = null;
+
+  /** The mode's rules with the host's custom rules on top. */
   get rules(): ModeInfo {
-    return MODES[this.mode];
+    const c = this.rulesCache;
+    if (c && c.mode === this.mode && c.custom === this.custom) return c.rules;
+    const rules = applyRules(MODES[this.mode], this.custom);
+    this.rulesCache = { mode: this.mode, custom: this.custom, rules };
+    return rules;
   }
 
   /** Swaps in a different map. Doors go back to how the new map starts. */
@@ -604,6 +624,7 @@ export class Game {
       gear = [gear[0], atk ? p.nextRoles[0] : p.nextRoles[2], atk ? p.nextRoles[1] : p.nextRoles[3]];
     }
     let gearLeft = gear.map((g) => GEAR[g].count);
+    if (r.ownGuns) guns = allowedLoadout(guns as Loadout, this.custom.banned); // custom games: banned guns swapped out
     if (this.mode === 'gungame') guns = [GUN_GAME_ORDER[Math.min(p.level, GUN_GAME_ORDER.length - 1)]];
     if (this.mode === 'chamber') guns = [CHAMBER.gun];
     if (r.economy) {
@@ -611,7 +632,7 @@ export class Game {
       const cost = (id: WeaponId) => (p.owned.includes(id) ? 0 : PRICES[id]);
       const before = p.money;
       const bought: WeaponId[] = [];
-      const pistol = cost(guns[1]) <= p.money ? guns[1] : 'pistol';
+      const pistol = cost(guns[1]) <= p.money ? guns[1] : allowedLoadout(['carbine', 'pistol'], this.custom.banned)[1];
       p.money -= cost(pistol);
       if (cost(guns[0]) <= p.money) { p.money -= cost(guns[0]); bought.push(guns[0]); }
       bought.push(pistol);
@@ -727,7 +748,7 @@ export class Game {
   step(inputs: Map<number, InputState>, dt: number, hold?: ReadonlySet<number>): void {
     this.time += dt;
     this.history = this.history.filter((h) => h.time <= this.time && this.time - h.time <= LAG_COMP.maxRewind + 0.1);
-    const botInputs = this.director?.inputs(this, dt);
+    const botInputs = this.director?.inputs(this, dt) ?? this.botDriver?.inputs(this, dt);
     for (const p of this.players) {
       if (hold?.has(p.id)) continue;
       this.simulatePlayer(p, inputs.get(p.id) ?? botInputs?.get(p.id) ?? emptyInput(p.aim), dt);
@@ -1321,7 +1342,7 @@ export class Game {
     for (const [i, dmg] of this.doorHits) if (dmg >= DOOR_BLOW.minDamage) this.blowDoor(this.doors[i], p);
     p.instability = Math.min(p.instability + w.shotInstability * shells, 1);
     this.sound('shot', p.x + Math.cos(p.aim) * PLAYER.radius, p.y + Math.sin(p.aim) * PLAYER.radius, p.id, w.id, shells > 1 ? 1 : undefined, w.suppressed);
-    if (!this.predicting) this.director?.shot(this, p);
+    if (!this.predicting) { this.director?.shot(this, p); this.botDriver?.shot(this, p); }
     const kick = deg(w.recoilKickDeg) * shells;
     p.recoil = clamp(p.recoil + kick * (rand() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
   }
@@ -1336,8 +1357,10 @@ export class Game {
     let victim: Player | null = null;
     let coverHit = Infinity; // where the bullet hit low cover that someone crouched behind
     const lag = !this.predicting && !shooter.bot && this.viewTime >= 0;
+    const noFriendlyFire = friendlyFactor(this.custom) === 0;
     for (const o of this.players) {
       if (o === shooter || o.id === shooter.id || !o.alive) continue;
+      if (noFriendlyFire && o.team === shooter.team) continue; // friendly fire off: bullets pass teammates by
       // Online: test the enemy where the shooter's screen showed them a moment ago (see LAG_COMP).
       const at = (lag && this.rewound(o, this.viewTime)) || o;
       const t = rayCircle(shooter.x, shooter.y, dx, dy, at.x, at.y, PLAYER.radius);
@@ -1466,9 +1489,15 @@ export class Game {
   private damage(p: Player, amount: number, attacker: Player | null = null, weapon = '', from?: { x: number; y: number }): void {
     if (!p.alive) return; // e.g. several shotgun pellets hitting someone already down
     if (this.time < p.protectedUntil) return; // just respawned
+    // Custom games: friendly fire can be off or halved (your own grenade still hurts you).
+    if (attacker && attacker !== p && attacker.id !== p.id && attacker.team === p.team) {
+      amount *= friendlyFactor(this.custom);
+      if (amount <= 0) return;
+    }
     p.health -= amount;
     p.hitFlash = 0.12;
     this.director?.hurt(this, p, attacker);
+    this.botDriver?.hurt(this, p, attacker);
     if (p.health > 0) return;
     p.health = 0;
     p.alive = false;
@@ -2365,7 +2394,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     blasts: seen ? game.blasts.filter((b) => seen.blasts.has(b)) : game.blasts,
     sounds,
     pings: game.pings.filter((p) => p.team === team),
-    roster: game.players.filter((p) => !p.bot).map((p) => ({
+    roster: game.players.filter((p) => !p.bot || p.filler).map((p) => ({
       id: p.id, name: p.name, team: p.team, alive: p.alive, kills: p.kills, deaths: p.deaths, wins: p.wins, level: p.level, lives: p.lives,
       // Money is only shown for yourself and teammates.
       money: game.rules.economy && p.team === team ? p.money : -1,

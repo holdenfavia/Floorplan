@@ -362,6 +362,16 @@ export class LoadoutPicker {
     this.render();
   }
 
+  /** Custom games: guns the host banned (marked in the picker) and whether grenades and gadgets are on. */
+  setBanned(banned: readonly string[], gear: boolean): void {
+    if (banned.join() === this.banned.join() && gear === this.gearOn) return;
+    this.banned = [...banned];
+    this.gearOn = gear;
+    this.render();
+  }
+  private banned: string[] = [];
+  private gearOn = true;
+
   set(k: Kit): void {
     this.picks = toArray(k);
     this.attach = { ...k.attach };
@@ -460,6 +470,11 @@ export class LoadoutPicker {
     if (m.economy) notes.push(`${m.name}: you pay for this at the start of each round. Anything you can't afford is left out (the service pistol is free). Survivors keep their guns.`);
     if (m.roles) notes.push('Attackers and defenders get different gadgets. Pick two for each side.');
     if (m.economy) notes.push('Attachments are free.');
+    if (m.ownGuns && this.banned.length) {
+      const mine = [0, 1].map((i) => this.picks[i]).filter((id) => this.banned.includes(id));
+      notes.push(mine.length ? `This lobby bans the ${mine.map((id) => WEAPONS[id as WeaponId].name).join(' and ')}: you'll get an allowed gun instead.` : 'This lobby bans some guns (marked in the lists).');
+    }
+    if (m.gear && !this.gearOn) notes.push('This lobby turned grenades and gadgets off.');
     this.note.textContent = notes.join(' ');
     this.note.hidden = !notes.length;
     if (document.activeElement !== this.presetName) this.presetName.value = presets.list[presets.active].name;
@@ -615,7 +630,9 @@ export class LoadoutPicker {
       const p = this.price(c.id);
       if (p) name.append(p);
       b.append(artCanvas(c, c.gun ? 170 : 50, c.gun ? 58 : 44), name);
-      if (c.id === current.id) b.append(el('span', 'lo-badge', 'Equipped'));
+      const banned = !!c.gun && MODES[this.mode].ownGuns && this.banned.includes(c.id);
+      if (banned) { b.classList.add('banned'); b.append(el('span', 'lo-badge lo-banned', 'Banned here')); }
+      else if (c.id === current.id) b.append(el('span', 'lo-badge', 'Equipped'));
       else if (s.partner !== undefined && c.id === this.picks[s.partner]) b.append(el('span', 'lo-badge', `In ${SLOTS[s.partner].label.split(' · ')[0]}`));
       b.addEventListener('mouseenter', () => show(c));
       b.addEventListener('focus', () => show(c));

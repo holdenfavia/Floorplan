@@ -14,6 +14,7 @@ import type { Loadout } from './weapons';
 import type { LoadoutAttach } from './attachments';
 import type { LobbyListing } from './lobbylist';
 import type { ChatLine } from './chat';
+import type { CustomRules } from './customrules';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
 
@@ -27,6 +28,7 @@ export type ClientMessage =
   | { t: 'mission'; index: number } // host only, in a Missions lobby: which of today's three missions
   | { t: 'time'; pick: TimePick } // host only, in the lobby: day, night, or mixed
   | { t: 'mapsize'; size: MapSize } // host only, in the lobby: tiny, small, average, large or gigantic
+  | { t: 'rules'; rules: CustomRules } // host only, in the lobby: custom game rules (round time, friendly fire, guns, bots)
   | { t: 'privacy'; public: boolean } // host only: show the lobby in the lobby browser, or keep it code-only
   | { t: 'size'; unlimited: boolean } // host only, in the lobby: 2 vs 2 (default) or Unlimited players
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
@@ -56,6 +58,7 @@ export interface LobbyInfo {
   timePick: TimePick; // day, night, or mixed
   mapSize: MapSize; // how big the generated maps are
   unlimited: boolean; // false: 2 vs 2, true: the host switched the lobby to Unlimited players
+  rules: CustomRules; // custom game rules the host set (the defaults change nothing)
   mission?: { day: string; index: number }; // Missions mode: today's date (as the server sees it) and which mission
 }
 

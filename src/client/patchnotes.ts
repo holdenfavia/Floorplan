@@ -16,6 +16,13 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 11, date: 'Dec 16', title: 'Custom games',
+    notes: [
+      { text: 'Custom rules: round time, friendly fire, allowed guns and more.', big: true },
+      { text: 'Add bots to any match, so you can play when nobody else is on.', big: true },
+    ],
+  },
+  {
     id: 10, date: 'Dec 16', title: 'Six new maps',
     notes: [
       { text: 'Six new maps: embassy, cargo ship, subway, prison, mansion, cartel safe house.', big: true },

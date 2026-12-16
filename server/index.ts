@@ -35,6 +35,8 @@ import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons'
 import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
 import { cleanMode, DEFAULT_MODE, MODES, type ModeId } from '../src/sim/modes';
 import { CUSHION } from '../src/sim/tuning';
+import { cleanRules, DEFAULT_RULES, rulesSummary, type CustomRules } from '../src/sim/customrules';
+import { TeamBots } from '../src/sim/teambots';
 import { DEATH_LINGER, newSpectateState, updateSpectate, type SpectateState } from '../src/sim/spectate';
 import { KillcamRecorder, killcamFrame, newKillcamState, updateKillcam, type KillcamState } from '../src/sim/killcam';
 
@@ -90,6 +92,7 @@ interface Lobby {
   training: Training | null; // set for a solo training range "lobby" (nobody else can join it)
   recorder: KillcamRecorder; // the last few seconds of the match, for killcams
   mission: number; // Missions mode: which of today's three missions (0 easy, 1 normal, 2 hard)
+  rules: CustomRules; // custom game rules: round time, friendly fire, banned guns, bots...
 }
 
 const TRAINING_ACTIONS: TrainingAction[] = ['armory', 'house', 'newhouse', 'clear', 'mix', 'difficulty'];
@@ -180,6 +183,7 @@ function lobbyList(): LobbyListing[] {
     list.push({
       code: l.code, name: lobbyName(l.host.name), mode: l.mode, mapPick: l.mapPick, customName: l.custom?.name, missionName: l.mode === 'missions' ? missionFor(dayKey(), l.mission).name : undefined, mapSize: l.mapSize, timePick: l.timePick,
       players: l.members.length, cap: lobbyCap(l), playing: !!l.game, round: l.game?.round ?? 0,
+      rules: l.mode === 'missions' ? [] : rulesSummary(l.rules, MODES[l.mode]),
     });
   }
   return sortListings(list);
@@ -217,7 +221,7 @@ wss.on('connection', (ws) => {
       const code = freeCode();
       if (!code) { send(ws, { t: 'error', message: 'Every lobby code is in use right now. Try again in a minute.' }); return; }
       client.name = cleanName(msg.name);
-      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, unlimited: false, isPublic: msg.public !== false, listedRound: 0, mapPick: DEFAULT_PICK, lastEnv: null, timePick: DEFAULT_TIME, mapSize: DEFAULT_SIZE, custom: null, training: null, recorder: new KillcamRecorder(), mission: 0 };
+      const lobby: Lobby = { code, members: [], host: client, game: null, sentMap: null, mode: DEFAULT_MODE, unlimited: false, isPublic: msg.public !== false, listedRound: 0, mapPick: DEFAULT_PICK, lastEnv: null, timePick: DEFAULT_TIME, mapSize: DEFAULT_SIZE, custom: null, training: null, recorder: new KillcamRecorder(), mission: 0, rules: DEFAULT_RULES };
       if (typeof msg.mission === 'number') { lobby.mode = 'missions'; lobby.mission = cleanMission(msg.mission); }
       lobbies.set(code, lobby);
       addToLobby(client, lobby);
@@ -273,6 +277,9 @@ wss.on('connection', (ws) => {
       sendLobby(client.lobby);
     } else if (msg.t === 'mapsize' && client.lobby && client.lobby.host === client && !client.lobby.game) {
       client.lobby.mapSize = cleanSize(msg.size);
+      sendLobby(client.lobby);
+    } else if (msg.t === 'rules' && client.lobby && client.lobby.host === client && !client.lobby.game && !client.lobby.training) {
+      client.lobby.rules = cleanRules(msg.rules);
       sendLobby(client.lobby);
     } else if (msg.t === 'privacy' && client.lobby && client.lobby.host === client && !client.lobby.training) {
       client.lobby.isPublic = !!msg.public;
@@ -397,16 +404,19 @@ function sendLobby(lobby: Lobby): void {
   shareLobbies(); // something the lobby browser shows may have changed
   const members = lobby.members.map((m) => ({ id: m.memberId, name: m.name, team: m.team, loadout: m.loadout, gear: m.gear, roles: m.roles }));
   for (const m of lobby.members) {
-    send(m.ws, { t: 'lobby', code: lobby.code, name: lobbyName(lobby.host.name), public: lobby.isPublic, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode, mapPick: lobby.mapPick, timePick: lobby.timePick, mapSize: lobby.mapSize, custom: lobby.custom ? { name: lobby.custom.name, code: lobby.custom.code } : undefined, unlimited: lobby.unlimited, mission: { day: dayKey(), index: lobby.mission } });
+    send(m.ws, { t: 'lobby', code: lobby.code, name: lobbyName(lobby.host.name), public: lobby.isPublic, you: m.memberId, host: lobby.host.memberId, members, playing: !!lobby.game, mode: lobby.mode, mapPick: lobby.mapPick, timePick: lobby.timePick, mapSize: lobby.mapSize, custom: lobby.custom ? { name: lobby.custom.name, code: lobby.custom.code } : undefined, unlimited: lobby.unlimited, mission: { day: dayKey(), index: lobby.mission }, rules: lobby.rules });
   }
 }
 
 function startMatch(lobby: Lobby): void {
   if (lobby.mode === 'missions') { startMission(lobby); return; }
   const game = new Game(newMap(lobby), lobby.mode);
+  game.custom = lobby.rules;
   lobby.game = game;
   lobby.sentMap = game.baseMap;
   for (const m of lobby.members) joinGame(m, game);
+  // Custom games: the host's bots join the smaller team, one at a time.
+  if (lobby.rules.bots > 0 && !MODES[lobby.mode].coop) new TeamBots(game, lobby.rules.bots, lobby.rules.botLevel, lobby.rules.banned);
   game.resetMatch(); // everyone to their spawn, round 1
   if (lobby.mode === 'laststand') new LastStand(game); // co-op against bots: one map for the whole game
   else game.nextMap = () => newMap(lobby); // from round 2 on, every round gets a new map
@@ -451,7 +461,7 @@ function endMatch(lobby: Lobby): void {
 function startTraining(client: Client): void {
   const game = new Game();
   const training = new Training(game);
-  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE, unlimited: false, isPublic: false, listedRound: 0, mapPick: 'house', lastEnv: null, timePick: 'day', mapSize: DEFAULT_SIZE, custom: null, recorder: new KillcamRecorder(), mission: 0 };
+  const lobby: Lobby = { code: `training-${client.memberId}`, members: [client], host: client, game, sentMap: game.baseMap, training, mode: DEFAULT_MODE, unlimited: false, isPublic: false, listedRound: 0, mapPick: 'house', lastEnv: null, timePick: 'day', mapSize: DEFAULT_SIZE, custom: null, recorder: new KillcamRecorder(), mission: 0, rules: DEFAULT_RULES };
   lobbies.set(lobby.code, lobby);
   client.lobby = lobby;
   client.team = 0;
@@ -468,7 +478,8 @@ function startTraining(client: Client): void {
 
 function joinGame(client: Client, game: Game): void {
   const lobby = client.lobby!;
-  const perTeam = MODES[game.mode].coop ? lobbyCap(lobby) : teamCap(lobby);
+  // With bots in the match, a team can be "full" of bots: there's always room for a person.
+  const perTeam = MODES[game.mode].coop || game.botDriver ? UNLIMITED_CEILING : teamCap(lobby);
   const p = game.addPlayer(client.name, perTeam, client.team, client.loadout, client.gear, client.roles, client.attach)
     ?? game.addPlayer(client.name, perTeam, undefined, client.loadout, client.gear, client.roles, client.attach);
   if (!p) return;
