@@ -3,7 +3,7 @@ import type { WeaponId } from './weapons';
 
 /** Game modes. The host picks one in the lobby. Every number here is tuning. */
 
-export type ModeId = 'elimination' | 'snd' | 'bomb' | 'hostage' | 'gungame' | 'chamber' | 'laststand';
+export type ModeId = 'elimination' | 'snd' | 'bomb' | 'hostage' | 'gungame' | 'chamber' | 'laststand' | 'missions';
 
 export interface ModeInfo {
   id: ModeId;
@@ -50,6 +50,10 @@ export const MODE_LIST: ModeInfo[] = [
   {
     id: 'laststand', name: 'Last Stand', blurb: 'Co-op: everyone holds the house together against waves of bots. How long can you last?',
     goal: 'Survive the waves', rounds: false, respawn: false, roles: false, economy: false, gear: true, ownGuns: true, winScore: 0, roundTime: 0, coop: true,
+  },
+  {
+    id: 'missions', name: 'Missions', blurb: "Co-op: today's missions against bots. Rescue hostages, grab intel, defuse bombs, then get out. New missions every day.",
+    goal: 'Do the jobs, then get out', rounds: false, respawn: false, roles: false, economy: false, gear: true, ownGuns: true, winScore: 0, roundTime: 0, coop: true,
   },
 ];
 

@@ -30,9 +30,9 @@ function sizeCanvas(canvas: HTMLCanvasElement): boolean {
   return true;
 }
 
-/** Shows a kind of map (at a size), or a custom map from its share code, on a card's canvas. */
-export function showThumb(canvas: HTMLCanvasElement, what: { env: EnvId; size: MapSize } | { code: string }): void {
-  const key = 'code' in what ? `custom:${what.code}` : `${what.env}:${what.size}`;
+/** Shows a kind of map (at a size; a mission passes its own seed), or a custom map from its share code, on a card's canvas. */
+export function showThumb(canvas: HTMLCanvasElement, what: { env: EnvId; size: MapSize; seed?: number } | { code: string }): void {
+  const key = 'code' in what ? `custom:${what.code}` : `${what.env}:${what.size}:${what.seed ?? SEED}`;
   canvas.dataset.want = key;
   queue.push(() => {
     if (canvas.dataset.want !== key || !sizeCanvas(canvas)) return;
@@ -42,7 +42,7 @@ export function showThumb(canvas: HTMLCanvasElement, what: { env: EnvId; size: M
         const made = mapFromCode(what.code);
         if (typeof made === 'string') return;
         map = made.map;
-      } else map = generateMap(what.env, SEED, what.size);
+      } else map = generateMap(what.env, what.seed ?? SEED, what.size);
       cache.set(key, map);
     }
     drawMapPreview(canvas, map);

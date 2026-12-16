@@ -170,32 +170,8 @@ export class Training implements Director {
     return posts;
   }
 
-  /** A spot off to the side of the door, tucked into a corner or against furniture, that still sees
-   *  just inside the door. Someone walking in has to turn to find the bot (a "corner hold"). */
   private cornerSpot(room: Room, door: Rect, blockers: Rect[]): Point | null {
-    const sight = this.game.map.blocks.filter((b) => blocksSight(b.kind));
-    const dc = { x: door.x + door.w / 2, y: door.y + door.h / 2 };
-    // Which way is "into the room" from the door: across the door's thin side, towards the room's middle.
-    const across = door.w < door.h ? { x: Math.sign(room.x + room.w / 2 - dc.x) || 1, y: 0 } : { x: 0, y: Math.sign(room.y + room.h / 2 - dc.y) || 1 };
-    const entry = { x: dc.x + across.x * 34, y: dc.y + across.y * 34 };
-    let best: Point | null = null, bestScore = Infinity;
-    for (let y = room.y + 24; y <= room.y + room.h - 24; y += 12) {
-      for (let x = room.x + 24; x <= room.x + room.w - 24; x += 12) {
-        const p = { x, y };
-        if (!free(p, blockers)) continue;
-        const vx = x - dc.x, vy = y - dc.y, dist = Math.hypot(vx, vy);
-        if (dist < 90 || dist > 420) continue;
-        const d = Math.hypot(entry.x - x, entry.y - y);
-        if (castRay(x, y, Math.atan2(entry.y - y, entry.x - x), d, sight) < d - 1) continue; // must see the doorway
-        // Angle away from straight in through the door: about 65 degrees is a good corner hold.
-        const angle = Math.acos(clamp((vx * across.x + vy * across.y) / dist, -1, 1));
-        // Snug against a wall or a piece of furniture is better than standing in the open.
-        const snug = blockers.some((b) => pointInRect(x, y, b, PLAYER.radius + 22));
-        const score = Math.abs(angle - 1.13) * 200 + (snug ? 0 : 60) + Math.abs(dist - 200) * 0.15 + Math.random() * 30;
-        if (score < bestScore) { bestScore = score; best = p; }
-      }
-    }
-    return best;
+    return cornerSpot(this.game.map, room, door, blockers);
   }
 
   private freeSpot(room: Room, blockers: Rect[]): Point | null {
@@ -329,6 +305,34 @@ export class Training implements Director {
 // --- Small helpers -------------------------------------------------------------------
 
 
+
+/** A spot off to the side of the door, tucked into a corner or against furniture, that still sees
+ *  just inside the door. Someone walking in has to turn to find the bot (a "corner hold"). */
+export function cornerSpot(map: MapDef, room: Room, door: Rect, blockers: Rect[]): Point | null {
+  const sight = map.blocks.filter((b) => blocksSight(b.kind));
+  const dc = { x: door.x + door.w / 2, y: door.y + door.h / 2 };
+  // Which way is "into the room" from the door: across the door's thin side, towards the room's middle.
+  const across = door.w < door.h ? { x: Math.sign(room.x + room.w / 2 - dc.x) || 1, y: 0 } : { x: 0, y: Math.sign(room.y + room.h / 2 - dc.y) || 1 };
+  const entry = { x: dc.x + across.x * 34, y: dc.y + across.y * 34 };
+  let best: Point | null = null, bestScore = Infinity;
+  for (let y = room.y + 24; y <= room.y + room.h - 24; y += 12) {
+    for (let x = room.x + 24; x <= room.x + room.w - 24; x += 12) {
+      const p = { x, y };
+      if (!free(p, blockers)) continue;
+      const vx = x - dc.x, vy = y - dc.y, dist = Math.hypot(vx, vy);
+      if (dist < 90 || dist > 420) continue;
+      const d = Math.hypot(entry.x - x, entry.y - y);
+      if (castRay(x, y, Math.atan2(entry.y - y, entry.x - x), d, sight) < d - 1) continue; // must see the doorway
+      // Angle away from straight in through the door: about 65 degrees is a good corner hold.
+      const angle = Math.acos(clamp((vx * across.x + vy * across.y) / dist, -1, 1));
+      // Snug against a wall or a piece of furniture is better than standing in the open.
+      const snug = blockers.some((b) => pointInRect(x, y, b, PLAYER.radius + 22));
+      const score = Math.abs(angle - 1.13) * 200 + (snug ? 0 : 60) + Math.abs(dist - 200) * 0.15 + Math.random() * 30;
+      if (score < bestScore) { bestScore = score; best = p; }
+    }
+  }
+  return best;
+}
 
 function placeAt(p: Player, s: { x: number; y: number; angle: number }): void {
   p.x = s.x; p.y = s.y; p.vx = p.vy = 0; p.aim = s.angle;
