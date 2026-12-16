@@ -23,6 +23,7 @@ import { binds, controlsHint, isMenuKey, key } from './keybinds';
 import { drawScoreboard } from './scoreboard';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
 import { audio, type Surface } from './audio';
+import { soundViz } from './soundviz';
 import { pointInRect } from '../sim/geometry';
 import { TouchControls } from './touch';
 import { MapEditor, savedMaps, saveSharedMap } from './editor';
@@ -633,6 +634,7 @@ function wire(c: Connection): void {
   c.onStarted = () => {
     lastRound = -1;
     audio.reset();
+    soundViz.reset();
     predictor.reset();
     show('game');
     // The Esc menu is a little different on the training range.
@@ -890,6 +892,11 @@ function frame(now: number): void {
     audio.listener.x = ears.x; audio.listener.y = ears.y;
     audio.predicted(game.predictedSounds, conn.myId);
     audio.events(latestSnap.sounds ?? [], conn.myId, latestSnap.time);
+    {
+      const ffa = !!MODES[game.mode].ffa;
+      const mates = new Set(ffa ? [conn.myId] : latestSnap.roster.filter((r) => r.team === me!.team).map((r) => r.id));
+      soundViz.ingest(latestSnap.sounds ?? [], ears, (src) => mates.has(src), (x, y) => !game.clearLine(ears.x, ears.y, x, y, false));
+    }
     if (me.blind > lastBlind + 0.3) audio.flashed(me.blind);
     lastBlind = me.blind;
     if (!isGhost) ghost = null;
@@ -947,6 +954,7 @@ function frame(now: number): void {
     const touchOn = settings.touchControls;
     drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
     if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
+    if (!kc && settings.soundOnScreen) soundViz.draw(ctx, worldToScreen(view, ears.x, ears.y), ears, view.scale);
     if (kc && killer) {
       drawKillcam(ctx, kc.frame, worldToScreen(view, killer.x, killer.y), view.w, view.h);
       game.time = liveTime; // the kill feed and banner below run on live time
@@ -1002,4 +1010,4 @@ layout();
 requestAnimationFrame(frame);
 
 // Handy for poking at things from the browser console.
-(window as unknown as { floorplan: unknown }).floorplan = { game, controller, audio, get view() { return view; }, get conn() { return conn; } };
+(window as unknown as { floorplan: unknown }).floorplan = { game, controller, audio, soundViz, get view() { return view; }, get conn() { return conn; } };
