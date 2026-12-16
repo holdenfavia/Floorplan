@@ -3,6 +3,7 @@ import type { ClientMessage, LobbyInfo, ServerMessage, Snapshot } from '../sim/p
 import type { InputState } from '../sim/types';
 import type { LobbyListing } from '../sim/lobbylist';
 import type { ChatLine } from '../sim/chat';
+import type { Mark } from '../sim/marks';
 
 export interface ReceivedSnapshot { at: number; s: Snapshot } // at = performance.now() when it arrived
 
@@ -23,6 +24,7 @@ export class Connection {
   onOnline: (count: number) => void = () => {};
   onLobbies: (list: LobbyListing[]) => void = () => {};
   onChat: (line: ChatLine) => void = () => {};
+  onMark: (mark: Mark) => void = () => {};
   readonly ready: Promise<void>;
   private ws: WebSocket;
 
@@ -62,6 +64,8 @@ export class Connection {
         this.onOnline(msg.count);
       } else if (msg.t === 'chat') {
         this.onChat({ from: msg.from, fromTeam: msg.fromTeam, text: msg.text, team: msg.team });
+      } else if (msg.t === 'mark') {
+        if (this.inMatch) this.onMark(msg.mark);
       } else if (msg.t === 'map') {
         this.onMap(msg.map);
       } else if (msg.t === 'error') {

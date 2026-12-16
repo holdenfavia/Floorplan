@@ -157,6 +157,11 @@ class GameAudio {
   }
 
   /** Flashbang ringing: dulls everything else and rings for a while. */
+  /** A teammate's ping or callout (louder for an enemy mark). */
+  ping(urgent: boolean): void {
+    this.play('ping', { bus: 'ui', gain: urgent ? 0.9 : 0.6, rate: urgent ? 1.12 : 1 });
+  }
+
   flashed(seconds: number): void {
     if (!this.running || seconds <= 0.3) return;
     const t = this.ctx!.currentTime;
@@ -405,6 +410,8 @@ const SYNTHS: Record<SampleName, Synth> = {
   smoke: (rate) => buf(rate, 2.5, (t, r) => r * 0.25 * Math.min(1, t * 8) * Math.exp(-t / 1.5)),
   gadget: beep(1400, 0.06, 2),
   alarm: beep(1000, 0.12, 4, 0.35),
+  // A soft two-note chime for pings: high then a little higher, quick decay.
+  ping: (rate) => buf(rate, 0.45, (t) => (Math.sin(2 * Math.PI * (t < 0.09 ? 1320 : 1760) * t) * Math.exp(-(t < 0.09 ? t : t - 0.09) / 0.09)) * 0.3),
   impact: clicks([0], 2000, 0.5),
   hit: thud(90, 0.15, 0.9),
   hurt: thud(70, 0.3, 1),
