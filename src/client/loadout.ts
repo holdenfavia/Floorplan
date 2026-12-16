@@ -111,6 +111,7 @@ function gearStats(g: GearInfo, action: GearAction): string {
   if (g.id === 'plasma') return `Unlimited · press ${key(action)} next to any wall, hold still 2s`;
   if (g.id === 'punch') return `Unlimited · press ${key(action)} next to a window`;
   if (g.id === 'morphine') return `${g.count} per round · +${MORPHINE.heal} health · press ${key(action)} facing a hurt teammate, or alone for yourself`;
+  if (g.armor) return `Worn · soaks ${g.count} damage per round · nothing to press`;
   if (g.id === 'saline') return `1 per round · press ${key(action)} over a downed teammate`;
   const verb = g.id === 'breach' ? 'use it at a door or inside wall' : g.id === 'shaped' ? 'use it at a door or any wall' : g.id === 'doorcam' || g.id === 'barricade' ? 'use it at a door' : 'throw';
   return `${g.count} per round · press ${key(action)} to ${verb}`;

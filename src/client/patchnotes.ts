@@ -16,6 +16,18 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 21, date: 'Dec 16', title: 'Plasma cutter',
+    notes: [
+      { text: 'Plasma cutter (gadget, never runs out): hold still by any wall for 2s to burn a slot you can see and shoot through, but not walk through.', big: true },
+    ],
+  },
+  {
+    id: 20, date: 'Dec 16', title: 'Armor plate',
+    notes: [
+      { text: 'Armor plate (gadget): soaks up the first 40 damage you take each round.', big: true },
+    ],
+  },
+  {
     id: 19, date: 'Dec 16', title: 'Smarter bots',
     notes: [
       { text: "Bots no longer shoot their own teammates. They step aside for a clear shot instead.", big: true },

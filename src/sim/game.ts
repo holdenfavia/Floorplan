@@ -9,7 +9,7 @@ import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, KNIFE_PICKUP, MEL
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, EMP, GAS, SHAPED, STICKY, STINGER, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, MORPHINE, PLASMA, PUNCH, SALINE, SENSOR, SMOKE, THROW,
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, EMP, GAS, SHAPED, STICKY, STINGER, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, MORPHINE, PLASMA, PUNCH, SALINE, SENSOR, SMOKE, THROW, soakPlate,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -1608,6 +1608,10 @@ export class Game {
       amount *= friendlyFactor(this.custom);
       if (amount <= 0) return;
     }
+    // Armor plate: soaks the hit first. A hit it takes all of still flinches you.
+    const hadPlate = p.gear.some((g, i) => g === 'plate' && p.gearLeft[i] > 0);
+    amount = soakPlate(p.gear, p.gearLeft, amount);
+    if (hadPlate && !p.gear.some((g, i) => g === 'plate' && p.gearLeft[i] > 0)) this.sound('impact', p.x, p.y, p.id); // the plate cracks
     p.health -= amount;
     p.hitFlash = 0.12;
     if (p.action === 'heal' || p.action === 'revive' || p.action === 'cut') p.action = ''; // getting hit knocks the needle (or the torch) out
@@ -2148,6 +2152,7 @@ export class Game {
       id: this.nextThrownId++, kind, owner: p.id, team: p.team, vx: 0, vy: 0,
       active: false, life: 0, radius: 0, door: -1, next: 0, burst: 3, dir: p.aim,
     };
+    if (GEAR[kind].armor) return; // armor plate: worn, nothing to use
     if (kind === 'emp') {
       // EMP: a phone call, not a throw. The whole map: every enemy gadget and charge goes dead and their flashlights go out.
       p.gearLeft[slot]--;
