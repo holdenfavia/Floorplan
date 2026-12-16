@@ -16,11 +16,18 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 11, date: 'Dec 16', title: 'Range tools',
+    id: 12, date: 'Dec 16', title: 'Range tools',
     notes: [
       { text: 'Range tools in training (Esc menu): spawn targets or bots and pick how they act.', big: true },
       { text: 'Pop-up reaction drill. Your reaction time shows after every hit.', big: true },
       { text: 'Signposts removed from the training range.' },
+    ],
+  },
+  {
+    id: 11, date: 'Dec 16', title: 'Pings and callouts',
+    notes: [
+      { text: 'Ping (Z): mark a spot, door or enemy for your team without typing.', big: true },
+      { text: 'Quick callouts (hold X): Enemy here, Stack up, Breaching, Clear, Need help and more.', big: true },
     ],
   },
   {
