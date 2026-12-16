@@ -9,7 +9,7 @@ import { angleDiff } from '../sim/geometry';
 import { LocalController, RawInput } from './input';
 import { kitAttach, kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
 import { Connection, type ReceivedSnapshot } from './net';
-import { Predictor } from './predict';
+import { latestLife, Predictor } from './predict';
 import { drawGhost, drawRoster, drawSpectating, drawView, guessDoor, screenToWorld, worldToScreen, type View } from './render';
 import { GHOST, GHOST_SEES_ALL, GHOST_SPEED } from '../sim/spectate';
 import { drawKillFeed } from './modehud';
@@ -825,8 +825,11 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): v
   for (const p of newer.s.players) {
     if (p.id === myId) continue;
     const a = older.s.players.find((o) => o.id === p.id);
-    if (!a) { players.push(p); continue; }
-    players.push({ ...p, x: a.x + (p.x - a.x) * f, y: a.y + (p.y - a.y) * f, aim: a.aim + angleDiff(a.aim, p.aim) * f });
+    // Health and going down come from the newest update, not the smoothed-in-the-past one: that's the
+    // update that confirms your shots, so predicted damage (predict.ts) lines up with it exactly.
+    const life = latestLife(p, latest.s.players.find((o) => o.id === p.id));
+    if (!a) { players.push({ ...p, ...life }); continue; }
+    players.push({ ...p, ...life, x: a.x + (p.x - a.x) * f, y: a.y + (p.y - a.y) * f, aim: a.aim + angleDiff(a.aim, p.aim) * f });
   }
   const s = latest.s;
   game.players.length = 0;
@@ -947,6 +950,8 @@ function frame(now: number): void {
     me = shownMe()!;
     // Damage prediction: your hits come off their health (and down them) before the server answers.
     predictor.applyHits(game.players, me, game.time);
+    if (predictor.feedback.kills) audio.confirm('kill'); else if (predictor.feedback.hits) audio.confirm('hit');
+    predictor.feedback.hits = predictor.feedback.kills = 0;
     game.players.push(me);
 
     const merged = predictor.mergeTracers(game.tracers, conn.myId, game.time);

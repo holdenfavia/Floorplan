@@ -16,6 +16,13 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 11, date: 'Dec 16', title: 'Kills feel instant',
+    notes: [
+      { text: 'Hits and kills show the moment you fire, with a hit tick and a kill sound.', big: true },
+      { text: 'Fairer shots on a laggy connection: the server checks what was on your screen.' },
+    ],
+  },
+  {
     id: 10, date: 'Dec 16', title: 'Six new maps',
     notes: [
       { text: 'Six new maps: embassy, cargo ship, subway, prison, mansion, cartel safe house.', big: true },

@@ -9,9 +9,10 @@ export type SampleName =
   | 'step-wood' | 'step-tile' | 'step-concrete' | 'step-grass' | 'step-gravel'
   | 'dooropen' | 'doorclose' | 'doorshut' | 'barricade' | 'plant' | 'throw' | 'bounce' | 'smoke' | 'gadget' | 'alarm'
   | 'impact' | 'hit' | 'hurt' | 'death' | 'glass'
-  | 'ui-click' | 'ui-toggle';
+  | 'ui-click' | 'ui-toggle' | 'hitmarker' | 'killconfirm';
 
-/** 'ring' (flashbang ringing), 'glass' (a window shattering) and 'fire' (a molotov going up) have no file: they're made in audio.ts. */
+/** 'ring' (flashbang ringing), 'glass' (a window shattering), 'fire' (a molotov going up) and the hit / kill
+ *  confirmation ticks ('hitmarker', 'killconfirm') have no file: they're made in audio.ts. */
 export const SAMPLES: Partial<Record<SampleName, string[]>> = {
   'alarm': ['alarm-1.mp3'],
   'barricade': ['barricade-1.mp3'],

@@ -156,6 +156,14 @@ class GameAudio {
     list.length = 0;
   }
 
+  /** Your bullets landing, straight from your browser's guess: a crisp tick per hit, a heavier double
+   *  tone when the hit takes them down. Not placed in the world: it's feedback just for you. */
+  confirm(kind: 'hit' | 'kill'): void {
+    if (!this.running) return;
+    if (kind === 'kill') this.play('killconfirm', { bus: 'fx', gain: 0.9, dry: true });
+    else this.play('hitmarker', { bus: 'fx', gain: 0.7, dry: true });
+  }
+
   /** Flashbang ringing: dulls everything else and rings for a while. */
   flashed(seconds: number): void {
     if (!this.running || seconds <= 0.3) return;
@@ -409,6 +417,15 @@ const SYNTHS: Record<SampleName, Synth> = {
   death: thud(60, 0.5, 0.9),
   'ui-click': (rate) => buf(rate, 0.03, (t) => Math.sin(2 * Math.PI * 1500 * t) * Math.exp(-t / 0.008) * 0.4),
   'ui-toggle': (rate) => buf(rate, 0.04, (t) => Math.sin(2 * Math.PI * 900 * t) * Math.exp(-t / 0.01) * 0.4),
+  // A short, bright metallic tick: high partials, very fast decay.
+  hitmarker: (rate) => buf(rate, 0.06, (t, r) =>
+    (Math.sin(2 * Math.PI * 3100 * t) * 0.6 + Math.sin(2 * Math.PI * 4700 * t) * 0.3 + r * 0.25 * Math.exp(-t / 0.002)) * Math.exp(-t / 0.014) * 0.55),
+  // Kill: a low punch under the tick, then a second, higher tick.
+  killconfirm: (rate) => buf(rate, 0.32, (t, r) => {
+    const tick = (u: number, f: number) => (u < 0 ? 0 : (Math.sin(2 * Math.PI * f * u) * 0.6 + r * 0.2 * Math.exp(-u / 0.002)) * Math.exp(-u / 0.02));
+    const thump = Math.sin(2 * Math.PI * (70 + 60 * Math.exp(-t / 0.03)) * t) * Math.exp(-t / 0.09);
+    return Math.tanh((tick(t, 2600) + tick(t - 0.07, 3600) + thump * 0.9) * 1.2) * 0.6;
+  }),
 };
 
 export const audio = new GameAudio();

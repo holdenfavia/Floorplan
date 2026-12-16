@@ -318,7 +318,7 @@ export interface Tracer {
 /** Lag compensation: the server checks your shot against where enemies were on YOUR screen. */
 export const LAG_COMP = {
   /** Never rewinds further back than this (seconds), so a very laggy player can't shoot into the past. */
-  maxRewind: 0.25,
+  maxRewind: 0.4,
   /** Someone who moved further than this since then teleported (respawned): use where they are now. */
   maxShift: 120,
 };
