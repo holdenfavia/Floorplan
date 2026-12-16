@@ -37,7 +37,7 @@ export const BOT_COUNTS = [0, 1, 2, 3, 4, 6, 8];
 export const MAX_BOTS = 8;
 export const BOT_LEVEL_LIST: Difficulty[] = ['easy', 'normal', 'hard'];
 export const FRIENDLY_FIRE: { id: FriendlyFire; name: string; blurb: string; factor: number }[] = [
-  { id: 'off', name: 'Off', blurb: 'Bullets pass through teammates and your grenades, fire and claymores don\'t hurt them.', factor: 0 },
+  { id: 'off', name: 'Off', blurb: 'Bullets pass through teammates and your grenades and fire don\'t hurt them.', factor: 0 },
   { id: 'half', name: 'Half', blurb: 'Teammates take half damage from you.', factor: 0.5 },
   { id: 'on', name: 'On', blurb: 'Full damage to teammates, like real life. Watch your shots.', factor: 1 },
 ];
