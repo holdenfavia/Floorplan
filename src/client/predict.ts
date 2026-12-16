@@ -17,6 +17,8 @@ const CORRECTION_RATE = 15;
  * (seq). When the server's update arrives it says which input it used last (ack); we start from
  * the server's position, replay the inputs it hasn't seen yet, and smooth out any small difference.
  * The server still decides everything that matters: hits, damage, kills, doors, grenades.
+ * Your shots are guessed too, hits included: blood splash and a hit marker show right away, and
+ * the server (which checks the shot against where enemies were on your screen) confirms or overrules.
  */
 export class Predictor {
   /** Your player as we predict them right now (null until the first update). */

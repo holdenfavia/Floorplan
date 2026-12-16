@@ -240,6 +240,33 @@ function drawAim(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
   ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.arc(cx, cy, Math.max(3, dist * Math.tan(spread / 2)), 0, Math.PI * 2); ctx.stroke();
   circle(ctx, cx, cy, 1.5, 'rgba(255,255,255,0.9)');
+  drawHitMarker(ctx, game, p, cx, cy);
+}
+
+const HIT_MARKER_TIME = 0.25;
+
+/** A small X at the crosshair the moment one of your bullets hits someone. It shows straight away
+ *  (your browser's guess); if the server says the shot missed after all, it disappears. */
+function drawHitMarker(ctx: CanvasRenderingContext2D, game: Game, p: Player, cx: number, cy: number): void {
+  let newest = -1;
+  for (const t of game.tracers) if (t.shooter === p.id && t.hitPlayer && t.time > newest) newest = t.time;
+  const age = game.time - newest;
+  if (newest < 0 || age > HIT_MARKER_TIME) return;
+  const a = 1 - Math.max(0, age) / HIT_MARKER_TIME;
+  const inner = 5, outer = 11 + (1 - a) * 3;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.shadowColor = 'rgba(0,0,0,0.8)';
+  ctx.shadowBlur = 3;
+  ctx.strokeStyle = `rgba(255,255,255,${a})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    ctx.moveTo(cx + sx * inner, cy + sy * inner);
+    ctx.lineTo(cx + sx * outer, cy + sy * outer);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, hint: string, training?: TrainingView): void {
