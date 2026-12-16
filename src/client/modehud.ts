@@ -1,6 +1,7 @@
 import { key } from './keybinds';
 import type { Game, Player } from '../sim/game';
-import { BOMB, GUN_GAME_ORDER, MODES } from '../sim/modes';
+import { BOMB, GUN_GAME_ORDER, isRoyale, MODES } from '../sim/modes';
+import { drawZoneWorld, myPlace, zoneClock, zoneGoal } from './royalehud';
 import { TIERS } from '../sim/missionplan';
 import { drawMissionFloor, drawMissionPanel, missionGoal } from './missionhud';
 import type { KillEvent } from '../sim/protocol';
@@ -87,6 +88,7 @@ function drawHostage(ctx: Ctx, x: number, y: number, walking: boolean, time: num
 
 /** Over the fog (everyone hears it ticking): the planted bomb. */
 export function drawObjectiveOverFog(ctx: Ctx, game: Game): void {
+  drawZoneWorld(ctx, game);
   const b = game.objective.bomb;
   if (!b) return;
   const left = Math.max(0, b.explodeAt - game.time);
@@ -138,6 +140,9 @@ function goalLine(game: Game, me: Player): string {
       return missionGoal(game, me);
     case 'snd':
       return `$${me.money}  ·  ${MODES.snd.goal}`;
+    case 'royale':
+    case 'royalesolo':
+      return zoneGoal(game, me);
     default:
       return MODES[game.mode].goal;
   }
@@ -175,6 +180,12 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
     const left = ends - game.time;
     ctx.fillStyle = o.bomb ? (Math.floor(game.time * 4) % 2 ? '#ff5a4f' : '#ffb0a8') : left < 20 ? '#ffb340' : 'rgba(255,255,255,0.9)';
     ctx.fillText((o.bomb ? 'BOMB ' : '') + clock(left), x + W - 12, y + 16);
+  } else if (o.zone && !o.matchOver) {
+    const c = zoneClock(o.zone, game.time);
+    ctx.textAlign = 'right';
+    ctx.font = `700 13px ${FONT}`;
+    ctx.fillStyle = c.urgent ? '#ff7a5c' : 'rgba(255,255,255,0.9)';
+    ctx.fillText(c.text, x + W - 12, y + 16);
   } else if (o.mission) {
     ctx.textAlign = 'right';
     ctx.font = `600 12px ${FONT}`;
@@ -195,7 +206,8 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
   ctx.textAlign = 'center';
   ctx.font = `600 14px ${FONT}`;
   const side = o.attackers >= 0 ? (me.team === o.attackers ? 'ATTACK  ·  ' : 'DEFEND  ·  ') : '';
-  ctx.fillStyle = o.attackers >= 0 ? (me.team === o.attackers ? '#ffcf66' : '#9fd0ff') : 'rgba(255,255,255,0.92)';
+  const outside = !!o.zone && me.alive && zoneGoal(game, me).startsWith('Outside');
+  ctx.fillStyle = o.attackers >= 0 ? (me.team === o.attackers ? '#ffcf66' : '#9fd0ff') : outside ? '#ff7a5c' : 'rgba(255,255,255,0.92)';
   ctx.fillText(side + goalLine(game, me), vw / 2, y + 37, W - 20);
 
   // Holding E: progress bar in the middle of the screen.
@@ -222,7 +234,8 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
     const text = me.respawnAt >= 0 ? `Back in ${Math.max(1, Math.ceil(me.respawnAt - game.time))}...`
       : m.rounds ? 'You\'re down. Watching until the next round'
       : o.mission ? 'You\'re down for this mission. Watching your squad'
-      : m.coop ? 'You\'re down. You get back up when your squad clears the wave' : '';
+      : m.coop ? 'You\'re down. You get back up when your squad clears the wave'
+      : isRoyale(game.mode) ? (o.zone && myPlace(o.zone, me.team) ? 'Out of the battle royale. Watching until the next match' : 'You\'re down. Watching your squadmate') : '';
     if (text) ctx.fillText(text, vw / 2, vh * 0.72);
   }
   if (o.mission) drawMissionPanel(ctx, game, vw, vh);
@@ -232,6 +245,7 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
 export function weaponName(id: string): string {
   if (id === 'knife') return 'knife';
   if (id === 'melee') return 'melee';
+  if (id === 'cordon') return 'cordon';
   if (id in WEAPONS) return WEAPONS[id as keyof typeof WEAPONS].name;
   if (id in GEAR) return GEAR[id as GearId].name;
   return '';

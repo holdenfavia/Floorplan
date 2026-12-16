@@ -3,7 +3,7 @@ import type { WeaponId } from './weapons';
 
 /** Game modes. The host picks one in the lobby. Every number here is tuning. */
 
-export type ModeId = 'elimination' | 'snd' | 'bomb' | 'hostage' | 'gungame' | 'chamber' | 'laststand' | 'missions';
+export type ModeId = 'elimination' | 'snd' | 'bomb' | 'hostage' | 'gungame' | 'chamber' | 'laststand' | 'missions' | 'royale' | 'royalesolo';
 
 export interface ModeInfo {
   id: ModeId;
@@ -20,6 +20,7 @@ export interface ModeInfo {
   roundTime: number; // seconds per round (0 = no clock)
   coop?: boolean; // everyone on one team against bots
   ffa?: boolean; // free-for-all: no teams, everyone else is an enemy
+  squad?: number; // battle royale: players per squad (free-for-all between squads). 1 = solo
 }
 
 export const MODE_LIST: ModeInfo[] = [
@@ -55,6 +56,14 @@ export const MODE_LIST: ModeInfo[] = [
     id: 'missions', name: 'Missions', blurb: "Co-op: today's missions against bots. Rescue hostages, grab intel, defuse bombs, then get out. New missions every day.",
     goal: 'Do the jobs, then get out', rounds: false, respawn: false, roles: false, economy: false, gear: true, ownGuns: true, winScore: 0, roundTime: 0, coop: true,
   },
+  {
+    id: 'royale', name: 'Battle Royale: Duos', blurb: 'Squads of two in a big random town, 16 players (bots fill the empty spots). Bring your loadout. A police cordon closes in: last squad standing wins.',
+    goal: 'Stay inside the cordon. Last squad standing wins', rounds: false, respawn: false, roles: false, economy: false, gear: true, ownGuns: true, winScore: 0, roundTime: 0, ffa: true, squad: 2,
+  },
+  {
+    id: 'royalesolo', name: 'Battle Royale: Solo', blurb: 'Every player for themselves in a big random town, 16 players (bots fill the empty spots). Bring your loadout. A police cordon closes in: last one standing wins.',
+    goal: 'Stay inside the cordon. Last one standing wins', rounds: false, respawn: false, roles: false, economy: false, gear: true, ownGuns: true, winScore: 0, roundTime: 0, ffa: true, squad: 1,
+  },
 ];
 
 export const MODES = Object.fromEntries(MODE_LIST.map((m) => [m.id, m])) as Record<ModeId, ModeInfo>;
@@ -69,6 +78,12 @@ export function shownTeam(team: number, myTeam: number, ffa: boolean | undefined
   if (ffa) return team === myTeam ? 0 : 1;
   return team >= 0 ? team % 2 : team;
 }
+
+/** Battle royale (either squad size). */
+export const isRoyale = (m: ModeId): boolean => m === 'royale' || m === 'royalesolo';
+
+/** Does this mode give you teammates? Everything but solo free-for-all (battle royale duos has squads). */
+export const hasMates = (m: ModeInfo): boolean => !m.ffa || (m.squad ?? 1) > 1;
 
 export function cleanMode(id: unknown): ModeId {
   return MODES[id as ModeId] ? (id as ModeId) : DEFAULT_MODE;
@@ -121,4 +136,23 @@ export const LAST_STAND = {
   spawnEvery: 1.5, // seconds between bots coming in
   minSpawnDistance: 550, // bots never appear closer than this to a player
   bodyTime: 4, // seconds a downed bot lies there before it's cleared away
+};
+
+// ---------------------------------------------------------------- Battle royale
+
+/**
+ * The police cordon: a circle that shrinks in phases. Each phase waits, then shrinks to `size` (a share of the
+ * first circle, which covers the whole town) over `shrink` seconds. Outside it you lose `dps` health every second.
+ */
+export const ROYALE = {
+  players: 16, // bots fill a match up to this many
+  phases: [
+    { wait: 75, shrink: 55, size: 0.62, dps: 2 },
+    { wait: 50, shrink: 45, size: 0.42, dps: 4 },
+    { wait: 45, shrink: 35, size: 0.27, dps: 7 },
+    { wait: 35, shrink: 30, size: 0.16, dps: 11 },
+    { wait: 30, shrink: 25, size: 0.08, dps: 16 },
+    { wait: 20, shrink: 20, size: 0, dps: 25 },
+  ],
+  botRange: 800, // bots only go after enemies this close (the town is huge); further away they hear gunfire and the cordon pushes them together
 };
