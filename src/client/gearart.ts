@@ -1,6 +1,6 @@
 import type { Blast, Game, Ping, Player } from '../sim/game';
 import { DOOR_BLOW } from '../sim/tuning';
-import { ALARM, BREACH, DOORCAM, EMP, GAS, SHAPED, FLASH, FRAG, MOLOTOV, SENSOR, SMOKE, STICKY, STINGER, type GearId } from '../sim/gear';
+import { ALARM, BREACH, DOORCAM, GAS, SHAPED, FLASH, FRAG, MOLOTOV, SENSOR, SMOKE, STICKY, STINGER, type GearId } from '../sim/gear';
 import { castRay } from '../sim/geometry';
 
 /** Drawing for grenades and gadgets: the things on the ground, smoke clouds, explosions,
@@ -166,20 +166,20 @@ function drawItemShape(ctx: Ctx, kind: GearId, spin: number): void {
 /** Where the flames of each molotov can reach: spots on the floor within its radius that walls don't cut off.
  *  Worked out once per fire (walls don't move while it burns). */
 const flameSpots = new Map<string, { x: number; y: number; d: number; s: number }[]>();
-function spotsFor(game: Game, x: number, y: number): { x: number; y: number; d: number; s: number }[] {
-  const key = `${Math.round(x)},${Math.round(y)}`;
+function spotsFor(game: Game, x: number, y: number, radius = MOLOTOV.radius): { x: number; y: number; d: number; s: number }[] {
+  const key = `${Math.round(x)},${Math.round(y)},${radius}`;
   let spots = flameSpots.get(key);
   if (spots) return spots;
   if (flameSpots.size > 40) flameSpots.clear();
   const rects = game.sightBlockers();
   spots = [{ x, y, d: 0, s: 0 }];
   const step = 13;
-  for (let gx = -MOLOTOV.radius; gx <= MOLOTOV.radius; gx += step) {
-    for (let gy = -MOLOTOV.radius; gy <= MOLOTOV.radius; gy += step) {
+  for (let gx = -radius; gx <= radius; gx += step) {
+    for (let gy = -radius; gy <= radius; gy += step) {
       const s = ((gx * 73856093) ^ (gy * 19349663)) >>> 0;
       const jx = gx + ((s % 7) - 3), jy = gy + (((s >> 3) % 7) - 3); // a little jitter so it's not a grid
       const d = Math.hypot(jx, jy);
-      if (d < 1 || d > MOLOTOV.radius) continue;
+      if (d < 1 || d > radius) continue;
       if (castRay(x, y, Math.atan2(jy, jx), d, rects) < d - 0.01) continue; // a wall in the way
       spots.push({ x: x + jx, y: y + jy, d, s: (s % 1000) / 1000 });
     }
@@ -249,15 +249,14 @@ function drawJammed(ctx: Ctx, x: number, y: number, now: number, seed: number): 
   ctx.restore();
 }
 
-/** Smoke clouds (grey) and gas clouds (sickly yellow-green): soft, slowly churning puffs.
+/** Smoke clouds: soft, slowly churning grey puffs (gas clouds are drawn by drawGas).
  *  Drawn over the fog, because everyone can see them. */
 export function drawSmoke(ctx: Ctx, game: Game): void {
   for (const t of game.thrown) {
     if ((t.kind !== 'smoke' && t.kind !== 'gas') || !t.active || t.radius <= 0) continue;
-    const gas = t.kind === 'gas';
-    const fade = Math.min(1, t.life / (gas ? GAS.fadeTime : SMOKE.fadeTime));
-    const [c0, c1, c2] = gas ? ['rgba(196,204,120,0.85)', 'rgba(168,178,92,0.62)', 'rgba(150,160,80,0)']
-      : ['rgba(196,198,200,0.85)', 'rgba(170,173,176,0.6)', 'rgba(150,153,156,0)'];
+    if (t.kind === 'gas') { drawGas(ctx, game, t); continue; }
+    const fade = Math.min(1, t.life / SMOKE.fadeTime);
+    const [c0, c1, c2] = ['rgba(196,198,200,0.85)', 'rgba(170,173,176,0.6)', 'rgba(150,153,156,0)'];
     ctx.save();
     ctx.globalAlpha = 0.9 * fade;
     for (let i = 0; i < 9; i++) {
@@ -274,6 +273,24 @@ export function drawSmoke(ctx: Ctx, game: Game): void {
     }
     ctx.restore();
   }
+}
+
+/** Gas: a thin, see-through yellow-green haze, made of soft puffs that only fill the space walls don't cut off. */
+function drawGas(ctx: Ctx, game: Game, t: { x: number; y: number; radius: number; life: number; id: number }): void {
+  const fade = Math.min(1, t.life / GAS.fadeTime);
+  const spots = spotsFor(game, t.x, t.y, GAS.radius).filter((p) => p.d <= t.radius);
+  ctx.save();
+  ctx.globalAlpha = 0.5 * fade;
+  for (const p of spots) {
+    const drift = 0.5 + 0.5 * Math.sin(game.time * (0.8 + p.s) + p.s * 30);
+    const r = 13 + 5 * drift;
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+    g.addColorStop(0, `rgba(190,205,90,${0.35 + 0.15 * drift})`);
+    g.addColorStop(1, 'rgba(170,190,70,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
 }
 
 /** A shotgun tearing a door off its hinges: a spray of wood splinters and hinge screws flying into the
@@ -410,7 +427,7 @@ function drawEmp(ctx: Ctx, b: Blast, age: number): void {
   const k = Math.min(1, age / 0.45);
   const fade = Math.max(0, 1 - age / 0.9);
   if (fade <= 0) return;
-  const R = EMP.radius * k;
+  const R = 900 * k; // the pulse rolls out from the phone (it really reaches the whole map)
   const g = ctx.createRadialGradient(b.x, b.y, R * 0.6, b.x, b.y, R + 1);
   g.addColorStop(0, 'rgba(90,168,255,0)');
   g.addColorStop(0.85, `rgba(90,168,255,${0.22 * fade})`);
@@ -421,6 +438,23 @@ function drawEmp(ctx: Ctx, b: Blast, age: number): void {
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.arc(b.x, b.y, R, 0, Math.PI * 2); ctx.stroke();
   if (age < 0.5) for (let i = 0; i < 3; i++) drawJammed(ctx, b.x, b.y, age + i * 0.3, i + 1);
+}
+
+/** Hit by an enemy EMP: a small notice at the top of your view, counting down. */
+export function drawJammedNotice(ctx: Ctx, p: Player, w: number): void {
+  if (p.jammed <= 0 || !p.alive) return;
+  const flicker = Math.random() < 0.08 ? 0.4 : 1;
+  ctx.save();
+  ctx.font = '600 13px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  const text = `EMP · gadgets and flashlight dead · ${Math.ceil(p.jammed)}s`;
+  const tw = ctx.measureText(text).width + 24;
+  ctx.globalAlpha = Math.min(1, p.jammed / 0.5) * flicker;
+  ctx.fillStyle = 'rgba(12,20,34,0.75)';
+  ctx.fillRect(w / 2 - tw / 2, 58, tw, 24);
+  ctx.fillStyle = '#8cc8ff';
+  ctx.fillText(text, w / 2, 75);
+  ctx.restore();
 }
 
 /** Stung by a stinger: everything doubles up and swims a little, worse the more you got hit.

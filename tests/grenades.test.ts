@@ -1,7 +1,7 @@
 /** Stinger, gas, sticky charge and EMP checks, run with: npm test */
 import { Game, snapshotFor } from '../src/sim/game';
 import { emptyInput } from '../src/sim/types';
-import { EMP, GAS, STINGER, type Gear } from '../src/sim/gear';
+import { EMP, GAS, GEAR, STINGER, type Gear } from '../src/sim/gear';
 const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 function run(g: Game, secs: number, inputs = new Map()) { for (let i = 0; i < secs * 60; i++) { g.step(inputs, 1 / 60); inputs = new Map(); } }
 function place(p: any, x: number, y: number, aim: number) { p.x = x; p.y = y; p.aim = aim; p.vx = p.vy = 0; }
@@ -54,7 +54,7 @@ function openRow(g: Game): { x: number; y: number } {
   ok(!!gas && gas.active, 'the gas cloud is out');
   ok(b.health < 100 && b.alive, `enemy inside the gas is losing health (${b.health.toFixed(0)} hp)`);
   ok(a.health === 100, 'thrower outside the cloud is fine');
-  ok(!g.canSee(a, b), 'you cannot see into the gas');
+  ok(g.canSee(a, b), 'you can see through the gas');
   ok(snapshotFor(g, b.id).thrown.some((t) => t.kind === 'gas'), 'everyone is sent the cloud');
   run(g, GAS.duration);
   ok(!g.thrown.some((t) => t.kind === 'gas'), 'the gas clears');
@@ -94,24 +94,44 @@ function openRow(g: Game): { x: number; y: number } {
   ok(g.doors[di].broken, 'the door is blown off');
 }
 
-// EMP: gadgets go dead and flashlights go out, even through walls.
+// Gas doesn't go through walls.
 {
+  const { g, a, b } = setup('gas');
+  const wall = g.map.blocks.find((w) => (w.kind ?? 'wall') === 'wall' && w.h > 200 && w.w < 40 && w.x > 300)!;
+  const y = wall.y + wall.h / 2;
+  place(a, wall.x - 200, y + 60, 0); place(b, wall.x + wall.w + 20, y, Math.PI);
+  const i = emptyInput(0); i.aimDistance = 175; i.grenadePressed = true;
+  run(g, 0.02, new Map([[a.id, i]]));
+  run(g, GAS.fuse + 3);
+  const gas = g.thrown.find((t) => t.kind === 'gas')!;
+  ok(!!gas && gas.active && gas.x < wall.x && Math.hypot(gas.x - b.x, gas.y - b.y) < GAS.radius, 'cloud right against the wall, enemy within reach behind it');
+  ok(b.health === 100, 'enemy behind the wall breathes fine');
+}
+
+// EMP: one use, map-wide like a phone call. Enemy gadgets go dead and their flashlights go out; yours keep working.
+{
+  ok(GEAR.emp.count === 1, 'you only get one EMP');
   const { g, a, b } = setup('emp', ['flash', 'sensor', 'decoy']);
   const o = openRow(g);
   place(a, o.x, o.y, 0); place(b, o.x + 300, o.y, Math.PI);
-  // B throws a decoy right next to themselves, then A throws the EMP between.
+  // B throws a decoy next to themselves; A throws their own decoy too.
   const gi = emptyInput(b.aim); gi.aimDistance = 70; gi.gadget2Pressed = true;
-  run(g, 0.02, new Map([[b.id, gi]]));
+  const ai = emptyInput(a.aim); ai.aimDistance = 70; ai.gadget2Pressed = true;
+  run(g, 0.02, new Map([[b.id, gi], [a.id, ai]]));
   run(g, 1.5);
-  const decoy = g.thrown.find((t) => t.kind === 'decoy')!;
+  const decoy = g.thrown.find((t) => t.kind === 'decoy' && t.team === b.team)!;
+  const mine = g.thrown.find((t) => t.kind === 'decoy' && t.team === a.team)!;
   ok(!!decoy && decoy.active, 'enemy decoy is running');
+  place(a, o.x - 2000, o.y - 2000, 0); // far away: it doesn't matter where you are
   run(g, 0.02, nade(a, 250));
-  run(g, EMP.fuse + 0.2);
-  ok((decoy.jam ?? 0) > 0, 'the EMP killed the decoy');
+  ok(a.gearLeft[0] === 0 && !g.thrown.some((t) => t.kind === 'emp'), 'set off at once, nothing thrown');
+  ok((decoy.jam ?? 0) > 0, 'the EMP killed the enemy decoy from across the map');
+  ok(!(mine.jam ?? 0), 'your own decoy keeps going');
+  ok(a.jammed === 0, 'your own flashlight is fine');
   const since = g.time;
   run(g, 2);
-  ok(!g.tracers.some((t) => t.shooter === -1 && t.time > since), 'a dead decoy fires nothing');
-  ok(b.jammed > 0, 'enemy caught in it is jammed');
+  ok(!g.tracers.some((t) => t.shooter === -1 && t.time > since && Math.hypot(t.x1 - decoy.x, t.y1 - decoy.y) < 30), 'a dead decoy fires nothing');
+  ok(b.jammed > 0, 'the enemy is jammed');
   const li = emptyInput(b.aim); li.light = true;
   g.step(new Map([[b.id, li]]), 1 / 60);
   ok(!b.light, 'their flashlight will not come on');

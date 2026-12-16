@@ -19,9 +19,9 @@ export const PATCHES: Patch[] = [
     id: 12, date: 'Dec 16', title: 'Four new grenades',
     notes: [
       { text: 'Stinger grenade: rubber pellets slow you, shake your aim and blur your view.', big: true },
-      { text: 'Gas grenade: a cloud that blocks sight and hurts anyone inside.', big: true },
+      { text: 'Gas grenade: a cloud that hurts anyone inside. Walls stop it.', big: true },
       { text: 'Sticky charge: sticks to walls and doors, press the grenade key again to blow it.', big: true },
-      { text: 'EMP: kills nearby gadgets and flashlights for 8 seconds, even through walls.', big: true },
+      { text: 'EMP: one use, map-wide. Enemy gadgets and flashlights die for 8 seconds.', big: true },
     ],
   },
   {

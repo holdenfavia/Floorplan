@@ -849,7 +849,7 @@ export class Game {
 
   /** Smoke clouds that are out right now. */
   smokes(): Circle[] {
-    return this.thrown.filter((t) => (t.kind === 'smoke' || t.kind === 'gas') && t.active && t.radius > 0).map((t) => ({ x: t.x, y: t.y, r: t.radius }));
+    return this.thrown.filter((t) => t.kind === 'smoke' && t.active && t.radius > 0).map((t) => ({ x: t.x, y: t.y, r: t.radius }));
   }
 
   /** How far you can see along a ray: walls, closed doors and smoke all stop it.
@@ -1927,6 +1927,14 @@ export class Game {
       id: this.nextThrownId++, kind, owner: p.id, team: p.team, vx: 0, vy: 0,
       active: false, life: 0, radius: 0, door: -1, next: 0, burst: 3, dir: p.aim,
     };
+    if (kind === 'emp') {
+      // EMP: a phone call, not a throw. The whole map: every enemy gadget and charge goes dead and their flashlights go out.
+      p.gearLeft[slot]--;
+      this.blasts.push({ kind: 'emp', x: p.x, y: p.y, time: this.time });
+      this.sound('emp', p.x, p.y, p.id);
+      this.emp(p.team, p.id);
+      return;
+    }
     if (kind === 'punch') {
       // Window punch: knock the glass out of the window you're next to. Never runs out.
       const hole = windowSpot(this.map.blocks, p.x, p.y, PLAYER.radius, PUNCH.reach);
@@ -1988,7 +1996,7 @@ export class Game {
       const dist = clamp(p.aimDistance, THROW.minRange, THROW.maxRange);
       const speed = Math.sqrt(2 * THROW.friction * dist); // slides to a stop right at the crosshair
       const timer = kind === 'frag' ? FRAG.fuse : kind === 'flash' ? FLASH.fuse : kind === 'smoke' ? SMOKE.fuse : kind === 'molotov' ? MOLOTOV.maxFlight
-        : kind === 'stinger' ? STINGER.fuse : kind === 'gas' ? GAS.fuse : kind === 'sticky' ? STICKY.armTime : kind === 'emp' ? EMP.fuse
+        : kind === 'stinger' ? STINGER.fuse : kind === 'gas' ? GAS.fuse : kind === 'sticky' ? STICKY.armTime
         : kind === 'sensor' ? SENSOR.armTime : kind === 'alarm' ? ALARM.armTime : DECOY.armTime;
       this.thrown.push({ ...base, x: p.x, y: p.y, vx: Math.cos(p.aim) * speed, vy: Math.sin(p.aim) * speed, timer });
       p.throwLeft = THROW.busyTime;
@@ -2026,7 +2034,7 @@ export class Game {
         t.timer -= dt;
         if (t.kind === 'molotov' && (stopped || t.timer <= 0)) { this.ignite(t); continue; } // smashes where it lands
         if (t.timer > 0) continue;
-        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach' || t.kind === 'shaped' || t.kind === 'stinger' || t.kind === 'emp') { this.detonate(t); continue; }
+        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach' || t.kind === 'shaped' || t.kind === 'stinger') { this.detonate(t); continue; }
         if (!stopped) continue; // smoke, sensor and decoy switch on once they come to rest
         t.vx = t.vy = 0;
         t.active = true;
@@ -2150,13 +2158,15 @@ export class Game {
     }
   }
 
-  /** EMP: every grenade, gadget and charge in range goes dead for a while (through walls), and flashlights go out. */
-  private emp(t: Thrown): void {
+  /** EMP, set off by `team`: across the whole map, every enemy grenade, gadget and charge goes dead for a while,
+   *  and enemy flashlights go out. (Free-for-all: everyone else's.) */
+  private emp(team: number, by?: number): void {
+    const hit = (o: { team: number; owner?: number; id?: number }) => (this.rules.ffa ? (o.owner ?? o.id) !== by : o.team !== team);
     for (const g of this.thrown) {
-      if (Math.hypot(g.x - t.x, g.y - t.y) <= EMP.radius && g.kind !== 'smoke' && g.kind !== 'gas' && g.kind !== 'molotov') g.jam = EMP.jam;
+      if (hit(g) && g.kind !== 'smoke' && g.kind !== 'gas' && g.kind !== 'molotov') g.jam = EMP.jam;
     }
     for (const o of this.players) {
-      if (o.alive && Math.hypot(o.x - t.x, o.y - t.y) <= EMP.radius) { o.jammed = EMP.jam; o.light = false; }
+      if (o.alive && hit(o)) { o.jammed = EMP.jam; o.light = false; }
     }
   }
 
@@ -2181,11 +2191,10 @@ export class Game {
 
   private detonate(t: Thrown): void {
     this.thrown.splice(this.thrown.indexOf(t), 1);
-    if (t.kind === 'emp' || t.kind === 'stinger') {
+    if (t.kind === 'stinger') {
       this.blasts.push({ kind: t.kind, x: t.x, y: t.y, time: this.time });
       this.sound(t.kind, t.x, t.y, t.owner);
-      if (t.kind === 'emp') this.emp(t);
-      else this.sting(t, this.players.find((o) => o.id === t.owner) ?? null);
+      this.sting(t, this.players.find((o) => o.id === t.owner) ?? null);
       return;
     }
     if (t.kind === 'sticky' && t.door >= 0) {

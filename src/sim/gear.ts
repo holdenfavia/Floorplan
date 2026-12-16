@@ -24,9 +24,9 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'flash', name: 'Flashbang', slot: 'grenade', count: 4, blurb: 'Pops after 1.5s. Anyone who can see it is blinded for up to 3s. Look away to shrug it off.' },
   { id: 'molotov', name: 'Molotov', slot: 'grenade', count: 2, blurb: 'Smashes on the first wall it hits, or where it lands. Floods the floor with fire for 8s: anyone standing in it burns. Walls stop the flames. Burns wooden cover too.' },
   { id: 'stinger', name: 'Stinger', slot: 'grenade', count: 3, blurb: 'Pops after 1.5s and sprays rubber pellets around the room. Anyone caught in it (teammates too) is slowed, their aim shakes and their vision blurs for up to 4s. Barely hurts. Walls stop the pellets.' },
-  { id: 'gas', name: 'Gas grenade', slot: 'grenade', count: 2, blurb: 'A choking cloud for 10s. Like smoke, nobody can see into, out of or through it, and anyone inside (teammates too) slowly loses health. Walls stop it.' },
+  { id: 'gas', name: 'Gas grenade', slot: 'grenade', count: 2, blurb: 'A choking cloud for 10s. You can see through it, but anyone inside (teammates too) slowly loses health. It fills the room it lands in: walls stop it.' },
   { id: 'sticky', name: 'Sticky charge', slot: 'grenade', count: 2, blurb: 'Sticks to the first wall or door it hits, or where it lands. It waits until YOU set it off: press the grenade key again. Blows a door off its hinges and hurts anyone close.' },
-  { id: 'emp', name: 'EMP', slot: 'grenade', count: 2, blurb: 'Pops after 1.5s, even through walls. For 8s every gadget nearby goes dead (cameras, motion sensors, trip alarms, decoys, charges) and everyone\'s flashlight shuts off. Yours too.' },
+  { id: 'emp', name: 'EMP', slot: 'grenade', count: 1, blurb: 'Only one. Not thrown: press the key like a phone and it hits the WHOLE map. For 8s every enemy gadget goes dead (cameras, motion sensors, trip alarms, decoys, charges) and every enemy flashlight shuts off. Yours keep working.' },
   { id: 'smoke', name: 'Smoke grenade', slot: 'grenade', count: 4, blurb: 'A thick cloud for 14s. Nobody can see into, out of or through it. Bullets still go through.' },
   { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 2, role: 'attack', blurb: 'Stick it on a door or an inside wall (stand next to one). After 2.5s it blows the door off or a hole through the wall, and stuns whoever is behind it. Outside walls are too thick: that takes a shaped charge.' },
   { id: 'shaped', name: 'Shaped charge', slot: 'gadget', count: 1, role: 'attack', blurb: 'Only one. Stick it on any wall, even a building\'s outside wall (stand next to one). After 3s it cuts a walk-through hole and stuns whoever is behind it. Bank vaults, the compound\'s outer wall and anything on the cargo ship still hold.' },
@@ -98,13 +98,13 @@ export const SMOKE = { fuse: 1.2, radius: 115, growTime: 1.2, duration: 14, fade
 export const MOLOTOV = { maxFlight: 1.6, radius: 100, growTime: 0.5, duration: 8, fadeTime: 1, dps: 35, woodDps: 30, lightRadius: 190 };
 /** Stinger: rubber pellets. daze = seconds slowed (moveMultiplier), shaky aim (instability) and blurred vision. */
 export const STINGER = { fuse: 1.5, radius: 230, maxDamage: 12, daze: 4, minDaze: 1.5, moveMultiplier: 0.55, instability: 0.7 };
-/** Gas: a cloud like smoke (blocks sight), smaller and shorter, that hurts dps to anyone inside it. */
+/** Gas: a see-through cloud, cut off by walls, that hurts dps to anyone inside it. */
 export const GAS = { fuse: 1.2, radius: 105, growTime: 1.5, duration: 10, fadeTime: 1.5, dps: 9 };
 /** Sticky charge: sticks on the first thing it hits and goes off when its thrower presses the grenade key again.
  *  armTime = how soon after it stops you can set it off. */
 export const STICKY = { armTime: 0.4, radius: 150, killRadius: 40, maxDamage: 110 };
-/** EMP: goes through walls. Gadgets and charges within radius stop working for jam seconds; flashlights go out. */
-export const EMP = { fuse: 1.5, radius: 280, jam: 8 };
+/** EMP: set off like a phone, hits the whole map. Enemy gadgets and charges stop working for jam seconds; their flashlights go out. */
+export const EMP = { jam: 8 };
 export const BREACH = { fuse: 2.5, radius: 140, maxDamage: 70, stun: 1.6, plantTime: 0.6 };
 export const SHAPED = { fuse: 3, radius: 160, maxDamage: 80, stun: 1.8, plantTime: 1.0 };
 export const SENSOR = { armTime: 1, radius: 260, scanEvery: 1.5, pingTime: 1.2, duration: 60, hitRadius: 8 };
