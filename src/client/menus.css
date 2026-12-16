@@ -683,3 +683,5 @@ label.setting { justify-content: flex-start; }
 .chat-game .chat-to.team { color: #6be09a; border-color: #6be09a; }
 .chat-game .chat-input { background: rgba(14, 16, 20, 0.75); color: #fff; border: 1px solid rgba(255, 255, 255, 0.5); border-radius: 6px; outline: none; }
 .chat-game.to-team .chat-input { border-color: #6be09a; }
+.lr-main > [hidden] { display: none; }
+.mission-card > p.mission-where { margin: 0 14px; }

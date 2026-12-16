@@ -244,6 +244,7 @@ $('loadout-done').addEventListener('click', closeLoadout);
 // --- Home screen tabs: Play, Loadouts, Settings (keybinds are a section of Settings) -------------------------------
 
 type Tab = 'play' | 'missions' | 'loadouts' | 'settings';
+let renderBoard: (() => void) | undefined; // set once the Missions tab is built (below)
 const navButtons = [...menu.querySelectorAll<HTMLButtonElement>('.home-nav button[data-tab]')];
 function showTab(tab: Tab): void {
   for (const b of navButtons) {
@@ -252,13 +253,14 @@ function showTab(tab: Tab): void {
   }
   for (const t of menu.querySelectorAll<HTMLElement>('.tab')) t.hidden = t.dataset.tab !== tab;
   try { localStorage.setItem('floorplan-tab', tab); } catch { /* private mode */ }
+  if (tab === 'missions') renderBoard?.(); // the map pictures need the tab on screen to draw
 }
 for (const b of navButtons) b.addEventListener('click', () => showTab(b.dataset.tab as Tab));
 buildSettings($('settings'));
 initPatchNotes($('open-news'));
 
 // Missions tab: today's three co-op missions. Play makes a lobby for that mission (public or private as set on Play).
-const renderBoard = buildMissionBoard($('mission-board'), (index) => void connectAndSend({ t: 'create', name: playerName(), public: newPublic, mission: index }));
+renderBoard = buildMissionBoard($('mission-board'), (index) => void connectAndSend({ t: 'create', name: playerName(), public: newPublic, mission: index }));
 let savedResult = ''; // the mission result already saved to this browser's stars
 
 // Settings (with keybinds inside) can also be opened over a match from the Esc menu.
@@ -690,7 +692,7 @@ function wire(c: Connection): void {
     $('pause-note').textContent = c.training ? 'Loadout changes are yours right away. Grenades and gadgets refill each time you fill a building.' : 'Loadout changes take effect when you next spawn.';
     $('quit').textContent = c.training ? 'Leave training' : 'Leave match';
   };
-  c.onLeft = () => { chat.hide(); chat.clear(); renderBoard(); show('menu'); };
+  c.onLeft = () => { chat.hide(); chat.clear(); renderBoard?.(); show('menu'); };
   c.onEnded = () => { if (c.lobby) c.onLobby(c.lobby); show('lobby'); };
   c.onError = (message) => { menuStatus.textContent = message; if (!lobbyScreen.hidden) lobbyStatus.textContent = message; };
   c.onClosed = () => {
