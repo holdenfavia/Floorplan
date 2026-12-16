@@ -19,6 +19,7 @@ export interface InputState {
   meleePressed?: boolean; // melee strike (V)
   crouch?: boolean; // crouching (C toggles it): slower, and hidden behind low cover
   light?: boolean; // gun flashlight (L toggles it; left out = on). Only matters on night maps
+  viewTime?: number; // online: the game time your screen showed other players at, so the server checks your shots against that (lag compensation)
   seq?: number; // online: counts up with every input you send, so the server can say which one it used last
 }
 

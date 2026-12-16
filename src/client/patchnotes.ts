@@ -16,9 +16,11 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 8, date: 'Dec 15', title: 'Molotovs',
+    id: 8, date: 'Dec 15', title: 'Molotovs and hit markers',
     notes: [
       { text: 'Molotov grenade: smashes on impact and burns for 8 seconds.', big: true },
+      { text: 'Hits and kills show instantly, with a hit marker.', big: true },
+      { text: 'Lag compensation: shots count where you saw the enemy.' },
     ],
   },
   {
