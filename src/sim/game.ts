@@ -5,7 +5,7 @@ import { cutHole, wallSpot, windowSpot, type Hole } from './breach';
 import { WOOD, woodHealth, distToRect } from './wood';
 import { blocksSight, objectiveRooms, TEST_MAP, type Block, type DoorDef, type MapDef } from './map';
 import { inConvex, NIGHT, outdoorsAt, windowLights, windowPool } from './night';
-import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
+import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, KNIFE_PICKUP, MELEE, PLAYER, ROUND_RESTART_DELAY, SHIELD, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
@@ -20,7 +20,7 @@ import type { KillEvent, Snapshot } from './protocol';
 import type { MissionView } from './missionplan';
 import { NO_ATTACH, SUPPRESSED_RANGE, withAttach, type Attach } from './attachments';
 import { inFill, SMOKE_CELL, smokeFill, type Fill } from './smokefill';
-import { HEAR_RANGE, SILENT_SPEED, STRIDE, type SoundEvent, type SoundKind } from './sound';
+import { HEAR_RANGE, SILENT_RANGE, SILENT_SPEED, STRIDE, type SoundEvent, type SoundKind } from './sound';
 
 /** One soldier's full state. Plain data, so it can be sent over the network as JSON later. */
 export interface Player {
@@ -314,11 +314,17 @@ interface Circle { x: number; y: number; r: number; fill?: Fill; filled?: number
 export interface Tracer {
   x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number;
   quiet?: boolean; // suppressed: enemies far away don't see it
+  silent?: boolean; // crossbow, throwing knife: enemies only see it right next to it, and there's no smoke puff
+  proj?: 'bolt' | 'knife'; // drawn as a crossbow bolt or a spinning knife instead of a bullet streak
+  shield?: boolean; // stopped on someone's riot shield (sparks instead of dust or blood)
   shooter: number; shot: number; pellet: number; // who fired it, their shot number and which pellet: matches your own predicted shots to the server's
   local?: boolean; // drawn on your screen before the server confirmed it
   victim?: number; damage?: number; // your browser's guess: who this shot hurt and by how much (until the server answers)
   kill?: boolean; // your browser's guess: this shot took them down (red hit marker)
 }
+
+/** A throwing knife lying on the floor, waiting to be picked up. */
+export interface GroundKnife { id: number; x: number; y: number; a: number; owner: number; team: number }
 
 /** Lag compensation: the server checks your shot against where enemies were on YOUR screen. */
 export const LAG_COMP = {
@@ -370,6 +376,9 @@ export class Game {
   director: Director | null = null;
   readonly tracers: Tracer[] = [];
   readonly thrown: Thrown[] = [];
+  /** Throwing knives lying where they landed this round. */
+  readonly knives: GroundKnife[] = [];
+  private nextKnifeId = 1;
   readonly blasts: Blast[] = [];
   /** Noises from the last second: gunshots, footsteps, doors... (see sound.ts). */
   readonly sounds: SoundEvent[] = [];
@@ -706,6 +715,7 @@ export class Game {
     for (const d of this.doors) resetDoor(d);
     this.layoutEpoch++; // everyone knows how the house starts again
     this.thrown.length = 0;
+    this.knives.length = 0;
     this.blasts.length = 0;
     this.pings.length = 0;
     this.kills.length = 0;
@@ -1157,10 +1167,11 @@ export class Game {
   }
 
   /** Something made a noise. During prediction only the live pass counts (a replay already played it). */
-  sound(k: SoundKind, x: number, y: number, src: number, w?: string, q?: number, sup?: boolean): void {
+  sound(k: SoundKind, x: number, y: number, src: number, w?: string, q?: number, sup?: boolean | 'silent'): void {
     if (this.predicting === 'replay') return;
     const e: SoundEvent = { id: 0, k, x: Math.round(x), y: Math.round(y), time: this.time, src };
     if (sup) e.sup = 1;
+    if (sup === 'silent') e.sil = 1;
     if (w) e.w = w;
     if (q !== undefined) e.q = Math.round(q * 100) / 100;
     if (this.predicting === 'live') { this.predictedSounds.push(e); return; }
@@ -1247,7 +1258,7 @@ export class Game {
     // Sliding along a wall shouldn't keep building up speed into it.
     if (dt > 0) { p.vx = (p.x - ox) / dt; p.vy = (p.y - oy) / dt; }
     this.footsteps(p, Math.hypot(p.x - ox, p.y - oy), dt);
-    if (!this.predicting) this.glassCuts(p);
+    if (!this.predicting) { this.glassCuts(p); this.pickUpKnives(p); }
     if (this.predicting === 'live' && inp.interactPressed) this.predictDoor(p, inp);
 
     if (!this.predicting) {
@@ -1260,6 +1271,33 @@ export class Game {
     if (inp.meleePressed && p.meleeLeft <= 0 && p.throwLeft <= 0) this.melee(p);
     if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing or striking: no shooting
     this.updateWeapon(p, inp, dt, Math.abs(turn));
+  }
+
+  /** Walking over throwing knives on the floor picks them up, if you carry throwing knives and have room. */
+  private pickUpKnives(p: Player): void {
+    if (!this.knives.length || !p.alive) return;
+    const slot = p.loadout.indexOf('knives');
+    if (slot < 0) return;
+    const max = this.gun(p, 'knives').magazineSize;
+    for (let i = this.knives.length - 1; i >= 0 && p.ammo[slot] < max; i--) {
+      const k = this.knives[i];
+      if (Math.hypot(k.x - p.x, k.y - p.y) > KNIFE_PICKUP.reach) continue;
+      this.knives.splice(i, 1);
+      p.ammo[slot]++;
+      this.sound('shell', p.x, p.y, p.id, 'knives');
+    }
+  }
+
+  /** A throwing knife comes to rest on the floor at (x, y). */
+  private dropKnife(owner: Player, x: number, y: number, a: number): void {
+    this.knives.push({ id: this.nextKnifeId++, x: Math.round(x), y: Math.round(y), a: Math.round(a * 100) / 100, owner: owner.id, team: owner.team });
+    if (this.knives.length > KNIFE_PICKUP.max) this.knives.shift();
+  }
+
+  /** Is `o` holding a riot shield up toward a hit coming in at point (x, y)? */
+  shieldFaces(o: Player, x: number, y: number, ox = o.x, oy = o.y): boolean {
+    if (!o.alive || !this.weapon(o).shield) return false;
+    return Math.abs(angleDiff(o.aim, Math.atan2(y - oy, x - ox))) <= deg(SHIELD.arcDeg);
   }
 
   /** A footstep every STRIDE of walking. Slow walking (steady aim) is quieter; shuffling makes none. */
@@ -1333,10 +1371,10 @@ export class Game {
       }
       p.reloadLeft = 0;
     }
-    const noReload = this.mode === 'chamber'; // One in the Chamber: the only way to get a bullet is a kill
+    const noReload = this.mode === 'chamber' || !!w.thrown; // One in the Chamber: the only way to get a bullet is a kill. Knives: pick them up
     if (inp.reloadPressed && mag() < w.magazineSize && !noReload) { this.startReload(p, w); return; }
     if (noReload && mag() <= 0) {
-      if (inp.firePressed && p.cooldown <= 0 && !this.predicting) this.knife(p);
+      if (inp.firePressed && p.cooldown <= 0 && !this.predicting && !w.thrown) this.knife(p);
       return;
     }
 
@@ -1370,7 +1408,7 @@ export class Game {
     // Shotgun shell into a door from up close: it comes off its hinges.
     for (const [i, dmg] of this.doorHits) if (dmg >= DOOR_BLOW.minDamage) this.blowDoor(this.doors[i], p);
     p.instability = Math.min(p.instability + w.shotInstability * shells, 1);
-    this.sound('shot', p.x + Math.cos(p.aim) * PLAYER.radius, p.y + Math.sin(p.aim) * PLAYER.radius, p.id, w.id, shells > 1 ? 1 : undefined, w.suppressed);
+    this.sound('shot', p.x + Math.cos(p.aim) * PLAYER.radius, p.y + Math.sin(p.aim) * PLAYER.radius, p.id, w.id, shells > 1 ? 1 : undefined, w.silent ? 'silent' : w.suppressed);
     if (!this.predicting) this.director?.shot(this, p);
     const kick = deg(w.recoilKickDeg) * shells;
     p.recoil = clamp(p.recoil + kick * (rand() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
@@ -1385,26 +1423,34 @@ export class Game {
     if (shooter.crouch) dist = Math.min(dist, castRay(shooter.x, shooter.y, angle, dist, this.lowCoverNear(shooter.x, shooter.y)));
     let victim: Player | null = null;
     let coverHit = Infinity; // where the bullet hit low cover that someone crouched behind
+    let shieldHit = false; // stopped on a riot shield
     const lag = !this.predicting && !shooter.bot && this.viewTime >= 0;
     for (const o of this.players) {
       if (o === shooter || o.id === shooter.id || !o.alive) continue;
       // Online: test the enemy where the shooter's screen showed them a moment ago (see LAG_COMP).
       const at = (lag && this.rewound(o, this.viewTime)) || o;
+      // Riot shield: a bullet coming at its front stops on it (it sticks out a little past their body).
+      if (this.weapon(o).shield) {
+        const ts = rayCircle(shooter.x, shooter.y, dx, dy, at.x, at.y, PLAYER.radius + SHIELD.reach);
+        if (ts < dist && this.shieldFaces(o, shooter.x + dx * ts, shooter.y + dy * ts, at.x, at.y)) {
+          dist = ts; victim = null; shieldHit = true; continue;
+        }
+      }
       const t = rayCircle(shooter.x, shooter.y, dx, dy, at.x, at.y, PLAYER.radius);
       if (t >= dist) continue;
       if (o.crouch && Math.hypot(at.x - shooter.x, at.y - shooter.y) >= COVER.lookOver) {
         const c = castRay(shooter.x, shooter.y, angle, t, this.lowCoverNear(at.x, at.y));
         if (c < t) { coverHit = Math.min(coverHit, c); continue; }
       }
-      dist = t; victim = o;
+      dist = t; victim = o; shieldHit = false;
     }
-    if (coverHit < dist) { dist = coverHit; victim = null; }
+    if (coverHit < dist) { dist = coverHit; victim = null; shieldHit = false; }
     // Sensors and decoys on the ground can be shot to pieces.
     let gadget: Thrown | null = null;
     for (const g of this.thrown) {
       if (g.kind !== 'sensor' && g.kind !== 'decoy' && g.kind !== 'alarm') continue;
       const t = rayCircle(shooter.x, shooter.y, dx, dy, g.x, g.y, g.kind === 'sensor' ? SENSOR.hitRadius : g.kind === 'alarm' ? ALARM.hitRadius : DECOY.hitRadius);
-      if (t < dist) { dist = t; victim = null; gadget = g; }
+      if (t < dist) { dist = t; victim = null; gadget = g; shieldHit = false; }
     }
     const muzzle = Math.min(PLAYER.radius + (w.barrelLength ?? 16), dist);
     const tracer: Tracer = {
@@ -1414,6 +1460,9 @@ export class Game {
       shooter: shooter.id, shot, pellet,
     };
     if (w.suppressed) tracer.quiet = true;
+    if (w.silent) tracer.quiet = tracer.silent = true;
+    if (w.projectile) tracer.proj = w.projectile;
+    if (shieldHit) tracer.shield = true;
     if (this.predicting) {
       // Only a guess: no damage. Your screen shows the hit (blood splash, hit marker) right away;
       // if the server says it missed, the splash turns to dust and no blood stays on the floor.
@@ -1425,6 +1474,13 @@ export class Game {
     }
     if (gadget) this.thrown.splice(this.thrown.indexOf(gadget), 1);
     this.tracers.push(tracer);
+    // A thrown knife drops where it stopped: under whoever it hit, or just short of the wall.
+    if (w.thrown) {
+      const back = victim ? 0 : dist < w.maxRange - 1 ? KNIFE_PICKUP.wallGap : 0;
+      const kd = Math.max(PLAYER.radius, dist - back);
+      this.dropKnife(shooter, shooter.x + dx * kd, shooter.y + dy * kd, angle);
+    }
+    if (shieldHit) { this.sound('impact', tracer.x2, tracer.y2, shooter.id); return; }
     // One thud per person hit per shot, and a couple of wall impacts (not one per shotgun pellet).
     if (victim && victim.bot !== 'target') {
       if (!this.sounds.some((e) => e.k === 'hit' && e.src === victim!.id && e.time === this.time)) this.sound('hit', victim.x, victim.y, victim.id);
@@ -1492,6 +1548,8 @@ export class Game {
     const chamber = this.mode === 'chamber';
     const o = this.meleeTarget(p, chamber ? CHAMBER.knifeRange - PLAYER.radius : MELEE.reach, MELEE.arcDeg);
     if (!o) return;
+    // Straight into a riot shield: it bounces off.
+    if (!chamber && this.shieldFaces(o, p.x, p.y)) { this.sound('impact', o.x, o.y, p.id); return; }
     // From behind (they're facing away from you): a takedown.
     const behind = Math.abs(angleDiff(o.aim, Math.atan2(o.y - p.y, o.x - p.x))) < deg(60);
     this.sound('hit', o.x, o.y, o.id);
@@ -2347,11 +2405,13 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     || eyes.some((e) => Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius || game.canSeePoint(e, t.x, t.y)));
   // Only noises close enough to hear: near you (or near whoever you're watching). Your own are always sent.
   const sounds = game.sounds.filter((e) => game.time - e.time < 0.5 && (!eyes || e.src === viewerId
-    || eyes.some((v) => Math.hypot(e.x - v.x, e.y - v.y) < (e.sup ? SUPPRESSED_RANGE : HEAR_RANGE[e.k] * (e.k === 'step' ? 0.35 + 0.65 * (e.q ?? 1) : 1)))));
+    || eyes.some((v) => Math.hypot(e.x - v.x, e.y - v.y) < (e.sil ? SILENT_RANGE : e.sup ? SUPPRESSED_RANGE : HEAR_RANGE[e.k] * (e.k === 'step' ? 0.35 + 0.65 * (e.q ?? 1) : 1)))));
   // Gunfire is visible from anywhere, except a suppressed enemy's: only up close (or if you can see the shooter).
   const tracers = !eyes ? game.tracers : game.tracers.filter((t) => !t.quiet || t.shooter === viewerId
     || players.some((p) => p.id === t.shooter) // a teammate, or an enemy you can see
-    || eyes.some((v) => Math.hypot(t.x1 - v.x, t.y1 - v.y) < SUPPRESSED_RANGE || Math.hypot(t.x2 - v.x, t.y2 - v.y) < 120)); // or it landed right by you
+    || eyes.some((v) => Math.hypot(t.x1 - v.x, t.y1 - v.y) < (t.silent ? SILENT_RANGE : SUPPRESSED_RANGE) || Math.hypot(t.x2 - v.x, t.y2 - v.y) < 120)); // or it landed right by you
+  // Throwing knives on the floor: your team's, and any you can see.
+  const knives = !eyes ? game.knives : game.knives.filter((k) => k.team === team || eyes.some((e) => game.canSeePoint(e, k.x, k.y)));
   // Night: enemies you can't see whose flashlight shines into your view. You see the light, not them.
   const seen = eyes ? rememberSights(game, viewerId, eyes) : null;
   const beams = game.night && eyes ? game.players.filter((q) => !players.includes(q) && eyes.some((e) => game.beamSeenBy(e, q)))
@@ -2382,6 +2442,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     players: players.map((p) => (p.id === viewerId ? p : slimPlayer(p))),
     tracers,
     thrown,
+    knives,
     blasts: seen ? game.blasts.filter((b) => seen.blasts.has(b)) : game.blasts,
     sounds,
     pings: game.pings.filter((p) => p.team === team),
