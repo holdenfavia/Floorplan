@@ -170,6 +170,16 @@ function bakeMap(map: MapDef, holes: Hole[], debris: Debris): Tile[] {
   return tiles;
 }
 
+/** A small picture of a whole map for the lobby's map cards: scaled to fill out, centred, cropped to the canvas. */
+export function drawMapPreview(out: HTMLCanvasElement, map: MapDef): void {
+  const scale = Math.max(out.width / map.width, out.height / map.height);
+  const [canvas] = makeCanvas(map.width * scale, map.height * scale);
+  paintTile({ x: 0, y: 0, w: map.width, h: map.height, scale, canvas }, map, [], []);
+  const ctx = out.getContext('2d')!;
+  ctx.clearRect(0, 0, out.width, out.height);
+  ctx.drawImage(canvas, (out.width - canvas.width) / 2, (out.height - canvas.height) / 2);
+}
+
 function paintTile(t: Tile, map: MapDef, holes: Hole[], debris: Debris): void {
   const ctx = t.canvas.getContext('2d')!;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
