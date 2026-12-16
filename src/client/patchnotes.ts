@@ -22,9 +22,10 @@ export const PATCHES: Patch[] = [
     ],
   },
   {
-    id: 8, date: 'Dec 15', title: 'Molotovs and hit markers',
+    id: 8, date: 'Dec 15', title: 'Molotovs, claymores and hit markers',
     notes: [
       { text: 'Molotov grenade: smashes on impact and burns for 8 seconds.', big: true },
+      { text: 'Claymore gadget for defenders: plant it, or rig a trip wire across a doorway or hole.', big: true },
       { text: 'Hits and kills show instantly, with a hit marker.', big: true },
       { text: 'Lag compensation: shots count where you saw the enemy.' },
     ],

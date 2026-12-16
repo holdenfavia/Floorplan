@@ -100,7 +100,7 @@ export const PRICES: Record<WeaponId | GearId, number> = {
   doublebarrel: 900, shotgun: 1100, smg: 1200, pdw: 1400, slug: 1500, spas12: 1600,
   carbine: 1800, rifle: 2200, dmr: 2600, marksman: 3000, lmg: 3200,
   flash: 200, smoke: 300, frag: 300, molotov: 400,
-  decoy: 200, alarm: 200, sensor: 300, doorcam: 300, barricade: 300, breach: 400, shaped: 500, punch: 150,
+  decoy: 200, alarm: 200, sensor: 300, doorcam: 300, barricade: 300, breach: 400, shaped: 500, punch: 150, claymore: 400,
 };
 
 // ---------------------------------------------------------------- Bomb Defuse and Hostage Rescue
