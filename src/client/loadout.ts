@@ -98,7 +98,11 @@ function gunStats(w: Weapon): string {
   const rate = burst > 1
     ? `${burst}-round bursts`
     : `${Math.round(60 / w.fireInterval)} per min${w.automatic ? ', auto' : ''}`;
-  const parts = [kill, `${w.magazineSize} rounds`, rate, w.reloadStyle === 'shells' ? `${w.reloadTime}s per shell` : `${fullReloadTime(w)}s reload`];
+  const parts = w.thrown
+    ? [kill, `${w.magazineSize} knives`, rate, 'pick them back up']
+    : [kill, `${w.magazineSize} round${w.magazineSize > 1 ? 's' : ''}`, rate, w.reloadStyle === 'shells' ? `${w.reloadTime}s per shell` : `${fullReloadTime(w)}s reload`];
+  if (w.shield) parts.push('blocks bullets from the front');
+  if (w.silent) parts.push('silent');
   if (w.moveSpeedMultiplier && w.moveSpeedMultiplier < 1) parts.push(`${Math.round((1 - w.moveSpeedMultiplier) * 100)}% slower walk`);
   return parts.join(' · ');
 }
@@ -129,7 +133,7 @@ const STATS: Stat[] = [
   { label: 'Range', value: (w) => w.maxRange, higherIsBetter: true, text: (w) => `${Math.round(w.maxRange / 10)} m` },
   { label: 'Accuracy', value: spreadScore, higherIsBetter: false, text: () => '' },
   { label: 'Mobility', value: mobility, higherIsBetter: true, text: (w) => `${Math.round((w.moveSpeedMultiplier ?? 1) * 100)}% walk` },
-  { label: 'Reload', value: (w) => fullReloadTime(w), higherIsBetter: false, text: (w) => `${fullReloadTime(w)}s` },
+  { label: 'Reload', value: (w) => fullReloadTime(w), higherIsBetter: false, text: (w) => (w.thrown ? 'pick up' : `${fullReloadTime(w)}s`) },
 ];
 
 const ALL_GUNS = [...PRIMARIES, ...SECONDARIES];

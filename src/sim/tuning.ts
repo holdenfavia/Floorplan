@@ -48,6 +48,20 @@ export const MELEE = {
   busyTime: 0.35, // seconds your hands are busy afterwards: no shooting
 };
 
+/** Riot shield (Weapon.shield): while it's in your hands, bullets, pellets, bolts, knives and melee strikes
+ *  coming from in front of you stop on it. Grenades, fire and anything from the side or behind still get you. */
+export const SHIELD = {
+  arcDeg: 70, // covers this far either side of where you aim (140 degrees in all)
+  reach: 5, // sticks out this far past your body, so shots that would just graze you hit it instead
+};
+
+/** Throwing knives (Weapon.thrown) lying on the floor. */
+export const KNIFE_PICKUP = {
+  reach: 24, // walk this close to one (from your middle) to pick it up
+  wallGap: 8, // a knife that hits a wall drops this far back from it
+  max: 60, // most knives on the floor at once; the oldest goes when another lands
+};
+
 /** Crouching (C) behind low cover (counters, sofas, sandbags...). Tucked in close to it, you're
  *  hidden from anyone on the other side and their bullets hit the cover. Your own shots hit it too,
  *  so stand up to shoot back. Walls and crates are tall: crouching changes nothing there. */

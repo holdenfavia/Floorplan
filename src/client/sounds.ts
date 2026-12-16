@@ -72,4 +72,8 @@ export const WEAPON_SOUNDS: Record<string, { sample: SampleName; gain: number; r
   slug: { sample: 'shot-shotgun', gain: 1, rate: 0.92, pumpAfter: 0.4 },
   doublebarrel: { sample: 'shot-shotgun', gain: 1.05, rate: 0.96 },
   spas12: { sample: 'shot-shotgun', gain: 1, rate: 1.04 },
+  // Silent kit: the game sends these as quiet 'sil' shots; audio.ts plays a soft swish instead of a bang.
+  shield: { sample: 'shot-pistol', gain: 0.8, rate: 1 },
+  crossbow: { sample: 'throw', gain: 0.5, rate: 0.7 },
+  knives: { sample: 'throw', gain: 0.45, rate: 1.3 },
 };

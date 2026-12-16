@@ -179,6 +179,8 @@ class GameAudio {
       case 'shot': {
         const g = WEAPON_SOUNDS[e.w ?? ''] ?? WEAPON_SOUNDS.rifle;
         // Suppressed: a short, much quieter, higher-pitched cough with no echo down the halls.
+        // Crossbow or knife: just the swish of it leaving your hand.
+        if (e.sil) { this.at(e, g.sample, { gain: g.gain, rate: g.rate, near: mine }); return; }
         if (e.sup) this.at(e, g.sample, { gain: g.gain * 0.3, rate: g.rate * 1.45, near: mine });
         else this.at(e, g.sample, { gain: g.gain * (e.q ? 1.25 : 1), rate: g.rate, echo: true, near: mine });
         if (g.pumpAfter) this.at(e, 'pump', { delay: g.pumpAfter, gain: 0.55, near: mine, kind: 'pump' });

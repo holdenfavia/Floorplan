@@ -3,7 +3,7 @@ import { inPaintArea, rectInPaintArea, setPaintArea } from './paintarea';
 import { drawEnvGround, drawFloorStyle, drawPalm, drawPropArt, floorStyle } from './propart';
 import { key } from './keybinds';
 import { DOOR_BLOW } from '../sim/tuning';
-import type { Door, Player, Tracer } from '../sim/game';
+import type { Door, GroundKnife, Player, Tracer } from '../sim/game';
 import type { Attach } from '../sim/attachments';
 import type { Rect } from '../sim/types';
 import type { Hole } from '../sim/breach';
@@ -1739,7 +1739,7 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): v
   const [grip, front] = HANDS[weapon] ?? HANDS.carbine;
   const pistol = grip === front;
   let gx = steady ? 1 : 0, gr = 0;
-  const gy = 0;
+  const gy = w.shield ? 8 : 0; // riot shield: the pistol comes round the shield's right edge
   gx -= kick * 2.4;
   if (reloading) {
     const tilt = Math.min(1, reloadT * 6, (1 - reloadT) * 6); // tilt in, hold, tilt back
@@ -1771,8 +1771,10 @@ export function drawPlayerArt(ctx: Ctx, p: Player, weapon: WeaponId, now = 0): v
     else frontHand = lerp(well, G(front, -1), (t - 0.8) / 0.2);
   }
   if (raise < 0.6) frontHand = [3, -7]; // off-hand waits at the chest while the gun comes up
+  if (w.shield) frontHand = [10 + strike * 6, -6]; // riot shield: the off hand holds the shield's grip
   arm(ctx, kit, 3, 9.5, gripHand[0], gripHand[1], 1);
   arm(ctx, kit, 3, -9.5, frontHand[0], frontHand[1], -1);
+  if (w.shield) drawShieldSlab(ctx, strike * 6 - kick * 1.5);
   if (mag) {
     ctx.fillStyle = '#2a2b2e';
     ctx.fillRect(mag[0] - 1.5, mag[1] - 5.5, 3, 5.5);
@@ -1866,10 +1868,28 @@ function drawPaperTarget(ctx: Ctx, p: Player) {
   ctx.restore();
 }
 
+/** Riot shield seen from above: a curved slab in front of the body, a little to the left of the gun hand.
+ *  It covers SHIELD.arcDeg either side of the aim in the game rules; the drawing shows roughly the same. */
+function drawShieldSlab(ctx: Ctx, push: number) {
+  const R = PLAYER.radius + 4 + push, a0 = -1.15, a1 = 0.55;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = OUTLINE; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.arc(-2, 0, R, a0, a1); ctx.stroke();
+  ctx.strokeStyle = '#2f3a44'; ctx.lineWidth = 4.2;
+  ctx.beginPath(); ctx.arc(-2, 0, R, a0, a1); ctx.stroke();
+  ctx.strokeStyle = 'rgba(190,215,235,0.55)'; ctx.lineWidth = 1; // clear polycarbonate face catching the light
+  ctx.beginPath(); ctx.arc(-2, 0, R + 1.4, a0 + 0.08, a1 - 0.08); ctx.stroke();
+  ctx.strokeStyle = 'rgba(140,190,230,0.9)'; ctx.lineWidth = 2.2; // viewport
+  ctx.beginPath(); ctx.arc(-2, 0, R, -0.42, -0.08); ctx.stroke();
+  ctx.restore();
+}
+
 /** Where the hands go on each gun: [grip x, front hand x]. Player space, facing +x. */
 const HANDS: Record<WeaponId, [number, number]> = {
   carbine: [9, 20], marksman: [9, 19], smg: [8, 18], pdw: [7, 16], rifle: [9, 21], lmg: [9, 22],
   shotgun: [9, 20.5], slug: [9, 21.5], doublebarrel: [9, 19], spas12: [9, 20.5], dmr: [9, 21], pistol: [15, 15], revolver: [16, 16], machinepistol: [15, 15],
+  shield: [15, 15], crossbow: [10, 19], knives: [11, 11],
 };
 
 /** Guns seen from above, pointing along +x. They end where the game puts the muzzle. */
@@ -1987,6 +2007,48 @@ export function drawShotDecals(ctx: Ctx, tracers: Tracer[], round: number): void
 }
 
 const PUFF_TIME = 0.9;
+const FLIGHT_SPEED = { bolt: 2600, knife: 1100 }; // how fast bolts and knives are drawn flying (the hit itself is instant)
+
+/** A crossbow bolt or throwing knife flying along the shot's path: no flash, no streak. */
+function drawProjectile(ctx: Ctx, t: Tracer, age: number, ang: number) {
+  const len = Math.hypot(t.x2 - t.x1, t.y2 - t.y1);
+  const d = age * FLIGHT_SPEED[t.proj!];
+  if (d > len + 2) return;
+  const x = t.x1 + Math.cos(ang) * Math.min(d, len), y = t.y1 + Math.sin(ang) * Math.min(d, len);
+  ctx.save();
+  ctx.translate(x, y);
+  if (t.proj === 'bolt') {
+    ctx.rotate(ang);
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 1; // faint whoosh behind it
+    ctx.beginPath(); ctx.moveTo(-Math.min(d, 40), 0); ctx.lineTo(-10, 0); ctx.stroke();
+    ctx.fillStyle = OUTLINE; ctx.fillRect(-11, -1.1, 13, 2.2);
+    ctx.fillStyle = '#9aa0a6'; ctx.fillRect(-10.5, -0.6, 12, 1.2);
+    ctx.fillStyle = '#c94a3a'; ctx.fillRect(-11, -1.6, 3, 3.2); // fletching
+  } else {
+    ctx.rotate(ang + age * 40); // tumbling end over end
+    ctx.fillStyle = OUTLINE; ctx.fillRect(-6, -1.4, 12, 2.8);
+    ctx.fillStyle = '#2a2b2e'; ctx.fillRect(-5.5, -0.9, 4.5, 1.8);
+    ctx.fillStyle = '#c9ccd0'; ctx.fillRect(-1, -0.9, 6.5, 1.8);
+  }
+  ctx.restore();
+}
+
+/** Throwing knives lying on the floor, waiting to be picked up. */
+export function drawGroundKnives(ctx: Ctx, knives: GroundKnife[], now: number) {
+  for (const k of knives) {
+    ctx.save();
+    ctx.translate(k.x, k.y);
+    ctx.rotate(k.a);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(-5, -0.5, 12, 3);
+    ctx.fillStyle = OUTLINE; ctx.fillRect(-6, -1.6, 13, 3.2);
+    ctx.fillStyle = '#2a2b2e'; ctx.fillRect(-5.5, -1.1, 5, 2.2);
+    ctx.fillStyle = '#c9ccd0'; ctx.fillRect(-0.5, -1.1, 7, 2.2);
+    // A slow glint so they're easy to spot.
+    const g = 0.5 + 0.5 * Math.sin(now * 3 + k.id);
+    ctx.fillStyle = `rgba(255,255,255,${0.25 + 0.5 * g})`; ctx.fillRect(1, -0.6, 4, 0.8);
+    ctx.restore();
+  }
+}
 
 /** Gunfire you can't see: a little puff of gun smoke where the shooter is, instead of the bullet's path.
  *  Drawn over the fog. One puff per trigger pull (shotgun pellets share one). */
@@ -2026,7 +2088,8 @@ export function drawShotEffects(ctx: Ctx, tracers: Tracer[], now: number): void 
     const age = Math.max(0, now - t.time);
     const lineA = 1 - age / TRACER_TIME;
     const ang = Math.atan2(t.y2 - t.y1, t.x2 - t.x1);
-    if (lineA > 0) {
+    if (t.proj) drawProjectile(ctx, t, age, ang);
+    else if (lineA > 0) {
       const g = ctx.createLinearGradient(t.x1, t.y1, t.x2, t.y2);
       g.addColorStop(0, `rgba(255,240,190,${lineA * 0.9})`);
       g.addColorStop(1, `rgba(255,190,90,${lineA * 0.35})`);
@@ -2049,10 +2112,25 @@ export function drawShotEffects(ctx: Ctx, tracers: Tracer[], now: number): void 
       ctx.fill();
       ctx.restore();
     }
-    const impA = 1 - age / IMPACT_TIME;
+    // Bolts and knives land when the drawn one gets there, not the instant they leave.
+    const hitAge = t.proj ? age - Math.hypot(t.x2 - t.x1, t.y2 - t.y1) / FLIGHT_SPEED[t.proj] : age;
+    if (hitAge < 0) continue;
+    const impA = 1 - hitAge / IMPACT_TIME;
     if (impA > 0) {
       const grow = 1 - impA;
-      if (t.hitPlayer) {
+      if (t.shield) {
+        // Stopped on a riot shield: a bright spray of sparks bouncing back.
+        const back = ang + Math.PI;
+        ctx.strokeStyle = `rgba(255,235,170,${impA})`;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        for (const s of [-1, -0.45, 0.1, 0.6, 1.1]) {
+          const a = back + s, d0 = 2 + grow * 10, d1 = 6 + grow * 22;
+          ctx.moveTo(t.x2 + Math.cos(a) * d0, t.y2 + Math.sin(a) * d0);
+          ctx.lineTo(t.x2 + Math.cos(a) * d1, t.y2 + Math.sin(a) * d1);
+        }
+        ctx.stroke();
+      } else if (t.hitPlayer) {
         ctx.fillStyle = `rgba(170,20,15,${impA * 0.8})`;
         for (let i = 0; i < 5; i++) {
           const a = ang + (i - 2) * 0.35, d = 4 + grow * (8 + i * 2);

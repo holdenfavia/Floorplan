@@ -1,4 +1,4 @@
-import type { Beam, Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
+import type { Beam, Blast, Objective, Ping, Player, Thrown, Tracer, GroundKnife } from './game';
 import type { Gear, RoleGadgets } from './gear';
 import type { Hole } from './breach';
 import type { MapPick, MapSize } from './environments';
@@ -100,6 +100,7 @@ export interface Snapshot {
   players: Player[]; // only the ones you can see (yourself, teammates, visible enemies)
   tracers: Tracer[]; // gunfire is always visible
   thrown: Thrown[]; // grenades and gadgets you can see or hear, and every smoke cloud
+  knives?: GroundKnife[]; // throwing knives on the floor: your team's, and ones you can see
   blasts: Blast[]; // explosions and flashes you saw go off (not ones behind walls)
   sounds: SoundEvent[]; // noises from the last half second that you're close enough to hear
   beams?: Beam[]; // night: flashlight beams of enemies you can't see that shine into your view

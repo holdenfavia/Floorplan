@@ -104,7 +104,7 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
       ctx.textAlign = 'center';
       ctx.font = `600 11px ${FONT}`;
       ctx.fillStyle = EMPTY;
-      ctx.fillText('RELOAD (R)', mid, -10);
+      ctx.fillText(w.thrown ? 'PICK UP YOUR KNIVES' : 'RELOAD (R)', mid, -10);
     }
   }
 
@@ -329,7 +329,30 @@ export function drawGunIcon(ctx: Ctx, weapon: WeaponId, x: number, y: number, w:
   const spec = ICONS[weapon];
   if (spec) { drawSpecIcon(ctx, spec); ctx.restore(); return; }
   ctx.beginPath();
-  if (weapon === 'marksman') {
+  if (weapon === 'shield') {
+    // Riot shield: a tall slab with a viewport, pistol poking out beside it.
+    ctx.roundRect(22, 0, 30, 26, 3);
+    ctx.rect(56, 9, 22, 5); ctx.rect(57, 14, 6, 9);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath(); ctx.roundRect(27, 4, 20, 6, 2); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  } else if (weapon === 'crossbow') {
+    // Crossbow: stock, rail, limbs at the front, bolt sticking out.
+    ctx.moveTo(0, 12); ctx.lineTo(20, 11); ctx.lineTo(20, 17); ctx.lineTo(0, 20); ctx.closePath();
+    ctx.rect(20, 10, 60, 4);
+    ctx.moveTo(30, 14); ctx.lineTo(37, 14); ctx.lineTo(34, 22); ctx.lineTo(28, 22); ctx.closePath();
+    ctx.rect(74, 1, 4, 24);
+    ctx.rect(34, 8.5, 64, 1.6);
+    ctx.fill();
+  } else if (weapon === 'knives') {
+    // Two throwing knives.
+    for (const y of [5, 15]) {
+      ctx.rect(14, y, 22, 5);
+      ctx.moveTo(36, y - 1); ctx.lineTo(76, y + 1); ctx.lineTo(90, y + 2.5); ctx.lineTo(76, y + 4.5); ctx.lineTo(36, y + 6); ctx.closePath();
+    }
+    ctx.fill();
+  } else if (weapon === 'marksman') {
     // Marksman rifle: long barrel, thumbhole stock, scope, short box mag.
     ctx.moveTo(0, 13); ctx.lineTo(4, 10); ctx.lineTo(22, 10); ctx.lineTo(30, 11);
     ctx.lineTo(70, 11); ctx.lineTo(70, 12.5); ctx.lineTo(100, 12.5); ctx.lineTo(100, 14.5);

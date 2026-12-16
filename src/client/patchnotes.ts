@@ -16,11 +16,19 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 13, date: 'Dec 16', title: 'Range tools',
+    id: 14, date: 'Dec 16', title: 'Range tools',
     notes: [
       { text: 'Range tools in training (Esc menu): spawn targets or bots and pick how they act.', big: true },
       { text: 'Pop-up reaction drill. Your reaction time shows after every hit.', big: true },
       { text: 'Signposts removed from the training range.' },
+    ],
+  },
+  {
+    id: 13, date: 'Dec 16', title: 'Riot shield, crossbow, throwing knives',
+    notes: [
+      { text: 'Riot shield: blocks bullets from the front. Pistol only, slow walk.', big: true },
+      { text: 'Crossbow: silent, no smoke puff, 1 hit kills, slow to reload.', big: true },
+      { text: 'Throwing knives (sidearm): silent, short range, walk over them to pick them up.', big: true },
     ],
   },
   {

@@ -421,6 +421,52 @@ const SPRITES: Record<WeaponId, Sprite> = {
     p.rect(24, 40, 10, 4, 'cut', 2); // selector
     p.trigger(46, 46, 24, 14);
   } },
+
+  // ---------------------------------------------------------------- new kit
+  shield: { w: 200, h: 130, draw: (p) => {
+    // Riot shield seen from the front: tall slab with a viewport, and the pistol that goes with it
+    p.rect(14, 4, 92, 122, 'poly', 10);
+    p.rect(22, 12, 76, 106, 'metal', 6);
+    p.rect(32, 20, 56, 22, 'cut', 4); // viewport
+    p.rect(34, 22, 52, 18, 'hi', 3);
+    for (const y of [58, 74, 90]) p.rect(28, y, 64, 2, 'hi', 1); // ribs
+    p.rect(14, 4, 92, 3, 'hi', 2);
+    // Pistol beside it
+    p.rect(118, 52, 74, 13, 'metal', 2);
+    p.slots(123, 54, 2, 9, 4, 2);
+    p.poly([[120, 65], [190, 65], [190, 72], [160, 72], [157, 75], [140, 75], [136, 98], [120, 99], [118, 96], [124, 72]], 'poly');
+    p.trigger(140, 72, 18, 10);
+  } },
+
+  crossbow: { w: 260, h: 100, draw: (p) => {
+    // Modern crossbow: skeleton stock, long rail with a bolt, limbs swept back at the front, scope
+    p.poly([[4, 40], [60, 44], [70, 48], [70, 60], [50, 62], [20, 72], [4, 72]], 'poly'); // stock
+    p.rect(18, 50, 26, 8, 'cut', 3); // skeleton cut-out
+    p.rect(66, 44, 150, 10); // rail
+    p.slots(80, 46, 3, 3, 14, 6, 'cut');
+    p.poly([[86, 54], [120, 54], [116, 64], [104, 66], [98, 82], [84, 82], [88, 64]], 'poly'); // grip
+    p.trigger(104, 62, 16, 11);
+    p.rect(196, 34, 12, 34, 'metal', 2); // riser
+    p.curve([202, 36], [230, 20], [214, 4], 'poly', 5); // limbs
+    p.curve([202, 66], [230, 82], [214, 96], 'poly', 5);
+    p.line([[214, 5], [96, 49], [214, 95]], 'metal', 1.2); // string drawn back
+    p.rect(96, 47, 150, 3, 'metal', 1); // bolt
+    p.poly([[246, 45], [256, 48.5], [246, 52]]); // broadhead
+    p.poly([[96, 42], [112, 47], [96, 47]], 'wood'); // fletching
+    p.scope(112, 18, 70, 44);
+  } },
+
+  knives: { w: 200, h: 110, draw: (p) => {
+    // Three throwing knives, fanned out
+    const knife = (y: number, tilt: number) => {
+      p.poly([[12, y + 4 + tilt], [70, y + 1 + tilt * 0.6], [70, y + 15 - tilt * 0.6], [12, y + 12 - tilt]], 'poly'); // wrapped handle
+      p.slots(20, y + 5, 3, 6, 6, 5, 'cut');
+      p.circle(16, y + 8, 3, 'cut');
+      p.poly([[70, y - 1], [150, y + 2], [192, y + 8], [150, y + 15], [70, y + 17]]); // blade
+      p.line([[74, y + 8], [176, y + 8]], 'hi', 1.4);
+    };
+    knife(8, 2); knife(46, 0); knife(84, -2);
+  } },
 };
 
 /** Draws `weapon` fitted inside (x, y, w, h), centred, keeping its shape. */

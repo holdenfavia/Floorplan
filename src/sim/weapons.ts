@@ -46,12 +46,25 @@ export interface Weapon {
   falloffMinMultiplier?: number; // ...down to this fraction of full damage at maxRange
   barrelLength?: number; // where the bullet leaves the gun, past the player's body edge
   suppressed?: boolean; // set by the suppressor attachment: enemies only hear and see the shot up close
+  /** Riot shield: held in front of you while this is in your hands. Bullets and strikes from the front stop on it
+   *  (see SHIELD in tuning.ts). It comes with a pistol you fire one-handed around its edge. */
+  shield?: boolean;
+  /** Crossbow and throwing knives: no bang and no smoke puff. Enemies only hear it, or see where it came from,
+   *  right next to you (SILENT_RANGE), or if they can see you. */
+  silent?: boolean;
+  /** How the shot is drawn: a crossbow bolt or a spinning knife instead of a bullet streak. */
+  projectile?: 'bolt' | 'knife';
+  /** Throwing knives: no reloading. Each one lands on the floor where it stopped, and walking over it picks it up. */
+  thrown?: boolean;
+  /** Can't take any attachments (shield, crossbow, knives). */
+  noAttachments?: boolean;
 }
 
 export type WeaponId =
   | 'carbine' | 'marksman' | 'smg' | 'pdw' | 'rifle' | 'lmg' | 'dmr'
   | 'shotgun' | 'slug' | 'doublebarrel' | 'spas12'
-  | 'pistol' | 'revolver' | 'machinepistol';
+  | 'shield' | 'crossbow'
+  | 'pistol' | 'revolver' | 'machinepistol' | 'knives';
 
 // ---------------------------------------------------------------- main guns
 
@@ -186,6 +199,28 @@ export const DMR: Weapon = {
   emptyReloadExtra: 0.5,
 };
 
+export const RIOT_SHIELD: Weapon = {
+  id: 'shield', name: 'Riot shield', slot: 'primary',
+  blurb: 'Stops bullets from the front. Pistol only, fired one-handed. Slow to walk with.',
+  assistConeDeg: 7, assistStrength: 0.45,
+  damage: 34, maxRange: 1000, automatic: false, fireInterval: 0.26, magazineSize: 12, reloadTime: 2.0, equipTime: 0.9,
+  baseSpreadDeg: 2.2, maxExtraSpreadDeg: 12, settleTime: 0.5, moveInstability: 0.5, turnInstability: 0.3,
+  shotInstability: 0.4, steadySpreadMultiplier: 0.7, recoilKickDeg: 2.4, recoilRecoveryDegPerSec: 12,
+  moveSpeedMultiplier: 0.72, barrelLength: 6, emptyReloadExtra: 0.3,
+  shield: true, noAttachments: true,
+};
+
+export const CROSSBOW: Weapon = {
+  id: 'crossbow', name: 'Crossbow', slot: 'primary',
+  blurb: 'Silent: no bang, no smoke puff. 1 hit kills. Very slow to load the next bolt.',
+  assistConeDeg: 3.5, assistStrength: 0.8,
+  damage: 100, maxRange: 1300, automatic: false, fireInterval: 0.4, magazineSize: 1, reloadTime: 3.2, equipTime: 0.7,
+  baseSpreadDeg: 0.4, maxExtraSpreadDeg: 14, settleTime: 0.8, moveInstability: 0.9, turnInstability: 0.45,
+  shotInstability: 0.5, steadySpreadMultiplier: 0.4, recoilKickDeg: 1.5, recoilRecoveryDegPerSec: 8,
+  barrelLength: 16,
+  silent: true, projectile: 'bolt', noAttachments: true,
+};
+
 // ---------------------------------------------------------------- pistols
 
 export const PISTOL: Weapon = {
@@ -220,11 +255,22 @@ export const MACHINE_PISTOL: Weapon = {
   emptyReloadExtra: 0.3,
 };
 
+export const THROWING_KNIVES: Weapon = {
+  id: 'knives', name: 'Throwing knives', slot: 'secondary',
+  blurb: '4 silent knives, 2 hits. Short range. No reload: walk over a thrown knife to pick it up.',
+  assistConeDeg: 8, assistStrength: 0.5,
+  damage: 60, maxRange: 380, automatic: false, fireInterval: 0.45, magazineSize: 4, reloadTime: 0, equipTime: 0.25,
+  baseSpreadDeg: 1.2, maxExtraSpreadDeg: 8, settleTime: 0.3, moveInstability: 0.35, turnInstability: 0.2,
+  shotInstability: 0.3, steadySpreadMultiplier: 0.6, recoilKickDeg: 0.5, recoilRecoveryDegPerSec: 14,
+  barrelLength: 4,
+  silent: true, projectile: 'knife', thrown: true, noAttachments: true,
+};
+
 /** Every gun, in the order the loadout picker shows them. */
 export const WEAPON_LIST: Weapon[] = [
   CARBINE, MARKSMAN, SMG, PDW, RIFLE, LMG, DMR,
-  SHOTGUN, SLUG_SHOTGUN, DOUBLE_BARREL, SPAS12,
-  PISTOL, REVOLVER, MACHINE_PISTOL,
+  SHOTGUN, SLUG_SHOTGUN, DOUBLE_BARREL, SPAS12, RIOT_SHIELD, CROSSBOW,
+  PISTOL, REVOLVER, MACHINE_PISTOL, THROWING_KNIVES,
 ];
 
 export const WEAPONS = Object.fromEntries(WEAPON_LIST.map((w) => [w.id, w])) as Record<WeaponId, Weapon>;
@@ -247,6 +293,7 @@ export function cleanLoadout(primary: unknown, secondary: unknown): Loadout {
 
 /** Seconds to fill the gun from completely empty (shown in the loadout picker). */
 export function fullReloadTime(w: Weapon): number {
+  if (w.thrown) return 0; // knives: you pick them back up instead
   const extra = w.emptyReloadExtra ?? 0;
   if (w.reloadStyle === 'shells') return (w.reloadStart ?? 0) + extra + w.reloadTime * w.magazineSize;
   return w.reloadTime + extra;
