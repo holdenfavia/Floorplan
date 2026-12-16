@@ -21,6 +21,7 @@ import { buildMissionBoard, missionCard, saveStars, starsFor } from './missionbo
 import { ENV_LIST, ENVS, SIZE_LIST, SIZES } from '../sim/environments';
 import { TIME_LIST } from '../sim/night';
 import { buildSettings } from './home';
+import { closePatchNotes, initPatchNotes } from './patchnotes';
 import { binds, controlsHint, isMenuKey, key } from './keybinds';
 import { drawScoreboard } from './scoreboard';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
@@ -28,6 +29,7 @@ import { audio, type Surface } from './audio';
 import { soundViz } from './soundviz';
 import { pointInRect } from '../sim/geometry';
 import { TouchControls } from './touch';
+import { ChatBox } from './chat';
 import { MapEditor, savedMaps, saveSharedMap } from './editor';
 import { clearThumb, showThumb } from './mapthumbs';
 import type { LobbyInfo } from '../sim/protocol';
@@ -42,6 +44,8 @@ import { ANY_FILTER, detailLabel, filterListings, hasRoom, mapLabel, statusLabel
 const TICK = 1 / 60;
 const KILLCAM_VIEW = -3; // lastWatched while the killcam plays
 const INTERP_DELAY = 75; // ms: a bit over two server updates, enough to hide uneven arrival
+/** Game time of the other players as they're drawn right now (INTERP_DELAY in the past). */
+let shownTime = -1;
 const WORLD_HEIGHT_ON_SCREEN = 900;
 /** The line of controls at the top left, built from your keybinds (empty if turned off in Settings). */
 function hint(training: boolean): string {
@@ -251,6 +255,7 @@ function showTab(tab: Tab): void {
 }
 for (const b of navButtons) b.addEventListener('click', () => showTab(b.dataset.tab as Tab));
 buildSettings($('settings'));
+initPatchNotes($('open-news'));
 
 // Missions tab: today's three co-op missions. Play makes a lobby for that mission (public or private as set on Play).
 const renderBoard = buildMissionBoard($('mission-board'), (index) => void connectAndSend({ t: 'create', name: playerName(), public: newPublic, mission: index }));
@@ -278,6 +283,10 @@ $('sheet-done').addEventListener('click', closeSheet);
 
 const raw = new RawInput(canvas);
 const touch = new TouchControls(canvas);
+const chat = new ChatBox();
+chat.onSend = (text, team) => conn?.send({ t: 'chat', text, team });
+chat.onClose = () => canvas.focus();
+touch.onChat = () => { if (conn?.inMatch && sheet.hidden && loadoutScreen.hidden && pauseScreen.hidden) chat.open(false); };
 const controller = new LocalController(raw, 0, touch);
 /** The II button on the touch controls: same as pressing Esc in a match. */
 function togglePause(): void {
@@ -567,8 +576,10 @@ function wire(c: Connection): void {
   c.onMap = (map) => game.setMap(map);
   c.onOnline = (count) => { if (conn === c || connecting) showOnline(count); };
   c.onLobbies = (list) => { listings = list; listKnown = true; renderLobbyList(); };
+  c.onChat = (line) => { if (conn === c) chat.add(line); };
   c.onLobby = (lobby) => {
-    if (!c.inMatch) show('lobby');
+    chat.ffa = !!MODES[lobby.mode].ffa;
+    if (!c.inMatch) { show('lobby'); chat.showInLobby(lobbyScreen.querySelector('.lr-side')!); }
     menuStatus.textContent = '';
     lobbyCode.textContent = lobby.code;
     $('lobby-name').textContent = lobby.name;
@@ -671,18 +682,22 @@ function wire(c: Connection): void {
     soundViz.reset();
     predictor.reset();
     show('game');
+    touch.chatOn = !c.training;
+    if (c.training) chat.hide(); else chat.showInGame(settings.touchControls);
     // The Esc menu is a little different on the training range.
     trainingPanel.hidden = !c.training;
     $('pause-title').replaceChildren(...(c.training ? ['Training range'] : ['Lobby ', $('pause-code')]));
     $('pause-note').textContent = c.training ? 'Loadout changes are yours right away. Grenades and gadgets refill each time you fill a building.' : 'Loadout changes take effect when you next spawn.';
     $('quit').textContent = c.training ? 'Leave training' : 'Leave match';
   };
-  c.onLeft = () => { renderBoard(); show('menu'); };
+  c.onLeft = () => { chat.hide(); chat.clear(); renderBoard(); show('menu'); };
   c.onEnded = () => { if (c.lobby) c.onLobby(c.lobby); show('lobby'); };
   c.onError = (message) => { menuStatus.textContent = message; if (!lobbyScreen.hidden) lobbyStatus.textContent = message; };
   c.onClosed = () => {
     if (conn !== c) return;
     conn = null;
+    chat.hide();
+    chat.clear();
     showOnline(null);
     if (c.lobby || c.training) menuStatus.textContent = DISCONNECTED;
     show('menu');
@@ -754,6 +769,17 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('mousedown', (e) => {
   if (binds.fullscreen === `Mouse${e.button}`) toggleFullscreen();
 });
+/** Chat keys (. everyone, , your team) open the chat box in a match or the lobby. */
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || (e.code !== binds.chat && e.code !== binds.teamchat)) return;
+  const t = e.target as HTMLElement | null;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'BUTTON' && e.code === 'Enter'))) return;
+  if (!conn || conn.training || chat.isTyping || !sheet.hidden || !loadoutScreen.hidden) return;
+  const inLobby = !conn.inMatch && !lobbyScreen.hidden;
+  if (!inLobby && !(conn.inMatch && pauseScreen.hidden)) return;
+  e.preventDefault();
+  chat.open(e.code === binds.teamchat);
+});
 window.addEventListener('keydown', (e) => {
   // Tab would otherwise move the keyboard focus around the page while you hold it for the scoreboard.
   if (conn?.inMatch && e.code === binds.scoreboard && !(e.target instanceof HTMLInputElement)) e.preventDefault();
@@ -761,6 +787,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const t = e.target as HTMLElement | null;
   if (e.code !== 'Escape' && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; // typing a ` in a text box
+  if (closePatchNotes()) return;
   if (pickerBox.isConnected && pickerBox.offsetParent !== null && picker.back()) return; // close the gun grid first
   if (!loadoutScreen.hidden) { closeLoadout(); return; }
   if (!sheet.hidden) { closeSheet(); return; }
@@ -786,6 +813,9 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): v
     if (snaps[i - 1].at <= renderAt) { older = snaps[i - 1]; newer = snaps[i]; break; }
   }
   const f = newer.at > older.at ? Math.min(Math.max((renderAt - older.at) / (newer.at - older.at), 0), 1) : 1;
+  // The moment in game time other players are drawn at: sent with your input so the server checks
+  // your shots against what you saw (lag compensation).
+  shownTime = older.s.time + (newer.s.time - older.s.time) * f;
 
   const players: Player[] = [];
   for (const p of newer.s.players) {
@@ -903,6 +933,7 @@ function frame(now: number): void {
         ghost.x = Math.min(Math.max(ghost.x + input.moveX * GHOST_SPEED * TICK, 0), game.map.width);
         ghost.y = Math.min(Math.max(ghost.y + input.moveY * GHOST_SPEED * TICK, 0), game.map.height);
       }
+      input.viewTime = shownTime;
       conn.sendInput(predictor.step(game, input, TICK));
       // Tapped E on a door: start drawing it swinging now (training's terminals use E too, so not there).
       if (game.predictedDoor && !snaps[snaps.length - 1]?.s.training) guessDoor(game.predictedDoor.index, game.predictedDoor.target);
@@ -910,6 +941,8 @@ function frame(now: number): void {
       accumulator -= TICK;
     }
     me = shownMe()!;
+    // Damage prediction: your hits come off their health (and down them) before the server answers.
+    predictor.applyHits(game.players, me, game.time);
     game.players.push(me);
 
     const merged = predictor.mergeTracers(game.tracers, conn.myId, game.time);

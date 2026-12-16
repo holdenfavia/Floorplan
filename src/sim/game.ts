@@ -9,7 +9,7 @@ import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, MELEE, PLAYER, RO
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, PUNCH, SENSOR, SMOKE, THROW,
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, PUNCH, SENSOR, SMOKE, THROW,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -311,7 +311,18 @@ export interface Tracer {
   quiet?: boolean; // suppressed: enemies far away don't see it
   shooter: number; shot: number; pellet: number; // who fired it, their shot number and which pellet: matches your own predicted shots to the server's
   local?: boolean; // drawn on your screen before the server confirmed it
+  victim?: number; damage?: number; // your browser's guess: who this shot hurt and by how much (until the server answers)
+  kill?: boolean; // your browser's guess: this shot took them down (red hit marker)
 }
+
+/** Lag compensation: the server checks your shot against where enemies were on YOUR screen. */
+export const LAG_COMP = {
+  /** Never rewinds further back than this (seconds), so a very laggy player can't shoot into the past. */
+  maxRewind: 0.25,
+  /** Someone who moved further than this since then teleported (respawned): use where they are now. */
+  maxShift: 120,
+};
+
 
 /** A tiny repeatable random number maker: the same seed always gives the same numbers. */
 function seededRandom(seed: number): () => number {
@@ -714,6 +725,7 @@ export class Game {
    *  Players in `hold` (online, their input hasn't arrived yet) wait this tick instead of guessing. */
   step(inputs: Map<number, InputState>, dt: number, hold?: ReadonlySet<number>): void {
     this.time += dt;
+    this.history = this.history.filter((h) => h.time <= this.time && this.time - h.time <= LAG_COMP.maxRewind + 0.1);
     const botInputs = this.director?.inputs(this, dt);
     for (const p of this.players) {
       if (hold?.has(p.id)) continue;
@@ -734,6 +746,42 @@ export class Game {
     if (this.restartAt >= 0 && this.time >= this.restartAt) {
       if (this.objective.matchOver) this.resetMatch(); else this.startRound();
     }
+    this.recordPositions();
+  }
+
+  // --- Lag compensation --------------------------------------------------------
+
+  /** Where everyone stood over the last quarter second, one entry per tick. */
+  private history: { time: number; pos: Map<number, { x: number; y: number }> }[] = [];
+  /** The game time the shooting player's screen showed enemies at (from their input), or -1. */
+  private viewTime = -1;
+
+  private recordPositions(): void {
+    const pos = new Map<number, { x: number; y: number }>();
+    for (const p of this.players) if (p.alive) pos.set(p.id, { x: p.x, y: p.y });
+    this.history.push({ time: this.time, pos });
+  }
+
+  /** Where `o` was at game time t, as the shooter's screen showed them, or null to use where they are now. */
+  rewound(o: Player, t: number): { x: number; y: number } | null {
+    if (t < 0 || t >= this.time) return null;
+    t = Math.max(t, this.time - LAG_COMP.maxRewind);
+    const h = this.history;
+    for (let i = h.length - 1; i >= 0; i--) {
+      if (h[i].time > t) continue;
+      const a = h[i].pos.get(o.id);
+      const next = h[i + 1];
+      const b = next?.pos.get(o.id);
+      if (!a) return null;
+      let x = a.x, y = a.y;
+      if (b && next.time > h[i].time) {
+        const f = (t - h[i].time) / (next.time - h[i].time);
+        x += (b.x - a.x) * f; y += (b.y - a.y) * f;
+      }
+      if (Math.hypot(x - o.x, y - o.y) > LAG_COMP.maxShift) return null;
+      return { x, y };
+    }
+    return null;
   }
 
   // --- Things that block -------------------------------------------------------
@@ -905,6 +953,7 @@ export class Game {
   /** Night: is there light at (x, y)? Moonlight outside, window light, or someone's flashlight beam. */
   litAt(x: number, y: number, skip?: Player): boolean {
     if (outdoorsAt(this.map, x, y)) return true;
+    if (this.fireLit(x, y)) return true;
     const blockers = this.sightBlockers();
     for (const l of windowLights(this.map)) {
       if (!inConvex(windowPool(l), x, y)) continue;
@@ -1096,6 +1145,8 @@ export class Game {
   }
 
   private simulatePlayer(p: Player, inp: InputState, dt: number): void {
+    // Lag compensation: only a number we can use, and only from people (bots see the present).
+    this.viewTime = typeof inp.viewTime === 'number' && Number.isFinite(inp.viewTime) ? inp.viewTime : -1;
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     p.blind = Math.max(0, p.blind - dt);
     if (!p.alive) {
@@ -1283,12 +1334,15 @@ export class Game {
     if (shooter.crouch) dist = Math.min(dist, castRay(shooter.x, shooter.y, angle, dist, this.lowCoverNear(shooter.x, shooter.y)));
     let victim: Player | null = null;
     let coverHit = Infinity; // where the bullet hit low cover that someone crouched behind
+    const lag = !this.predicting && !shooter.bot && this.viewTime >= 0;
     for (const o of this.players) {
       if (o === shooter || o.id === shooter.id || !o.alive) continue;
-      const t = rayCircle(shooter.x, shooter.y, dx, dy, o.x, o.y, PLAYER.radius);
+      // Online: test the enemy where the shooter's screen showed them a moment ago (see LAG_COMP).
+      const at = (lag && this.rewound(o, this.viewTime)) || o;
+      const t = rayCircle(shooter.x, shooter.y, dx, dy, at.x, at.y, PLAYER.radius);
       if (t >= dist) continue;
-      if (o.crouch && Math.hypot(o.x - shooter.x, o.y - shooter.y) >= COVER.lookOver) {
-        const c = castRay(shooter.x, shooter.y, angle, t, this.lowCoverNear(o.x, o.y));
+      if (o.crouch && Math.hypot(at.x - shooter.x, at.y - shooter.y) >= COVER.lookOver) {
+        const c = castRay(shooter.x, shooter.y, angle, t, this.lowCoverNear(at.x, at.y));
         if (c < t) { coverHit = Math.min(coverHit, c); continue; }
       }
       dist = t; victim = o;
@@ -1310,8 +1364,12 @@ export class Game {
     };
     if (w.suppressed) tracer.quiet = true;
     if (this.predicting) {
-      // Only a guess: no damage, and blood waits for the server to say it really hit.
-      this.predictedShots.push({ ...tracer, hitPlayer: false, local: true });
+      // Only a guess: no damage. Your screen shows the hit (blood splash, hit marker) right away;
+      // if the server says it missed, the splash turns to dust and no blood stays on the floor.
+      const hurt = victim && victim.bot !== 'target' && this.time >= victim.protectedUntil;
+      this.predictedShots.push(hurt
+        ? { ...tracer, local: true, victim: victim!.id, damage: this.mode === 'chamber' ? 999 : damageAt(w, dist) }
+        : { ...tracer, local: true });
       return;
     }
     if (gadget) this.thrown.splice(this.thrown.indexOf(gadget), 1);
@@ -1916,7 +1974,7 @@ export class Game {
     } else {
       const dist = clamp(p.aimDistance, THROW.minRange, THROW.maxRange);
       const speed = Math.sqrt(2 * THROW.friction * dist); // slides to a stop right at the crosshair
-      const timer = kind === 'frag' ? FRAG.fuse : kind === 'flash' ? FLASH.fuse : kind === 'smoke' ? SMOKE.fuse
+      const timer = kind === 'frag' ? FRAG.fuse : kind === 'flash' ? FLASH.fuse : kind === 'smoke' ? SMOKE.fuse : kind === 'molotov' ? MOLOTOV.maxFlight
         : kind === 'sensor' ? SENSOR.armTime : kind === 'alarm' ? ALARM.armTime : DECOY.armTime;
       this.thrown.push({ ...base, x: p.x, y: p.y, vx: Math.cos(p.aim) * speed, vy: Math.sin(p.aim) * speed, timer });
       p.throwLeft = THROW.busyTime;
@@ -1943,11 +2001,13 @@ export class Game {
         if (solid(nx, t.y)) { t.vx *= -THROW.bounce; t.vy *= 0.8; bounced = true; } else t.x = nx;
         const ny = t.y + t.vy * dt;
         if (solid(t.x, ny)) { t.vy *= -THROW.bounce; t.vx *= 0.8; bounced = true; } else t.y = ny;
+        if (bounced && t.kind === 'molotov' && !t.active) { this.ignite(t); continue; } // the bottle smashes on the wall
         if (bounced && speed > 60) this.sound('bounce', t.x, t.y, t.owner, undefined, Math.min(1, speed / 500));
       }
       const stopped = Math.hypot(t.vx, t.vy) < 1;
       if (!t.active) {
         t.timer -= dt;
+        if (t.kind === 'molotov' && (stopped || t.timer <= 0)) { this.ignite(t); continue; } // smashes where it lands
         if (t.timer > 0) continue;
         if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach' || t.kind === 'shaped') { this.detonate(t); continue; }
         if (!stopped) continue; // smoke, sensor and decoy switch on once they come to rest
@@ -1960,7 +2020,9 @@ export class Game {
       }
       t.life -= dt;
       if (t.life <= 0) { this.thrown.splice(this.thrown.indexOf(t), 1); continue; }
-      if (t.kind === 'smoke') {
+      if (t.kind === 'molotov') {
+        this.stepFire(t, dt);
+      } else if (t.kind === 'smoke') {
         const age = SMOKE.duration - t.life;
         t.radius = SMOKE.radius * Math.min(1, age / SMOKE.growTime, (t.life + 0.3) / SMOKE.fadeTime);
       } else if (t.kind === 'sensor') {
@@ -2019,6 +2081,39 @@ export class Game {
       shooter: -1, shot: ++this.decoyShots, pellet: 0, // decoys aren't players
     });
     this.sound('shot', t.x, t.y, -1, 'rifle');
+  }
+
+  /** A molotov smashing: glass, a whoosh, and a pool of fire that stays where it broke. */
+  private ignite(t: Thrown): void {
+    t.vx = t.vy = 0;
+    t.active = true;
+    t.life = MOLOTOV.duration;
+    t.radius = 0;
+    this.sound('fire', t.x, t.y, t.owner);
+  }
+
+  /** Burning: the pool grows, then hurts anyone (teammates too) and any wooden cover in it. Walls stop the flames. */
+  private stepFire(t: Thrown, dt: number): void {
+    const age = MOLOTOV.duration - t.life;
+    t.radius = MOLOTOV.radius * Math.min(1, 0.35 + age / MOLOTOV.growTime);
+    const owner = this.players.find((o) => o.id === t.owner) ?? null;
+    for (const o of this.players) {
+      if (!o.alive) continue;
+      if (Math.hypot(o.x - t.x, o.y - t.y) > t.radius + PLAYER.radius * 0.4) continue;
+      if (!this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
+      this.damage(o, MOLOTOV.dps * dt, owner, 'molotov', t);
+    }
+    for (const b of [...this.map.blocks]) {
+      if (b.id === undefined || !(this.woodHp[b.id] > 0)) continue;
+      if (distToRect(t.x, t.y, b) > t.radius) continue;
+      this.damageWood(b.id, MOLOTOV.woodDps * dt);
+    }
+  }
+
+  /** Night: a burning molotov lights up the floor around it (not through walls). */
+  private fireLit(x: number, y: number): boolean {
+    return this.thrown.some((t) => t.kind === 'molotov' && t.active
+      && Math.hypot(x - t.x, y - t.y) < MOLOTOV.lightRadius && this.clearLine(t.x, t.y, x, y, false));
   }
 
   private detonate(t: Thrown): void {
@@ -2120,7 +2215,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
   // Smoke clouds are seen by everyone. Other grenades and gadgets only if they're yours or your
   // team's, you can see them, or they landed close enough to hear.
   const thrown = game.thrown.filter((t) =>
-    !eyes || t.team === team || (t.kind === 'smoke' && t.active)
+    !eyes || t.team === team || ((t.kind === 'smoke' || t.kind === 'molotov') && t.active)
     || eyes.some((e) => Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius || game.canSeePoint(e, t.x, t.y)));
   // Only noises close enough to hear: near you (or near whoever you're watching). Your own are always sent.
   const sounds = game.sounds.filter((e) => game.time - e.time < 0.5 && (!eyes || e.src === viewerId

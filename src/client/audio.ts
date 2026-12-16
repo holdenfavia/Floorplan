@@ -36,7 +36,7 @@ const CARRY: Record<SoundKind, { ref: number; far: number; gain: number }> = {
   dooropen: { ref: 180, far: 650, gain: 0.55 }, doorclose: { ref: 180, far: 650, gain: 0.5 }, doorshut: { ref: 220, far: 750, gain: 0.6 }, kick: { ref: 420, far: 1600, gain: 1 },
   barricade: { ref: 250, far: 800, gain: 0.7 }, plant: { ref: 140, far: 500, gain: 0.6 },
   throw: { ref: 110, far: 420, gain: 0.45 }, bounce: { ref: 200, far: 650, gain: 0.55 },
-  smoke: { ref: 220, far: 700, gain: 0.5 }, gadget: { ref: 90, far: 300, gain: 0.4 }, alarm: { ref: 400, far: 1200, gain: 0.6 },
+  smoke: { ref: 220, far: 700, gain: 0.5 }, fire: { ref: 260, far: 900, gain: 0.8 }, gadget: { ref: 90, far: 300, gain: 0.4 }, alarm: { ref: 400, far: 1200, gain: 0.6 },
   impact: { ref: 220, far: 900, gain: 0.4 }, splinter: { ref: 260, far: 900, gain: 0.6 }, glass: { ref: 260, far: 900, gain: 0.7 }, hit: { ref: 250, far: 900, gain: 0.7 }, death: { ref: 250, far: 900, gain: 0.7 },
 };
 
@@ -198,6 +198,10 @@ class GameAudio {
         return;
       case 'splinter': this.at(e, 'breach', { rate: 1.15 + Math.random() * 0.1 }); return; // a table or crate breaking: wood cracking apart
       case 'frag': case 'flash': this.at(e, e.k, { echo: true }); return;
+      case 'fire': // the bottle smashing, then the fuel going up with a whoosh and crackle
+        this.at(e, 'glass', { gain: 0.8 });
+        this.at(e, 'fire', { delay: 0.04 });
+        return;
       case 'death': this.at(e, 'death', { near: mine, rate: 0.8 }); return;
       case 'doorclose': this.at(e, 'doorclose', { near: mine, rate: 0.92 }); return;
       case 'kick': // a heavy boot, the frame cracking, then the door slamming down
@@ -336,6 +340,20 @@ function beep(freq: number, len: number, count: number, gain = 0.25): Synth {
 }
 
 /** Breaking glass: a bright crash, then shards tinkling down (bursts of high ringing at random moments). */
+/** A molotov catching: a low rushing whoosh that swells and settles, with pops and crackles on top. */
+function whoosh(): Synth {
+  return (rate) => {
+    const pops = Array.from({ length: 40 }, () => ({ at: 0.1 + Math.random() * 2.6, g: 0.1 + Math.random() * 0.35 }));
+    let lp = 0;
+    return buf(rate, 3, (t, r) => {
+      lp += (r - lp) * 0.06; // low-passed noise: the roar
+      const env = Math.min(1, t / 0.12) * Math.exp(-Math.max(0, t - 0.2) / 1.1);
+      let v = lp * 3.2 * env;
+      for (const p of pops) { const u = t - p.at; if (u >= 0 && u < 0.012) v += r * p.g * (1 - u / 0.012); }
+      return Math.tanh(v) * 0.75;
+    });
+  };
+}
 function shatter(): Synth {
   return (rate) => {
     const bits = Array.from({ length: 26 }, (_, i) => ({ at: i < 6 ? Math.random() * 0.03 : 0.02 + Math.pow(Math.random(), 1.7) * 0.6, f: 2600 + Math.random() * 5200, g: 0.15 + Math.random() * 0.3 }));
@@ -362,6 +380,7 @@ const SYNTHS: Record<SampleName, Synth> = {
   breach: bang({ crack: 0.04, body: 0.3, tone: 600, thump: 50, len: 1.2, gain: 1 }),
   flash: bang({ crack: 0.03, body: 0.12, tone: 3000, thump: 70, len: 0.8, gain: 1 }),
   glass: shatter(),
+  fire: whoosh(),
   ring: (rate) => buf(rate, 3, (t) => Math.sin(2 * Math.PI * 3800 * t) * Math.exp(-t / 1.1) * 0.25),
   dry: clicks([0], 2600, 0.4),
   'mag-out': clicks([0, 0.09], 1500),

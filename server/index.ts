@@ -30,6 +30,7 @@ import { dayKey, missionFor } from '../src/sim/missionplan';
 import type { TrainingAction } from '../src/sim/trainingmap';
 import type { InputState } from '../src/sim/types';
 import { InputQueue } from '../src/sim/inputqueue';
+import { ChatLimiter, cleanChat, hearsChat } from '../src/sim/chat';
 import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
 import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
 import { cleanMode, DEFAULT_MODE, MODES, type ModeId } from '../src/sim/modes';
@@ -67,6 +68,7 @@ interface Client {
   inputs: InputQueue; // inputs waiting to be used, each exactly once (see inputqueue.ts)
   spectate: SpectateState; // dead: which teammate this player is watching
   killcam: KillcamState; // dead: the replay of how you went down
+  chat: ChatLimiter; // spam limit for this player's chat messages
 }
 
 /** A group of friends who share a 2-digit code. Each lobby runs its own match. */
@@ -199,7 +201,7 @@ wss.on('connection', (ws) => {
   shareOnline();
   send(ws, { t: 'lobbies', list: lobbyList() });
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: new InputQueue(), spectate: newSpectateState(), killcam: newKillcamState(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: new InputQueue(), spectate: newSpectateState(), killcam: newKillcamState(), chat: new ChatLimiter(),
   };
 
   homeScreen.add(client);
@@ -229,6 +231,7 @@ wss.on('connection', (ws) => {
         return;
       }
       client.name = uniqueName(lobby.members, cleanName(msg.name));
+      chatNotice(lobby, `${client.name} joined`);
       addToLobby(client, lobby);
       console.log(`${client.name} joined lobby ${code}`);
     } else if (msg.t === 'team' && client.lobby && !client.lobby.game && !MODES[client.lobby.mode].coop) {
@@ -283,15 +286,54 @@ wss.on('connection', (ws) => {
       startTraining(client);
     } else if (msg.t === 'training-action' && client.lobby?.training && TRAINING_ACTIONS.includes(msg.action)) {
       client.lobby.training.action(msg.action);
+    } else if (msg.t === 'chat' && client.lobby && !client.lobby.training) {
+      sendChat(client, msg.text, !!msg.team);
     } else if (msg.t === 'leave' && client.lobby) {
+      const lobby = client.lobby;
       leaveLobby(client);
+      chatNotice(lobby, `${client.name} left`);
       send(ws, { t: 'left' });
       send(ws, { t: 'lobbies', list: lobbyList() }); // back on the home screen: show what's open now
     }
   });
 
-  ws.on('close', () => { homeScreen.delete(client); if (client.lobby) leaveLobby(client); shareOnline(); });
+  ws.on('close', () => {
+    homeScreen.delete(client);
+    const lobby = client.lobby;
+    if (lobby) { leaveLobby(client); chatNotice(lobby, `${client.name} left`); }
+    shareOnline();
+  });
 });
+
+// --- Text chat ---------------------------------------------------------------------
+
+/** The team a lobby member is on right now (in a match the game may have moved them). */
+function currentTeam(c: Client): number {
+  const p = c.playerId !== null ? c.lobby?.game?.players.find((pl) => pl.id === c.playerId) : undefined;
+  return p ? p.team : c.team;
+}
+
+/** Passes a chat message to everyone in the sender's lobby (team: only their teammates). */
+function sendChat(client: Client, raw: unknown, team: boolean): void {
+  const lobby = client.lobby!;
+  const text = cleanChat(raw);
+  if (!text) return;
+  if (!client.chat.take(Date.now() / 1000)) {
+    send(client.ws, { t: 'chat', from: '', fromTeam: -1, text: 'Slow down a little: too many messages.', team: false });
+    return;
+  }
+  const ffa = !!MODES[lobby.mode].ffa;
+  const fromTeam = currentTeam(client);
+  const msg = JSON.stringify({ t: 'chat', from: client.name, fromTeam: ffa ? -1 : fromTeam, text, team: team && !ffa } satisfies ServerMessage);
+  for (const m of lobby.members) if (hearsChat(team, ffa, fromTeam, currentTeam(m)) && m.ws.readyState === m.ws.OPEN) m.ws.send(msg);
+}
+
+/** A grey line for everyone in a lobby, like "Sam joined". */
+function chatNotice(lobby: Lobby, text: string): void {
+  if (lobby.training || !lobby.members.length) return;
+  const msg = JSON.stringify({ t: 'chat', from: '', fromTeam: -1, text, team: false } satisfies ServerMessage);
+  for (const m of lobby.members) if (m.ws.readyState === m.ws.OPEN) m.ws.send(msg);
+}
 
 function cleanName(name: unknown): string {
   return String(name ?? '').replace(/[^\w .-]/g, '').trim().slice(0, 16) || 'Player';
