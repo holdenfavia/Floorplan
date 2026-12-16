@@ -1,6 +1,7 @@
 import type { Blast, Game, Ping, Player } from '../sim/game';
 import { DOOR_BLOW } from '../sim/tuning';
-import { ALARM, BREACH, CLAYMORE, DOORCAM, SHAPED, FLASH, FRAG, SENSOR, SMOKE, type GearId } from '../sim/gear';
+import { ALARM, BREACH, CLAYMORE, DOORCAM, SHAPED, FLASH, FRAG, MOLOTOV, SENSOR, SMOKE, type GearId } from '../sim/gear';
+import { castRay } from '../sim/geometry';
 
 /** Drawing for grenades and gadgets: the things on the ground, smoke clouds, explosions,
  *  motion-sensor pings, and the white-out when you're flashed. */
@@ -11,7 +12,7 @@ const TEAM_ACCENT = ['#4d8cff', '#ff8c33'];
 /** Grenades and gadgets lying on (or sliding across) the floor. Drawn under the fog. */
 export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
   for (const t of game.thrown) {
-    if (t.kind === 'smoke' && t.active) continue; // the cloud is drawn separately
+    if ((t.kind === 'smoke' || t.kind === 'molotov') && t.active) continue; // the cloud / fire is drawn separately
     const blink = Math.floor(game.time * (t.active ? 2 : 6)) % 2 === 0;
     ctx.save();
     ctx.translate(t.x, t.y);
@@ -20,7 +21,7 @@ export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
     drawItemShape(ctx, t.kind, t.kind === 'claymore' ? t.dir : game.time * 6 * Math.min(1, Math.hypot(t.vx, t.vy) / 200));
     // Little status light in the team's colour (red for enemies) so you can tell whose it is.
     const light = t.team === viewer.team ? TEAM_ACCENT[t.team % 2] : '#ff3b30';
-    if (blink && t.kind !== 'smoke') { ctx.fillStyle = light; ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, Math.PI * 2); ctx.fill(); }
+    if (blink && t.kind !== 'smoke' && t.kind !== 'molotov') { ctx.fillStyle = light; ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, Math.PI * 2); ctx.fill(); }
     ctx.restore();
     if (t.kind === 'sensor' && t.active && t.team === viewer.team) {
       // Show your own team's sensor range as a faint ring.
@@ -99,6 +100,17 @@ function drawItemShape(ctx: Ctx, kind: GearId, spin: number): void {
     ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#9a9a92';
     ctx.fillRect(-1.5, -7, 3, 3);
+  } else if (kind === 'molotov') {
+    // A glass bottle with a burning rag in the neck.
+    ctx.fillStyle = 'rgba(70,110,60,0.95)';
+    ctx.beginPath(); ctx.ellipse(-1, 0, 6, 3.6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(4, -1.5, 4, 3);
+    ctx.fillStyle = '#d8cfb8';
+    ctx.fillRect(7.5, -1.2, 2.5, 2.4);
+    ctx.fillStyle = '#ffb040';
+    ctx.beginPath(); ctx.arc(11, 0, 2.2 + Math.random() * 0.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff2c0';
+    ctx.beginPath(); ctx.arc(10.8, 0, 1, 0, Math.PI * 2); ctx.fill();
   } else if (kind === 'flash' || kind === 'smoke') {
     ctx.fillStyle = kind === 'flash' ? '#5c6166' : '#7a7f6a';
     ctx.fillRect(-6, -3.5, 12, 7);
@@ -152,6 +164,74 @@ function drawItemShape(ctx: Ctx, kind: GearId, spin: number): void {
     ctx.fillRect(-5, -4, 10, 8);
     ctx.fillStyle = '#1e1e1e';
     ctx.fillRect(3, -1, 6, 2); // little fake barrel
+  }
+}
+
+/** Where the flames of each molotov can reach: spots on the floor within its radius that walls don't cut off.
+ *  Worked out once per fire (walls don't move while it burns). */
+const flameSpots = new Map<string, { x: number; y: number; d: number; s: number }[]>();
+function spotsFor(game: Game, x: number, y: number): { x: number; y: number; d: number; s: number }[] {
+  const key = `${Math.round(x)},${Math.round(y)}`;
+  let spots = flameSpots.get(key);
+  if (spots) return spots;
+  if (flameSpots.size > 40) flameSpots.clear();
+  const rects = game.sightBlockers();
+  spots = [{ x, y, d: 0, s: 0 }];
+  const step = 13;
+  for (let gx = -MOLOTOV.radius; gx <= MOLOTOV.radius; gx += step) {
+    for (let gy = -MOLOTOV.radius; gy <= MOLOTOV.radius; gy += step) {
+      const s = ((gx * 73856093) ^ (gy * 19349663)) >>> 0;
+      const jx = gx + ((s % 7) - 3), jy = gy + (((s >> 3) % 7) - 3); // a little jitter so it's not a grid
+      const d = Math.hypot(jx, jy);
+      if (d < 1 || d > MOLOTOV.radius) continue;
+      if (castRay(x, y, Math.atan2(jy, jx), d, rects) < d - 0.01) continue; // a wall in the way
+      spots.push({ x: x + jx, y: y + jy, d, s: (s % 1000) / 1000 });
+    }
+  }
+  flameSpots.set(key, spots);
+  return spots;
+}
+
+/** Molotov fires: a scorched, glowing pool with flickering tongues of flame. Over the fog: everyone sees fire. */
+export function drawFire(ctx: Ctx, game: Game): void {
+  for (const t of game.thrown) {
+    if (t.kind !== 'molotov' || !t.active || t.radius <= 0) continue;
+    const fade = Math.min(1, t.life / MOLOTOV.fadeTime);
+    const spots = spotsFor(game, t.x, t.y).filter((p) => p.d <= t.radius);
+    ctx.save();
+    // Scorched floor and a warm glow under everything.
+    ctx.globalAlpha = 0.55 * fade;
+    for (const p of spots) {
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 14);
+      g.addColorStop(0, 'rgba(40,22,10,0.8)');
+      g.addColorStop(1, 'rgba(40,22,10,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 14, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'lighter';
+    // A soft, even glow first, so the flames read as one burning pool rather than separate blobs.
+    ctx.globalAlpha = 0.35 * fade;
+    for (const p of spots) {
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 20);
+      g.addColorStop(0, 'rgba(255,110,30,0.35)');
+      g.addColorStop(1, 'rgba(255,110,30,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 20, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = fade;
+    for (const p of spots) {
+      const flick = 0.6 + 0.4 * Math.sin(game.time * (9 + p.s * 7) + p.s * 40);
+      const r = (9 + 6 * flick) * (1 - 0.35 * p.d / MOLOTOV.radius);
+      // Flames lean and lick upward (screen up) a little.
+      const fy = p.y - 3 * flick;
+      const g = ctx.createRadialGradient(p.x, fy, 0, p.x, fy, r);
+      g.addColorStop(0, `rgba(255,235,160,${0.55 * flick})`);
+      g.addColorStop(0.4, `rgba(255,140,40,${0.45 * flick})`);
+      g.addColorStop(1, 'rgba(200,50,10,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, fy, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
   }
 }
 

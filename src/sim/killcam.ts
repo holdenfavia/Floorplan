@@ -143,7 +143,7 @@ export function killcamFrame(game: Game, viewer: Player, s: KillcamState, rec: K
     time: f.time,
     players: f.players.filter((p) => who.has(p.id)),
     tracers: f.tracers,
-    thrown: f.thrown.filter((t) => who.has(t.owner) || (t.kind === 'smoke' && t.active)),
+    thrown: f.thrown.filter((t) => who.has(t.owner) || ((t.kind === 'smoke' || t.kind === 'molotov') && t.active)),
     blasts: f.blasts,
     doors: f.doors,
     sounds: f.sounds.filter((e) => e.src === undefined || who.has(e.src)),

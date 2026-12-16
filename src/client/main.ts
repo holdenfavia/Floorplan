@@ -19,6 +19,7 @@ import { MODE_LIST, MODES } from '../sim/modes';
 import { ENV_LIST, ENVS, SIZE_LIST, SIZES } from '../sim/environments';
 import { TIME_LIST } from '../sim/night';
 import { buildSettings } from './home';
+import { closePatchNotes, initPatchNotes } from './patchnotes';
 import { binds, controlsHint, isMenuKey, key } from './keybinds';
 import { drawScoreboard } from './scoreboard';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
@@ -41,6 +42,8 @@ import { ANY_FILTER, detailLabel, filterListings, hasRoom, mapLabel, statusLabel
 const TICK = 1 / 60;
 const KILLCAM_VIEW = -3; // lastWatched while the killcam plays
 const INTERP_DELAY = 75; // ms: a bit over two server updates, enough to hide uneven arrival
+/** Game time of the other players as they're drawn right now (INTERP_DELAY in the past). */
+let shownTime = -1;
 const WORLD_HEIGHT_ON_SCREEN = 900;
 /** The line of controls at the top left, built from your keybinds (empty if turned off in Settings). */
 function hint(training: boolean): string {
@@ -250,6 +253,7 @@ function showTab(tab: Tab): void {
 }
 for (const b of navButtons) b.addEventListener('click', () => showTab(b.dataset.tab as Tab));
 buildSettings($('settings'));
+initPatchNotes($('open-news'));
 
 // Settings (with keybinds inside) can also be opened over a match from the Esc menu.
 const sheet = $<HTMLDivElement>('sheet');
@@ -749,6 +753,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const t = e.target as HTMLElement | null;
   if (e.code !== 'Escape' && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; // typing a ` in a text box
+  if (closePatchNotes()) return;
   if (pickerBox.isConnected && pickerBox.offsetParent !== null && picker.back()) return; // close the gun grid first
   if (!loadoutScreen.hidden) { closeLoadout(); return; }
   if (!sheet.hidden) { closeSheet(); return; }
@@ -774,6 +779,9 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): v
     if (snaps[i - 1].at <= renderAt) { older = snaps[i - 1]; newer = snaps[i]; break; }
   }
   const f = newer.at > older.at ? Math.min(Math.max((renderAt - older.at) / (newer.at - older.at), 0), 1) : 1;
+  // The moment in game time other players are drawn at: sent with your input so the server checks
+  // your shots against what you saw (lag compensation).
+  shownTime = older.s.time + (newer.s.time - older.s.time) * f;
 
   const players: Player[] = [];
   for (const p of newer.s.players) {
@@ -889,6 +897,7 @@ function frame(now: number): void {
         ghost.x = Math.min(Math.max(ghost.x + input.moveX * GHOST_SPEED * TICK, 0), game.map.width);
         ghost.y = Math.min(Math.max(ghost.y + input.moveY * GHOST_SPEED * TICK, 0), game.map.height);
       }
+      input.viewTime = shownTime;
       conn.sendInput(predictor.step(game, input, TICK));
       // Tapped E on a door: start drawing it swinging now (training's terminals use E too, so not there).
       if (game.predictedDoor && !snaps[snaps.length - 1]?.s.training) guessDoor(game.predictedDoor.index, game.predictedDoor.target);
@@ -896,6 +905,8 @@ function frame(now: number): void {
       accumulator -= TICK;
     }
     me = shownMe()!;
+    // Damage prediction: your hits come off their health (and down them) before the server answers.
+    predictor.applyHits(game.players, me, game.time);
     game.players.push(me);
 
     const merged = predictor.mergeTracers(game.tracers, conn.myId, game.time);
