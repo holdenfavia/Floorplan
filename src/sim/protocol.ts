@@ -13,6 +13,7 @@ import type { KillcamFrame } from './killcam';
 import type { Loadout } from './weapons';
 import type { LoadoutAttach } from './attachments';
 import type { LobbyListing } from './lobbylist';
+import type { ChatLine } from './chat';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
 
@@ -33,6 +34,7 @@ export type ClientMessage =
   | { t: 'training'; name: string } // play the training range alone
   | { t: 'training-action'; action: TrainingAction } // training: same as pressing E at a terminal
   | { t: 'leave' } // go back to the menu
+  | { t: 'chat'; text: string; team?: boolean } // a chat message to your lobby (team: your teammates only)
   | { t: 'input'; input: InputState };
 
 export interface LobbyMember { id: number; name: string; team: number; loadout: Loadout; gear: Gear; roles: RoleGadgets }
@@ -109,5 +111,6 @@ export type ServerMessage =
   | { t: 'ended' } // the host ended the match: you're back in the lobby
   | { t: 'lobbies'; list: LobbyListing[] } // the lobby browser: every public lobby (sent to players on the home screen when it changes)
   | { t: 'online'; count: number } // how many players have the game open right now (sent when it changes)
+  | ({ t: 'chat' } & ChatLine) // a chat message, or a notice like "Sam joined"
   | { t: 'map'; map: MapDef } // the house you're playing in; sent on joining a match and when a new round brings a new house
   | Snapshot;

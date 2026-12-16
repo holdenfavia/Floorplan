@@ -26,6 +26,7 @@ import { audio, type Surface } from './audio';
 import { soundViz } from './soundviz';
 import { pointInRect } from '../sim/geometry';
 import { TouchControls } from './touch';
+import { ChatBox } from './chat';
 import { MapEditor, savedMaps, saveSharedMap } from './editor';
 import { clearThumb, showThumb } from './mapthumbs';
 import type { LobbyInfo } from '../sim/protocol';
@@ -272,6 +273,10 @@ $('sheet-done').addEventListener('click', closeSheet);
 
 const raw = new RawInput(canvas);
 const touch = new TouchControls(canvas);
+const chat = new ChatBox();
+chat.onSend = (text, team) => conn?.send({ t: 'chat', text, team });
+chat.onClose = () => canvas.focus();
+touch.onChat = () => { if (conn?.inMatch && sheet.hidden && loadoutScreen.hidden && pauseScreen.hidden) chat.open(false); };
 const controller = new LocalController(raw, 0, touch);
 /** The II button on the touch controls: same as pressing Esc in a match. */
 function togglePause(): void {
@@ -534,8 +539,10 @@ function wire(c: Connection): void {
   c.onMap = (map) => game.setMap(map);
   c.onOnline = (count) => { if (conn === c || connecting) showOnline(count); };
   c.onLobbies = (list) => { listings = list; listKnown = true; renderLobbyList(); };
+  c.onChat = (line) => { if (conn === c) chat.add(line); };
   c.onLobby = (lobby) => {
-    if (!c.inMatch) show('lobby');
+    chat.ffa = !!MODES[lobby.mode].ffa;
+    if (!c.inMatch) { show('lobby'); chat.showInLobby(lobbyScreen.querySelector('.lr-side')!); }
     menuStatus.textContent = '';
     lobbyCode.textContent = lobby.code;
     $('lobby-name').textContent = lobby.name;
@@ -637,18 +644,22 @@ function wire(c: Connection): void {
     soundViz.reset();
     predictor.reset();
     show('game');
+    touch.chatOn = !c.training;
+    if (c.training) chat.hide(); else chat.showInGame(settings.touchControls);
     // The Esc menu is a little different on the training range.
     trainingPanel.hidden = !c.training;
     $('pause-title').replaceChildren(...(c.training ? ['Training range'] : ['Lobby ', $('pause-code')]));
     $('pause-note').textContent = c.training ? 'Loadout changes are yours right away. Grenades and gadgets refill each time you fill a building.' : 'Loadout changes take effect when you next spawn.';
     $('quit').textContent = c.training ? 'Leave training' : 'Leave match';
   };
-  c.onLeft = () => show('menu');
+  c.onLeft = () => { chat.hide(); chat.clear(); show('menu'); };
   c.onEnded = () => { if (c.lobby) c.onLobby(c.lobby); show('lobby'); };
   c.onError = (message) => { menuStatus.textContent = message; if (!lobbyScreen.hidden) lobbyStatus.textContent = message; };
   c.onClosed = () => {
     if (conn !== c) return;
     conn = null;
+    chat.hide();
+    chat.clear();
     showOnline(null);
     if (c.lobby || c.training) menuStatus.textContent = DISCONNECTED;
     show('menu');
@@ -719,6 +730,17 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('mousedown', (e) => {
   if (binds.fullscreen === `Mouse${e.button}`) toggleFullscreen();
+});
+/** Chat keys (. everyone, , your team) open the chat box in a match or the lobby. */
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || (e.code !== binds.chat && e.code !== binds.teamchat)) return;
+  const t = e.target as HTMLElement | null;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'BUTTON' && e.code === 'Enter'))) return;
+  if (!conn || conn.training || chat.isTyping || !sheet.hidden || !loadoutScreen.hidden) return;
+  const inLobby = !conn.inMatch && !lobbyScreen.hidden;
+  if (!inLobby && !(conn.inMatch && pauseScreen.hidden)) return;
+  e.preventDefault();
+  chat.open(e.code === binds.teamchat);
 });
 window.addEventListener('keydown', (e) => {
   // Tab would otherwise move the keyboard focus around the page while you hold it for the scoreboard.
