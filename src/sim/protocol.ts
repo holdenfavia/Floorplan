@@ -42,6 +42,7 @@ export type ClientMessage =
   | { t: 'leave' } // go back to the menu
   | { t: 'chat'; text: string; team?: boolean } // a chat message to your lobby (team: your teammates only)
   | { t: 'mark'; x: number; y: number; kind: MarkKind; call?: number } // in a match: ping a spot, door or enemy for your team (call: a quick callout from the wheel)
+  | { t: 'mod'; key: string } // moderator login: the browser sends its saved key when it connects
   | { t: 'input'; input: InputState };
 
 export interface LobbyMember { id: number; name: string; team: number; loadout: Loadout; gear: Gear; roles: RoleGadgets }
@@ -120,6 +121,8 @@ export type ServerMessage =
   | { t: 'left' } // you're back at the menu
   | { t: 'ended' } // the host ended the match: you're back in the lobby
   | { t: 'lobbies'; list: LobbyListing[] } // the lobby browser: every public lobby (sent to players on the home screen when it changes)
+  | { t: 'mod'; on: boolean } // answer to a moderator login: the key was right (on) or wrong
+  | { t: 'kicked'; message: string } // a moderator removed you: you're back on the home screen
   | { t: 'online'; count: number } // how many players have the game open right now (sent when it changes)
   | ({ t: 'chat' } & ChatLine)
   | { t: 'mark'; mark: Mark } // a teammate (or you) pinged something // a chat message, or a notice like "Sam joined"

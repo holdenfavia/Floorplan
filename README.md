@@ -190,3 +190,15 @@ serving that build on one port (this is what Fly.io runs).
 - The server runs the same rules in `src/sim` and sends each player a **snapshot** 30 times a second.
 - **Server-side fog of war:** a snapshot only contains enemies that player can actually see, so nobody can cheat by reading network traffic.
 - Other players are drawn 0.1 s in the past and smoothly blended between snapshots. Your own player uses the newest data.
+
+## Moderator tools
+
+Only someone with the secret moderator key can use them.
+
+1. In the Fly.io dashboard, open the **floorplan** app, go to **Secrets**, and add a secret named `MOD_KEY`
+   with a long password only you know. Fly restarts the game with it.
+2. Open the game once with `https://floorplan.fly.dev/?mod=YOUR_KEY`. The browser remembers the key and
+   hides it from the address bar. Do this on each device you play on. `?mod=off` forgets it.
+3. In any lobby or match, type `/help` in chat. Commands only you see: `/kick`, `/ban`, `/mute`, `/host`,
+   `/end`, `/lobbies`, `/goto`, `/close`, `/announce`, and in a match `/doors`, `/windows`, `/walls`,
+   `/hotbox`, `/chaos`. Bans and mutes last until the server restarts (every deploy restarts it).

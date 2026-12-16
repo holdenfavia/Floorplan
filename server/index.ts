@@ -10,7 +10,7 @@
  *   npm start      serves the built game (dist/) and the WebSocket from one port (used on Fly.io)
  */
 import { cleanAttach, NO_ATTACH, type LoadoutAttach } from '../src/sim/attachments';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -37,6 +37,7 @@ import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type G
 import { cleanMode, DEFAULT_MODE, hasMates, isRoyale, MODES, ROYALE, type ModeId } from '../src/sim/modes';
 import { generateTown } from '../src/sim/towngen';
 import { CUSHION } from '../src/sim/tuning';
+import { isModKey, matchName, MOD_HELP, parseModCommand, type ModCommand } from '../src/sim/mod';
 import { cleanRules, DEFAULT_RULES, rulesSummary, type CustomRules } from '../src/sim/customrules';
 import { TeamBots } from '../src/sim/teambots';
 import { DEATH_LINGER, newSpectateState, updateSpectate, type SpectateState } from '../src/sim/spectate';
@@ -75,6 +76,9 @@ interface Client {
   killcam: KillcamState; // dead: the replay of how you went down
   chat: ChatLimiter; // spam limit for this player's chat messages
   marks: MarkLimiter; // spam limit for pings and callouts
+  ip: string; // where this browser connects from (for bans and mutes)
+  mod: boolean; // knows the moderator key (see src/sim/mod.ts)
+  modTried: number; // when this browser last tried a moderator key (ms), to slow down guessing
 }
 
 /** A group of friends who share a 2-digit code. Each lobby runs its own match. */
@@ -211,12 +215,19 @@ function shareLobbies(): void {
   }, 250);
 }
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const ip = clientIp(req);
+  if (banned.has(ip)) {
+    send(ws, { t: 'kicked', message: 'You have been banned from Floorplan by a moderator.' });
+    ws.close();
+    return;
+  }
   shareOnline();
   send(ws, { t: 'lobbies', list: lobbyList() });
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: new InputQueue(), spectate: newSpectateState(), killcam: newKillcamState(), chat: new ChatLimiter(), marks: new MarkLimiter(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: new InputQueue(), spectate: newSpectateState(), killcam: newKillcamState(), chat: new ChatLimiter(), marks: new MarkLimiter(), ip, mod: false, modTried: 0,
   };
+  clients.add(client);
 
   homeScreen.add(client);
 
@@ -303,8 +314,14 @@ wss.on('connection', (ws) => {
       startTraining(client);
     } else if (msg.t === 'training-action' && client.lobby?.training && TRAINING_ACTIONS.includes(msg.action)) {
       client.lobby.training.action(msg.action);
+    } else if (msg.t === 'mod') {
+      modLogin(client, msg.key);
     } else if (msg.t === 'chat' && client.lobby && !client.lobby.training) {
-      sendChat(client, msg.text, !!msg.team);
+      const text = cleanChat(msg.text);
+      const cmd = client.mod ? parseModCommand(text) : null;
+      if (cmd) runModCommand(client, cmd);
+      else if (!muted.has(client.ip)) sendChat(client, msg.text, !!msg.team);
+      else if (text) send(client.ws, { t: 'chat', from: '', fromTeam: -1, text: 'A moderator muted you: nobody can see your messages.', team: false });
     } else if (msg.t === 'range-spawn' && client.lobby?.training && typeof msg.count === 'number') {
       client.lobby.training.spawnTools(msg.behavior, msg.count);
     } else if (msg.t === 'range-clear' && client.lobby?.training) {
@@ -322,11 +339,168 @@ wss.on('connection', (ws) => {
 
   ws.on('close', () => {
     homeScreen.delete(client);
+    clients.delete(client);
     const lobby = client.lobby;
     if (lobby) { leaveLobby(client); chatNotice(lobby, `${client.name} left`); }
     shareOnline();
   });
 });
+
+// --- Moderator tools ------------------------------------------------------------------
+// Only browsers that know MOD_KEY (a Fly.io secret) become moderators. Bans and mutes are kept by
+// the address a player connects from, and last until the server restarts (every deploy restarts it).
+
+const MOD_KEY = process.env.MOD_KEY;
+const clients = new Set<Client>(); // every open connection
+const banned = new Map<string, string>(); // address -> the name they had when banned
+const muted = new Set<string>(); // addresses whose chat goes nowhere
+
+/** The player's real address. Fly.io puts it in fly-client-ip; locally it's the socket's. */
+function clientIp(req: IncomingMessage): string {
+  const fly = req.headers['fly-client-ip'];
+  if (typeof fly === 'string' && fly) return fly;
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
+  return req.socket.remoteAddress ?? '?';
+}
+
+function modLogin(client: Client, key: unknown): void {
+  const now = Date.now();
+  if (now - client.modTried < 2000) return; // one try every 2 seconds, so the key can't be guessed quickly
+  client.modTried = now;
+  client.mod = isModKey(key, MOD_KEY);
+  send(client.ws, { t: 'mod', on: client.mod });
+  if (client.mod) console.log(`Moderator logged in from ${client.ip}`);
+}
+
+/** A grey line only this one player sees. */
+function tell(client: Client, text: string): void {
+  send(client.ws, { t: 'chat', from: '', fromTeam: -1, text, team: false });
+}
+
+/** Sends someone back to the home screen with a message. */
+function kick(target: Client, message: string): void {
+  const lobby = target.lobby;
+  if (lobby) {
+    leaveLobby(target);
+    chatNotice(lobby, `${target.name} was removed by a moderator`);
+  }
+  send(target.ws, { t: 'left' });
+  send(target.ws, { t: 'kicked', message });
+  send(target.ws, { t: 'lobbies', list: lobbyList() });
+}
+
+function runModCommand(mod: Client, cmd: ModCommand): void {
+  const lobby = mod.lobby!;
+  const others = lobby.members.filter((m) => m !== mod);
+  const pick = (who: string, people: Client[] = others): Client | null => {
+    const found = matchName(people, who);
+    if (typeof found === 'string') { tell(mod, found); return null; }
+    return found;
+  };
+  switch (cmd.cmd) {
+    case 'help':
+      for (const line of MOD_HELP) tell(mod, line);
+      return;
+    case 'players':
+      tell(mod, `Lobby ${lobby.code}: ${lobby.members.map((m) => `${m.name}${m === lobby.host ? ' (host)' : ''}${muted.has(m.ip) ? ' (muted)' : ''}`).join(', ')}`);
+      return;
+    case 'kick': {
+      const t = pick(cmd.who); if (!t) return;
+      kick(t, 'A moderator removed you from the lobby.');
+      tell(mod, `Kicked ${t.name}.`);
+      console.log(`Moderator kicked ${t.name} (${t.ip}) from lobby ${lobby.code}`);
+      return;
+    }
+    case 'ban': {
+      const t = pick(cmd.who); if (!t) return;
+      if (t.ip === mod.ip) { tell(mod, `${t.name} plays from your own network, so a ban would block you too. Try /kick.`); return; }
+      banned.set(t.ip, t.name);
+      // Everyone on that address goes (the same person in another tab).
+      for (const c of [...clients]) if (c.ip === t.ip) { kick(c, 'You have been banned from Floorplan by a moderator.'); c.ws.close(); }
+      tell(mod, `Banned ${t.name}. /unban ${t.name} to undo. Bans clear when the server restarts.`);
+      console.log(`Moderator banned ${t.name} (${t.ip})`);
+      return;
+    }
+    case 'bans':
+      tell(mod, banned.size ? `Banned: ${[...banned.values()].join(', ')}` : 'Nobody is banned.');
+      return;
+    case 'unban': {
+      const list = [...banned].map(([ip, name]) => ({ ip, name }));
+      const found = matchName(list, cmd.who);
+      if (typeof found === 'string') { tell(mod, list.length ? found.replace('/players', '/bans') : 'Nobody is banned.'); return; }
+      banned.delete(found.ip);
+      tell(mod, `Unbanned ${found.name}.`);
+      return;
+    }
+    case 'mute': case 'unmute': {
+      const t = pick(cmd.who); if (!t) return;
+      if (cmd.cmd === 'mute') muted.add(t.ip); else muted.delete(t.ip);
+      tell(mod, `${cmd.cmd === 'mute' ? 'Muted' : 'Unmuted'} ${t.name}.`);
+      return;
+    }
+    case 'host': {
+      const t = cmd.who.toLowerCase() === 'me' ? mod : pick(cmd.who, lobby.members); if (!t) return;
+      lobby.host = t;
+      sendLobby(lobby);
+      chatNotice(lobby, `${t.name} is the host now`);
+      return;
+    }
+    case 'end':
+      if (!lobby.game) { tell(mod, 'No match is running in this lobby.'); return; }
+      endMatch(lobby);
+      chatNotice(lobby, 'A moderator ended the match');
+      return;
+    case 'lobbies': {
+      const list = [...lobbies.values()].filter((l) => !l.training);
+      if (!list.length) { tell(mod, 'No lobbies open.'); return; }
+      for (const l of list) tell(mod, `${l.code}${l.isPublic ? '' : ' (private)'}${l.game ? ' playing' : ''}: ${l.members.map((m) => m.name).join(', ')}`);
+      return;
+    }
+    case 'goto': {
+      const target = lobbies.get(cmd.code);
+      if (!target || target.training) { tell(mod, `No lobby ${cmd.code || '??'}. Type /lobbies to see them.`); return; }
+      if (target === lobby) { tell(mod, 'You are already in that lobby.'); return; }
+      leaveLobby(mod);
+      chatNotice(lobby, `${mod.name} left`);
+      send(mod.ws, { t: 'left' });
+      mod.name = uniqueName(target.members, mod.name);
+      addToLobby(mod, target); // moderators get in even when it's private or full
+      chatNotice(target, `${mod.name} joined`);
+      return;
+    }
+    case 'close': {
+      const target = lobbies.get(cmd.code);
+      if (!target || target.training) { tell(mod, `No lobby ${cmd.code || '??'}. Type /lobbies to see them.`); return; }
+      const here = target === lobby;
+      for (const m of [...target.members]) if (m !== mod) kick(m, 'A moderator closed the lobby.');
+      if (here) { leaveLobby(mod); send(mod.ws, { t: 'left' }); send(mod.ws, { t: 'lobbies', list: lobbyList() }); }
+      else tell(mod, `Closed lobby ${cmd.code}.`);
+      return;
+    }
+    case 'announce': {
+      if (!cmd.text) { tell(mod, 'Type a message after /announce.'); return; }
+      const msg = JSON.stringify({ t: 'chat', from: '', fromTeam: -1, text: `Moderator: ${cmd.text}`, team: false } satisfies ServerMessage);
+      for (const l of lobbies.values()) if (!l.training) for (const m of l.members) if (m.ws.readyState === m.ws.OPEN) m.ws.send(msg);
+      return;
+    }
+    case 'doors': case 'windows': case 'walls': case 'hotbox': case 'chaos': {
+      const game = lobby.game;
+      if (!game || lobby.training) { tell(mod, 'Start a match first: these work in a running match.'); return; }
+      const all = cmd.cmd === 'chaos';
+      const done: string[] = [];
+      if (all || cmd.cmd === 'doors') done.push(`${game.modBreakDoors()} doors blown off`);
+      if (all || cmd.cmd === 'walls') done.push(`${game.modBreakWalls()} walls blown open`);
+      if (all || cmd.cmd === 'windows') done.push(`${game.modBreakWindows()} windows smashed`);
+      if (all || cmd.cmd === 'hotbox') { game.modHotbox(); done.push('the whole map smoked out'); }
+      chatNotice(lobby, all ? `CHAOS! ${done.join(', ')}.` : cmd.cmd === 'hotbox' ? 'Hotbox! The whole map is smoked out.' : `Moderator: ${done[0]}.`);
+      return;
+    }
+    case 'unknown':
+      tell(mod, `There's no /${cmd.word} command. Type /help.`);
+      return;
+  }
+}
 
 // --- Text chat ---------------------------------------------------------------------
 

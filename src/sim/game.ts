@@ -1,7 +1,7 @@
 import { GHOST, GHOST_SEES_ALL } from './spectate';
 import { KILLCAM_LENGTH } from './killcam';
 import { angleDiff, castRay, clamp, deg, pointInRect, pushCircleOutOfRect, rayCircle, slabRect, TAU } from './geometry';
-import { cutHole, wallSpot, windowSpot, type Hole } from './breach';
+import { cutHole, punchable, wallSpot, windowSpot, type Hole } from './breach';
 import { WOOD, woodHealth, distToRect } from './wood';
 import { blocksSight, objectiveRooms, TEST_MAP, type Block, type DoorDef, type MapDef } from './map';
 import { inConvex, NIGHT, outdoorsAt, windowLights, windowPool } from './night';
@@ -470,6 +470,63 @@ export class Game {
     this.breaches.push(hole);
     cutHole(this.map.blocks, hole);
     this.mapVersion++;
+  }
+
+  // --- Moderator fun (see src/sim/mod.ts): whole-map chaos, typed in chat ---------------
+
+  /** Blows every door off its hinges. Returns how many went. */
+  modBreakDoors(): number {
+    let n = 0;
+    for (const d of this.doors) {
+      if (d.broken) continue;
+      const cx = d.x + d.w / 2, cy = d.y + d.h / 2, side = Math.random() < 0.5 ? -1 : 1;
+      this.blowDoor(d, d.h >= d.w ? { x: cx + side * 40, y: cy } : { x: cx, y: cy + side * 40 });
+      n++;
+    }
+    return n;
+  }
+
+  /** Smashes the glass out of every window that can be punched. Returns how many. */
+  modBreakWindows(): number {
+    const panes = this.map.blocks.filter(punchable);
+    for (const b of panes) this.breach({ x: b.x - 1, y: b.y - 1, w: b.w + 2, h: b.h + 2, glass: true });
+    return panes.length;
+  }
+
+  /** Blows open every wall a charge could get through (inside walls and the buildings' outside walls),
+   *  in short stretches so each one gets its own rubble. The map's edge stays. Returns how many walls. */
+  modBreakWalls(): number {
+    const walls = this.map.blocks.filter((b) => b.kind === 'wall' && (b.breakable || b.exterior) || b.name === 'slit');
+    const STEP = 160;
+    for (const b of walls) {
+      const vertical = b.h >= b.w, len = vertical ? b.h : b.w;
+      const parts = Math.max(1, Math.ceil(len / STEP));
+      for (let i = 0; i < parts; i++) {
+        const a = (len * i) / parts, z = (len * (i + 1)) / parts;
+        const hole: Hole = vertical ? { x: b.x - 1, y: b.y + a - 1, w: b.w + 2, h: z - a + 2 } : { x: b.x + a - 1, y: b.y - 1, w: z - a + 2, h: b.h + 2 };
+        if (b.exterior) hole.outer = true;
+        this.breach(hole);
+      }
+      this.blasts.push({ kind: b.exterior ? 'shaped' : 'breach', x: b.x + b.w / 2, y: b.y + b.h / 2, time: this.time });
+    }
+    return walls.length;
+  }
+
+  /** Hotbox: smoke rolls out all over the map at once (a normal smoke grenade's cloud every few steps). */
+  modHotbox(): number {
+    // On the smoke's own grid (whole cells apart), so where clouds overlap their puffs line up and
+    // browsers draw each spot once.
+    const STEP = SMOKE_CELL * 17, START = SMOKE_CELL * 8;
+    const solid = this.sightBlockers();
+    let n = 0;
+    for (let y = START; y < this.map.height; y += STEP) {
+      for (let x = START; x < this.map.width; x += STEP) {
+        if (solid.some((r) => pointInRect(x, y, r, 4))) continue; // not inside a wall
+        this.thrown.push({ id: this.nextThrownId++, kind: 'smoke', owner: -1, team: -1, x, y, vx: 0, vy: 0, timer: 0, active: false, life: 0, radius: 0, door: -1, next: 0, burst: 0, dir: 0 });
+        n++;
+      }
+    }
+    return n;
   }
 
   /** Puts every breached wall and broken table back the way the map started (a new round in the same house). */
@@ -965,7 +1022,7 @@ export class Game {
     const k = `${t.id}:${Math.round(t.x)}:${Math.round(t.y)}`;
     let f = this.fills.get(k);
     if (!f) {
-      if (this.fills.size > 30) this.fills.clear();
+      if (this.fills.size > Math.max(30, this.thrown.length * 2)) this.fills.clear(); // room for a hotbox's many clouds
       f = smokeFill(this.sightBlockers(), t.x, t.y, t.kind === 'gas' ? GAS.cells : SMOKE.cells);
       this.fills.set(k, f);
     }

@@ -316,10 +316,19 @@ function puff(rgb: string): HTMLCanvasElement {
 /** Smoke and gas clouds: puffs on every floor cell the cloud has flowed into, slowly churning.
  *  Smoke is thick grey; gas is a thin, see-through yellow-green. Drawn over the fog: everyone sees them. */
 export function drawSmoke(ctx: Ctx, game: Game): void {
+  // Only what's on screen: a moderator's hotbox puts dozens of clouds on the map at once.
+  const inv = ctx.getTransform().invertSelf();
+  const c1 = inv.transformPoint({ x: 0, y: 0 }), c2 = inv.transformPoint({ x: ctx.canvas.width, y: ctx.canvas.height });
+  const pad = SMOKE_CELL * 2;
+  const drawn = new Set<number>(); // a spot two clouds both reached is drawn once
+  // Lots of clouds (a moderator's hotbox): one puff twice the size on every other cell each way, a quarter of the work.
+  const dense = game.thrown.filter((t) => t.kind === 'smoke' && t.active).length > 8;
+  const x0 = Math.min(c1.x, c2.x) - pad, x1 = Math.max(c1.x, c2.x) + pad, y0 = Math.min(c1.y, c2.y) - pad, y1 = Math.max(c1.y, c2.y) + pad;
   for (const t of game.thrown) {
     if ((t.kind !== 'smoke' && t.kind !== 'gas') || !t.active || t.radius <= 0) continue;
     const gas = t.kind === 'gas';
     const fill = game.fillFor(t), filled = game.filledCells(t);
+    if (t.x + fill.reach < x0 || t.x - fill.reach > x1 || t.y + fill.reach < y0 || t.y - fill.reach > y1) continue;
     const img = puff(gas ? '186,200,92' : '188,190,193');
     const fade = Math.min(1, t.life / (gas ? GAS.fadeTime : SMOKE.fadeTime) + 0.4);
     const front = Math.max(6, filled * 0.15); // the newest cells, at the edge of the spreading cloud, are thinner
@@ -327,11 +336,16 @@ export function drawSmoke(ctx: Ctx, game: Game): void {
     const now = game.time;
     for (let n = 0; n < filled; n++) {
       const x = fill.pts[n * 2], y = fill.pts[n * 2 + 1];
+      if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+      const spot = Math.round(x) * 65536 + Math.round(y);
+      if (drawn.has(spot)) continue;
+      drawn.add(spot);
+      if (dense && ((Math.round(x / SMOKE_CELL) & 1) || (Math.round(y / SMOKE_CELL) & 1))) continue;
       const h = hashXY(x, y);
       const edge = Math.min(1, (filled - n) / front);
       const drift = now * (0.35 + h * 0.4) + h * 40;
       const px = x + Math.cos(drift) * 3, py = y + Math.sin(drift * 1.3) * 3;
-      const r = SMOKE_CELL * (1.45 + 0.3 * Math.sin(drift * 0.7));
+      const r = SMOKE_CELL * (1.45 + 0.3 * Math.sin(drift * 0.7)) * (dense ? 2 : 1);
       ctx.globalAlpha = (gas ? 0.18 : 0.42) * edge * fade;
       ctx.drawImage(img, px - r, py - r, r * 2, r * 2);
     }
