@@ -1,6 +1,7 @@
 import type { Game, Player, Tracer } from '../sim/game';
 import type { Snapshot } from '../sim/protocol';
 import type { InputState } from '../sim/types';
+import { soakPlate } from '../sim/gear';
 
 /** If the server's answer puts you further than this from where we guessed (respawn, new round,
  *  shoved by a door), jump straight there instead of gliding. */
@@ -25,7 +26,7 @@ const CORRECTION_RATE = 15;
  *  confirms your shots, so predicted damage lines up with it. A respawn waits for the position to catch up. */
 export function latestLife(p: Player, l: Player | undefined): Partial<Player> {
   if (!l) return {};
-  if (l.alive === p.alive) return { health: l.health, hitFlash: l.hitFlash };
+  if (l.alive === p.alive) return { health: l.health, hitFlash: l.hitFlash, gearLeft: l.gearLeft };
   if (p.alive && !l.alive) return { health: 0, alive: false, diedAt: l.diedAt, fallAngle: l.fallAngle, hitFlash: l.hitFlash };
   return {};
 }
@@ -118,7 +119,9 @@ export class Predictor {
       const down = this.downed.get(p.id);
       const hit = dmg.get(p.id);
       if (hit && p.alive) {
-        p.health = Math.max(0, p.health - hit.total);
+        // Armor plate soaks the guessed damage first (on a copy: the update's arrays are shared).
+        p.gearLeft = [...p.gearLeft];
+        p.health = Math.max(0, p.health - soakPlate(p.gear, p.gearLeft, hit.total));
         p.hitFlash = Math.max(p.hitFlash, 0.12);
         if (p.health <= 0 && !down) {
           // The shot that finished them: the newest one of ours that hit them.

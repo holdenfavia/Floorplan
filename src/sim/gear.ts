@@ -2,7 +2,7 @@
  *  Every number here is tuning. Change them to make a grenade stronger, longer or rarer. */
 
 export type GrenadeId = 'frag' | 'flash' | 'smoke' | 'molotov' | 'stinger' | 'gas' | 'sticky' | 'emp';
-export type GadgetId = 'breach' | 'shaped' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm' | 'punch' | 'morphine' | 'saline';
+export type GadgetId = 'breach' | 'shaped' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm' | 'punch' | 'morphine' | 'saline' | 'plate';
 export type GearId = GrenadeId | GadgetId;
 
 /** What you carry in the three throwable slots: [grenade, gadget 1, gadget 2]. The two gadgets are different. */
@@ -15,9 +15,14 @@ export interface GearInfo {
   slot: 'grenade' | 'gadget';
   count: number; // how many you get each round
   unlimited?: boolean; // never runs out (count is just what the HUD would show)
+  armor?: boolean; // worn, not used: count is how much damage it soaks up, and goes down as it takes hits
   role?: 'attack' | 'defend' | 'both'; // gadgets: which side gets it in attack/defend modes (Bomb Defuse, Hostage Rescue)
   blurb: string; // one line shown in the loadout picker
 }
+
+/** Armor plate: worn under your vest. It takes the first `armor` damage you'd take each round (bullets, blasts,
+ *  fire, everything), then it's broken until next round. Nothing to press. */
+export const PLATE = { armor: 40 };
 
 export const GEAR_LIST: GearInfo[] = [
   { id: 'frag', name: 'Frag grenade', slot: 'grenade', count: 2, blurb: 'Bounces, then explodes after 2.5s. Kills up close; walls stop the blast. Hurts teammates too.' },
@@ -37,6 +42,7 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'barricade', name: 'Barricade', slot: 'gadget', count: 4, role: 'defend', blurb: 'Board up a door (stand next to one). Nobody can open it; only a breaching charge gets through.' },
   { id: 'morphine', name: 'Morphine syringe', slot: 'gadget', count: 2, role: 'both', blurb: 'Heals 50 health. Face a hurt teammate next to you to inject them, or press it with nobody there to inject yourself. Takes 1.5s standing still; move to stop.' },
   { id: 'saline', name: 'Saline bag', slot: 'gadget', count: 1, role: 'both', blurb: 'Only one. Stand over a teammate who went down and press it to bring them back up with 40 health. Takes 4s standing still; move to stop.' },
+  { id: 'plate', name: 'Armor plate', slot: 'gadget', count: PLATE.armor, armor: true, role: 'both', blurb: `Worn, nothing to press. Soaks up the first ${PLATE.armor} damage you take each round, so you can take a few more hits. Once it's used up it's gone until next round.` },
   { id: 'alarm', name: 'Trip alarm', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. When an enemy walks past it, it marks them for your team for 3s. Enemies can shoot it.' },
 ];
 
@@ -125,6 +131,15 @@ export const MORPHINE = { heal: 50, time: 1.5, reach: 30, faceDeg: 70 };
 /** Saline: stand within reach of a downed teammate's body; after `time` they get back up with `health`. */
 export const SALINE = { time: 4, reach: 34, health: 40 };
 export const ALARM = { armTime: 1, radius: 75, alertTime: 3, scanEvery: 0.3, duration: 90, hitRadius: 7 };
+
+/** Armor plate: takes what it can of `amount` off the plate (changing gearLeft) and returns the damage left for health. */
+export function soakPlate(gear: GearId[], gearLeft: number[], amount: number): number {
+  const slot = gear.findIndex((g, i) => g === 'plate' && (gearLeft[i] ?? 0) > 0);
+  if (slot < 0 || amount <= 0) return amount;
+  const soak = Math.min(amount, gearLeft[slot]);
+  gearLeft[slot] -= soak;
+  return amount - soak;
+}
 
 /** Blindness above this (seconds left) means you see nothing past arm's reach. */
 export const BLIND_THRESHOLD = 0.35;

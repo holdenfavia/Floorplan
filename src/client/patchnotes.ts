@@ -16,9 +16,15 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 19, date: 'Dec 16', title: 'Armor plate',
+    notes: [
+      { text: 'Armor plate (gadget): soaks up the first 40 damage you take each round.', big: true },
+    ],
+  },
+  {
     id: 18, date: 'Dec 16', title: 'New death screen',
     notes: [
-      { text: 'When you go down the screen cuts to black, then the killcam plays in a new framed replay view.', big: true },
+      { text: 'When you go down the screen goes black, then the killcam plays in a framed replay.', big: true },
     ],
   },
   {
