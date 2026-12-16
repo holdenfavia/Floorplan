@@ -95,7 +95,8 @@ function drawHalo(ctx: CanvasRenderingContext2D, heard: Heard[], me: { x: number
   ctx.setLineDash([]);
   for (const h of heard) {
     const a = angleTo(h, ears), f = fade(h, now), spread = (10 + 26 * h.loud) * Math.PI / 180;
-    ctx.globalAlpha = f * (h.muffled ? 0.35 : 0.55); // see-through: never blocks the view
+    // Far sounds are faint, close ones nearly solid; behind a wall a bit fainter still.
+    ctx.globalAlpha = f * (0.15 + 0.7 * h.loud) * (h.muffled ? 0.7 : 1);
     ctx.strokeStyle = COLOR[h.group];
         ctx.lineWidth = 2 + 3.5 * h.loud;
     if (h.muffled) ctx.setLineDash([5, 4]);
