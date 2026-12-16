@@ -16,6 +16,16 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 12, date: 'Dec 16', title: 'Four new grenades',
+    notes: [
+      { text: 'Stinger grenade: rubber pellets slow you, shake your aim and blur your view.', big: true },
+      { text: 'Gas grenade: a cloud that hurts anyone inside. Walls stop it.', big: true },
+      { text: 'Sticky charge: sticks to walls and doors, press the grenade key again to blow it.', big: true },
+      { text: 'EMP: one use, map-wide. Enemy gadgets and flashlights die for 8 seconds.', big: true },
+      { text: 'Smoke flows: it fills rooms, pours through doorways and stops at walls.', big: true },
+    ],
+  },
+  {
     id: 11, date: 'Dec 16', title: 'Pings and callouts',
     notes: [
       { text: 'Ping (Z): mark a spot, door or enemy for your team without typing.', big: true },
