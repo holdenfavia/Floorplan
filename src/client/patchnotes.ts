@@ -18,7 +18,7 @@ export const PATCHES: Patch[] = [
   {
     id: 21, date: 'Dec 16', title: 'Plasma cutter',
     notes: [
-      { text: 'Plasma cutter (gadget, never runs out): hold still by any wall for 2s to burn a slot you can see and shoot through, but not walk through.', big: true },
+      { text: 'Plasma cutter (unlimited): cut a slot in any wall to shoot through, not walk through.', big: true },
     ],
   },
   {
