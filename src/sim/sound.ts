@@ -21,6 +21,8 @@ export type SoundKind =
   | 'frag' | 'flash' | 'breach' | 'bomb' // explosions
   | 'smoke' // smoke grenade started hissing
   | 'fire' // a molotov smashed and caught fire
+  | 'stinger' // a stinger grenade popped
+  | 'emp' // an EMP went off: an electric zap
   | 'gadget' // sensor / alarm / camera switched on
   | 'alarm' // an alarm tripped
   | 'impact' // a bullet hit a wall
@@ -40,6 +42,7 @@ export interface SoundEvent {
   w?: string; // weapon id, for gun sounds
   q?: number; // loudness 0..1 where it varies (footsteps)
   sup?: 1; // a suppressed shot: quiet, and only heard close by
+  sil?: 1; // a crossbow or throwing knife: almost no sound at all, only heard right next to it
 }
 
 /** How far away (world units) each kind of sound can be heard by an enemy. A house is about 1000 across.
@@ -49,13 +52,16 @@ export const HEAR_RANGE: Record<SoundKind, number> = {
   dry: 260, reload: 420, magin: 420, shell: 380, pump: 520, swap: 320,
   step: 560, knife: 320,
   dooropen: 650, doorclose: 650, doorshut: 750, kick: 1600, barricade: 800, plant: 500,
-  throw: 420, bounce: 650, smoke: 700, fire: 900, gadget: 300, alarm: 1200,
+  throw: 420, bounce: 650, smoke: 700, fire: 900, stinger: 1400, emp: 900, gadget: 300, alarm: 1200,
   impact: 900, hit: 900, death: 900, splinter: 900, glass: 900,
 };
 
 /** Kinds your own browser plays the instant you act (it predicts your gun and feet), so the server's
  *  copy of your own ones is skipped. */
 export const PREDICTED_SOUNDS: ReadonlySet<SoundKind> = new Set<SoundKind>(['shot', 'dry', 'reload', 'magin', 'shell', 'pump', 'swap', 'step', 'knife']);
+
+/** Crossbow and throwing knives: enemies further than this from the shooter don't hear or see the shot. */
+export const SILENT_RANGE = 160;
 
 /** How far you walk between footsteps. */
 export const STRIDE = 44;

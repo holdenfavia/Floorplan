@@ -1,8 +1,8 @@
 /** Grenades and gadgets: the two throwable slots in your loadout.
  *  Every number here is tuning. Change them to make a grenade stronger, longer or rarer. */
 
-export type GrenadeId = 'frag' | 'flash' | 'smoke' | 'molotov';
-export type GadgetId = 'breach' | 'shaped' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm' | 'punch';
+export type GrenadeId = 'frag' | 'flash' | 'smoke' | 'molotov' | 'stinger' | 'gas' | 'sticky' | 'emp';
+export type GadgetId = 'breach' | 'shaped' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm' | 'punch' | 'morphine' | 'saline';
 export type GearId = GrenadeId | GadgetId;
 
 /** What you carry in the three throwable slots: [grenade, gadget 1, gadget 2]. The two gadgets are different. */
@@ -15,7 +15,7 @@ export interface GearInfo {
   slot: 'grenade' | 'gadget';
   count: number; // how many you get each round
   unlimited?: boolean; // never runs out (count is just what the HUD would show)
-  role?: 'attack' | 'defend'; // gadgets: which side gets it in attack/defend modes (Bomb Defuse, Hostage Rescue)
+  role?: 'attack' | 'defend' | 'both'; // gadgets: which side gets it in attack/defend modes (Bomb Defuse, Hostage Rescue)
   blurb: string; // one line shown in the loadout picker
 }
 
@@ -23,6 +23,10 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'frag', name: 'Frag grenade', slot: 'grenade', count: 2, blurb: 'Bounces, then explodes after 2.5s. Kills up close; walls stop the blast. Hurts teammates too.' },
   { id: 'flash', name: 'Flashbang', slot: 'grenade', count: 4, blurb: 'Pops after 1.5s. Anyone who can see it is blinded for up to 3s. Look away to shrug it off.' },
   { id: 'molotov', name: 'Molotov', slot: 'grenade', count: 2, blurb: 'Smashes on the first wall it hits, or where it lands. Floods the floor with fire for 8s: anyone standing in it burns. Walls stop the flames. Burns wooden cover too.' },
+  { id: 'stinger', name: 'Stinger', slot: 'grenade', count: 3, blurb: 'Pops after 1.5s and sprays rubber pellets around the room. Anyone caught in it (teammates too) is slowed, their aim shakes and their vision blurs for up to 4s. Barely hurts. Walls stop the pellets.' },
+  { id: 'gas', name: 'Gas grenade', slot: 'grenade', count: 2, blurb: 'A choking cloud for 10s. You can see through it, but anyone inside (teammates too) slowly loses health. It fills the room it lands in: walls stop it.' },
+  { id: 'sticky', name: 'Sticky charge', slot: 'grenade', count: 2, blurb: 'Sticks to the first wall or door it hits, or where it lands. It waits until YOU set it off: press the grenade key again. Blows a door off its hinges and hurts anyone close.' },
+  { id: 'emp', name: 'EMP', slot: 'grenade', count: 1, blurb: 'Only one. Not thrown: press the key like a phone and it hits the WHOLE map. For 8s every enemy gadget goes dead (cameras, motion sensors, trip alarms, decoys, charges) and every enemy flashlight shuts off. Yours keep working.' },
   { id: 'smoke', name: 'Smoke grenade', slot: 'grenade', count: 4, blurb: 'A thick cloud for 14s. Nobody can see into, out of or through it. Bullets still go through.' },
   { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 2, role: 'attack', blurb: 'Stick it on a door or an inside wall (stand next to one). After 2.5s it blows the door off or a hole through the wall, and stuns whoever is behind it. Outside walls are too thick: that takes a shaped charge.' },
   { id: 'shaped', name: 'Shaped charge', slot: 'gadget', count: 1, role: 'attack', blurb: 'Only one. Stick it on any wall, even a building\'s outside wall (stand next to one). After 3s it cuts a walk-through hole and stuns whoever is behind it. Bank vaults, the compound\'s outer wall and anything on the cargo ship still hold.' },
@@ -31,14 +35,16 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'decoy', name: 'Decoy', slot: 'gadget', count: 2, role: 'attack', blurb: 'Throw it down. It fakes bursts of gunfire for 8s so enemies look the wrong way.' },
   { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 4, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s, look at it to see a narrow, fixed slice straight through to the other side.' },
   { id: 'barricade', name: 'Barricade', slot: 'gadget', count: 4, role: 'defend', blurb: 'Board up a door (stand next to one). Nobody can open it; only a breaching charge gets through.' },
+  { id: 'morphine', name: 'Morphine syringe', slot: 'gadget', count: 2, role: 'both', blurb: 'Heals 50 health. Face a hurt teammate next to you to inject them, or press it with nobody there to inject yourself. Takes 1.5s standing still; move to stop.' },
+  { id: 'saline', name: 'Saline bag', slot: 'gadget', count: 1, role: 'both', blurb: 'Only one. Stand over a teammate who went down and press it to bring them back up with 40 health. Takes 4s standing still; move to stop.' },
   { id: 'alarm', name: 'Trip alarm', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. When an enemy walks past it, it marks them for your team for 3s. Enemies can shoot it.' },
 ];
 
 export const GEAR = Object.fromEntries(GEAR_LIST.map((g) => [g.id, g])) as Record<GearId, GearInfo>;
 export const GRENADES = GEAR_LIST.filter((g) => g.slot === 'grenade');
 export const GADGETS = GEAR_LIST.filter((g) => g.slot === 'gadget');
-export const ATTACK_GADGETS = GADGETS.filter((g) => g.role === 'attack');
-export const DEFEND_GADGETS = GADGETS.filter((g) => g.role === 'defend');
+export const ATTACK_GADGETS = GADGETS.filter((g) => g.role === 'attack' || g.role === 'both');
+export const DEFEND_GADGETS = GADGETS.filter((g) => g.role === 'defend' || g.role === 'both');
 
 /** In attack/defend modes you pick two gadgets for each side: [attacking 1, attacking 2, defending 1, defending 2]. */
 export type RoleGadgets = [GadgetId, GadgetId, GadgetId, GadgetId];
@@ -87,11 +93,22 @@ export const THROW = {
 
 export const FRAG = { fuse: 2.5, radius: 175, killRadius: 50, maxDamage: 120 };
 export const FLASH = { fuse: 1.5, radius: 560, maxBlind: 3.2, lookingAwayBlind: 0.8, closeRange: 90 };
-export const SMOKE = { fuse: 1.2, radius: 115, growTime: 1.2, duration: 14, fadeTime: 1.5, seeInside: 45 };
+/** Smoke flows over the floor (see smokefill.ts): `cells` is how much floor it covers, about a circle of `radius`
+ *  in the open. It spreads out over growTime and pulls back in over fadeTime at the end. */
+export const SMOKE = { fuse: 1.2, radius: 140, cells: 435, growTime: 1.6, duration: 14, fadeTime: 1.5, seeInside: 45 };
 /** Molotov: breaks on a wall or when it stops (or after maxFlight). The fire pool grows to `radius` over growTime,
  *  burns for `duration`, and hurts `dps` per second (a full health bar in about 3s) to anyone standing in it.
  *  At night it lights up lightRadius around it. */
 export const MOLOTOV = { maxFlight: 1.6, radius: 100, growTime: 0.5, duration: 8, fadeTime: 1, dps: 35, woodDps: 30, lightRadius: 190 };
+/** Stinger: rubber pellets. daze = seconds slowed (moveMultiplier), shaky aim (instability) and blurred vision. */
+export const STINGER = { fuse: 1.5, radius: 230, maxDamage: 12, daze: 4, minDaze: 1.5, moveMultiplier: 0.55, instability: 0.7 };
+/** Gas: a see-through cloud that flows over the floor like smoke (walls stop it) and hurts dps to anyone inside it. */
+export const GAS = { fuse: 1.2, radius: 130, cells: 360, growTime: 1.8, duration: 10, fadeTime: 1.5, dps: 9 };
+/** Sticky charge: sticks on the first thing it hits and goes off when its thrower presses the grenade key again.
+ *  armTime = how soon after it stops you can set it off. */
+export const STICKY = { armTime: 0.4, radius: 150, killRadius: 40, maxDamage: 110 };
+/** EMP: set off like a phone, hits the whole map. Enemy gadgets and charges stop working for jam seconds; their flashlights go out. */
+export const EMP = { jam: 8 };
 export const BREACH = { fuse: 2.5, radius: 140, maxDamage: 70, stun: 1.6, plantTime: 0.6 };
 export const SHAPED = { fuse: 3, radius: 160, maxDamage: 80, stun: 1.8, plantTime: 1.0 };
 export const SENSOR = { armTime: 1, radius: 260, scanEvery: 1.5, pingTime: 1.2, duration: 60, hitRadius: 8 };
@@ -102,6 +119,11 @@ export const DOORCAM = { plantTime: 0.5, armTime: 0.4, duration: 8, range: 520, 
 export const BARRICADE = { plantTime: 1.0 };
 /** Window punch: reach = how close (from your edge) the glass must be; cut = damage from climbing through broken glass. */
 export const PUNCH = { reach: 24, busyTime: 0.5, cut: 8 };
+/** Morphine: heal amount, how long the injection takes, and how close a teammate must be (from your edge to theirs).
+ *  faceDeg: you inject a teammate only if you're facing them, within this many degrees; otherwise yourself. */
+export const MORPHINE = { heal: 50, time: 1.5, reach: 30, faceDeg: 70 };
+/** Saline: stand within reach of a downed teammate's body; after `time` they get back up with `health`. */
+export const SALINE = { time: 4, reach: 34, health: 40 };
 export const ALARM = { armTime: 1, radius: 75, alertTime: 3, scanEvery: 0.3, duration: 90, hitRadius: 7 };
 
 /** Blindness above this (seconds left) means you see nothing past arm's reach. */

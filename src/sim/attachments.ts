@@ -101,7 +101,7 @@ export const slotIndex = (s: AttachSlot) => SLOT_INDEX[s];
 
 /** Every attachment that fits this gun in this slot. */
 export function attachmentsFor(w: Weapon, slot: AttachSlot): AttachmentInfo[] {
-  return ATTACHMENT_LIST.filter((a) => a.slot === slot && (a.fits?.(w) ?? true));
+  return ATTACHMENT_LIST.filter((a) => a.slot === slot && !w.noAttachments && (a.fits?.(w) ?? true));
 }
 
 /** Turns anything (e.g. a message from a browser) into a valid set for this gun. */
@@ -111,7 +111,7 @@ export function cleanAttach(gun: WeaponId, raw: unknown): Attach {
   if (!w || !Array.isArray(raw)) return out;
   for (const { slot } of ATTACH_SLOTS) {
     const a = ATTACHMENTS[raw[SLOT_INDEX[slot]] as AttachmentId];
-    if (a && a.slot === slot && (a.fits?.(w) ?? true)) out[SLOT_INDEX[slot]] = a.id;
+    if (a && a.slot === slot && !w.noAttachments && (a.fits?.(w) ?? true)) out[SLOT_INDEX[slot]] = a.id;
   }
   return out;
 }
@@ -124,7 +124,7 @@ export function withAttach(w: Weapon, attach?: Attach | null): Weapon {
   let out = cache.get(key);
   if (!out) {
     out = w;
-    for (const id of attach) if (id && (ATTACHMENTS[id].fits?.(w) ?? true)) out = ATTACHMENTS[id].apply(out);
+    for (const id of attach) if (id && !w.noAttachments && (ATTACHMENTS[id].fits?.(w) ?? true)) out = ATTACHMENTS[id].apply(out);
     cache.set(key, out);
   }
   return out;

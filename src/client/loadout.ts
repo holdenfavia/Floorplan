@@ -2,7 +2,7 @@ import { PLAYER } from '../sim/tuning';
 import { key, onBindsChange } from './keybinds';
 import { cleanLoadout, fullReloadTime, PRIMARIES, SECONDARIES, WEAPONS, type Loadout, type Weapon } from '../sim/weapons';
 import {
-  ATTACK_GADGETS, cleanGear, cleanRoleGadgets, DEFEND_GADGETS, GADGETS, GEAR, GRENADES, type Gear, type GearInfo, type RoleGadgets,
+  ATTACK_GADGETS, cleanGear, cleanRoleGadgets, DEFEND_GADGETS, GADGETS, GEAR, GRENADES, MORPHINE, type Gear, type GearInfo, type RoleGadgets,
 } from '../sim/gear';
 import { DEFAULT_MODE, MODES, PRICES, type ModeId } from '../sim/modes';
 import { drawGearIcon } from './hud';
@@ -98,13 +98,19 @@ function gunStats(w: Weapon): string {
   const rate = burst > 1
     ? `${burst}-round bursts`
     : `${Math.round(60 / w.fireInterval)} per min${w.automatic ? ', auto' : ''}`;
-  const parts = [kill, `${w.magazineSize} rounds`, rate, w.reloadStyle === 'shells' ? `${w.reloadTime}s per shell` : `${fullReloadTime(w)}s reload`];
+  const parts = w.thrown
+    ? [kill, `${w.magazineSize} knives`, rate, 'pick them back up']
+    : [kill, `${w.magazineSize} round${w.magazineSize > 1 ? 's' : ''}`, rate, w.reloadStyle === 'shells' ? `${w.reloadTime}s per shell` : `${fullReloadTime(w)}s reload`];
+  if (w.shield) parts.push('blocks bullets from the front');
+  if (w.silent) parts.push('silent');
   if (w.moveSpeedMultiplier && w.moveSpeedMultiplier < 1) parts.push(`${Math.round((1 - w.moveSpeedMultiplier) * 100)}% slower walk`);
   return parts.join(' · ');
 }
 
 function gearStats(g: GearInfo, action: GearAction): string {
   if (g.id === 'punch') return `Unlimited · press ${key(action)} next to a window`;
+  if (g.id === 'morphine') return `${g.count} per round · +${MORPHINE.heal} health · press ${key(action)} facing a hurt teammate, or alone for yourself`;
+  if (g.id === 'saline') return `1 per round · press ${key(action)} over a downed teammate`;
   const verb = g.id === 'breach' ? 'use it at a door or inside wall' : g.id === 'shaped' ? 'use it at a door or any wall' : g.id === 'doorcam' || g.id === 'barricade' ? 'use it at a door' : 'throw';
   return `${g.count} per round · press ${key(action)} to ${verb}`;
 }
@@ -129,7 +135,7 @@ const STATS: Stat[] = [
   { label: 'Range', value: (w) => w.maxRange, higherIsBetter: true, text: (w) => `${Math.round(w.maxRange / 10)} m` },
   { label: 'Accuracy', value: spreadScore, higherIsBetter: false, text: () => '' },
   { label: 'Mobility', value: mobility, higherIsBetter: true, text: (w) => `${Math.round((w.moveSpeedMultiplier ?? 1) * 100)}% walk` },
-  { label: 'Reload', value: (w) => fullReloadTime(w), higherIsBetter: false, text: (w) => `${fullReloadTime(w)}s` },
+  { label: 'Reload', value: (w) => fullReloadTime(w), higherIsBetter: false, text: (w) => (w.thrown ? 'pick up' : `${fullReloadTime(w)}s`) },
 ];
 
 const ALL_GUNS = [...PRIMARIES, ...SECONDARIES];
@@ -362,6 +368,16 @@ export class LoadoutPicker {
     this.render();
   }
 
+  /** Custom games: guns the host banned (marked in the picker) and whether grenades and gadgets are on. */
+  setBanned(banned: readonly string[], gear: boolean): void {
+    if (banned.join() === this.banned.join() && gear === this.gearOn) return;
+    this.banned = [...banned];
+    this.gearOn = gear;
+    this.render();
+  }
+  private banned: string[] = [];
+  private gearOn = true;
+
   set(k: Kit): void {
     this.picks = toArray(k);
     this.attach = { ...k.attach };
@@ -460,6 +476,11 @@ export class LoadoutPicker {
     if (m.economy) notes.push(`${m.name}: you pay for this at the start of each round. Anything you can't afford is left out (the service pistol is free). Survivors keep their guns.`);
     if (m.roles) notes.push('Attackers and defenders get different gadgets. Pick two for each side.');
     if (m.economy) notes.push('Attachments are free.');
+    if (m.ownGuns && this.banned.length) {
+      const mine = [0, 1].map((i) => this.picks[i]).filter((id) => this.banned.includes(id));
+      notes.push(mine.length ? `This lobby bans the ${mine.map((id) => WEAPONS[id as WeaponId].name).join(' and ')}: you'll get an allowed gun instead.` : 'This lobby bans some guns (marked in the lists).');
+    }
+    if (m.gear && !this.gearOn) notes.push('This lobby turned grenades and gadgets off.');
     this.note.textContent = notes.join(' ');
     this.note.hidden = !notes.length;
     if (document.activeElement !== this.presetName) this.presetName.value = presets.list[presets.active].name;
@@ -615,7 +636,9 @@ export class LoadoutPicker {
       const p = this.price(c.id);
       if (p) name.append(p);
       b.append(artCanvas(c, c.gun ? 170 : 50, c.gun ? 58 : 44), name);
-      if (c.id === current.id) b.append(el('span', 'lo-badge', 'Equipped'));
+      const banned = !!c.gun && MODES[this.mode].ownGuns && this.banned.includes(c.id);
+      if (banned) { b.classList.add('banned'); b.append(el('span', 'lo-badge lo-banned', 'Banned here')); }
+      else if (c.id === current.id) b.append(el('span', 'lo-badge', 'Equipped'));
       else if (s.partner !== undefined && c.id === this.picks[s.partner]) b.append(el('span', 'lo-badge', `In ${SLOTS[s.partner].label.split(' · ')[0]}`));
       b.addEventListener('mouseenter', () => show(c));
       b.addEventListener('focus', () => show(c));

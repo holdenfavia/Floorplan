@@ -3,10 +3,10 @@ import type { RosterEntry } from '../sim/protocol';
 import type { TrainingView } from '../sim/training';
 import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
 import { drawWeaponHud } from './hud';
-import { drawDoorArt, drawMapArt, drawPlayerArt, drawGunSmokePuffs, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage, visibleWorld } from './art';
+import { drawDoorArt, drawMapArt, drawPlayerArt, drawGunSmokePuffs, drawGroundKnives, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage, visibleWorld } from './art';
 import { drawBeams, drawNight } from './nightart';
 import { drawInstructor, drawLessonPanel } from './instructor';
-import { drawBlasts, drawBlindness, drawFire, drawPings, drawSmoke, drawThrownItems } from './gearart';
+import { drawBlasts, drawBlindness, drawDaze, drawFire, drawJammedNotice, drawPings, drawSmoke, drawThrownItems } from './gearart';
 import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
 import { GUN_GAME_ORDER, MODES, shownTeam } from '../sim/modes';
 
@@ -44,6 +44,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   // show as a small puff of smoke where the shooter is (drawn over the fog, below).
   const sight = viewer.alive ? game.visionPolygon(viewer) : null;
   const camSight = viewer.alive ? game.camPolygon(viewer) : null; // looking through a door camera
+  drawGroundKnives(ctx, game.knives, game.time);
   drawTracers(ctx, game, sight);
   // The server only sends players this viewer can see, so draw them all.
   // Free-for-all: you wear Blue and everyone else Orange.
@@ -53,7 +54,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   if (game.night) { drawNight(ctx, game, viewer); drawBeams(ctx, game, viewer); }
   if (sight) {
     drawFog(ctx, sight, v, camSight);
-    drawGunSmokePuffs(ctx, game.tracers.filter((t) => t.shooter !== viewer.id && !insidePolygon(sight, t.x1, t.y1)
+    drawGunSmokePuffs(ctx, game.tracers.filter((t) => t.shooter !== viewer.id && !t.silent && !insidePolygon(sight, t.x1, t.y1)
       && !(camSight && insidePolygon(camSight, t.x1, t.y1))), game.time);
   }
   // Fire, smoke, explosions and sensor pings show through the fog.
@@ -70,7 +71,9 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   if (viewer.alive) drawAim(ctx, game, viewer);
   ctx.restore();
 
+  drawDaze(ctx, viewer, game.time);
   drawBlindness(ctx, viewer, v.w, v.h);
+  drawJammedNotice(ctx, viewer, v.w);
   drawHud(ctx, game, viewer, v, hint, training);
   if (training?.instructor && viewer.alive) drawLessonPanel(ctx, training.instructor, viewer, v);
   ctx.restore();

@@ -30,9 +30,14 @@ import { soundViz } from './soundviz';
 import { pointInRect } from '../sim/geometry';
 import { TouchControls } from './touch';
 import { ChatBox } from './chat';
+import { ReactionTimer, seconds } from './rangetools';
+import type { RangeBehavior } from '../sim/training';
 import { MapEditor, savedMaps, saveSharedMap } from './editor';
 import { clearThumb, showThumb } from './mapthumbs';
 import type { LobbyInfo } from '../sim/protocol';
+import { RulesPanel } from './rulespanel';
+import { marks, drawWheel, WHEEL_RADIUS, WHEEL_DEAD_ZONE } from './marks';
+import { CALLOUTS, pickTarget, wheelSlot } from '../sim/marks';
 import type { EnvId } from '../sim/map';
 import { ANY_FILTER, detailLabel, filterListings, hasRoom, mapLabel, statusLabel, type ListingFilter, type LobbyListing } from '../sim/lobbylist';
 
@@ -50,7 +55,7 @@ const WORLD_HEIGHT_ON_SCREEN = 900;
 /** The line of controls at the top left, built from your keybinds (empty if turned off in Settings). */
 function hint(training: boolean): string {
   if (!settings.showHint) return '';
-  if (training) return `Training range · ${key('interact')} at a green terminal: spawn enemies, change enemy mix or difficulty · Esc or \`: menu & loadout\n${controlsHint()}`;
+  if (training) return `Training range · ${key('interact')} at a green terminal: fill a building, change enemy mix or difficulty · Esc or \`: range tools, menu & loadout\n${controlsHint()}`;
   return `Esc or \`: menu & loadout · ${controlsHint()}   (gamepad works too)`;
 }
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -187,6 +192,8 @@ for (const t of TIME_LIST) {
   b.addEventListener('click', () => conn?.send({ t: 'time', pick: t.id }));
   timeButtons.append(b);
 }
+// Custom rules: round time, friendly fire, guns, bots. Only the host can change them.
+const rulesPanel = new RulesPanel($('rules'), (rules) => conn?.send({ t: 'rules', rules }));
 // Lobby size: 2 vs 2 (the default) or Unlimited. Only the host can switch it.
 const sizeButtons = $<HTMLDivElement>('sizes');
 const sizeBlurb = $<HTMLParagraphElement>('size-blurb');
@@ -295,6 +302,7 @@ const controller = new LocalController(raw, 0, touch);
 /** The II button on the touch controls: same as pressing Esc in a match. */
 function togglePause(): void {
   pauseScreen.hidden = !pauseScreen.hidden;
+  if (!pauseScreen.hidden) showRangeTools();
   if (pauseScreen.hidden) canvas.focus();
 }
 touch.onMenu = () => { if (conn?.inMatch && sheet.hidden && loadoutScreen.hidden) togglePause(); };
@@ -329,6 +337,8 @@ canvas.addEventListener('pointerup', (e) => {
 });
 // Your own player, run ahead of the server so keys and the trigger respond right away.
 const predictor = new Predictor();
+const reaction = new ReactionTimer(); // training range: how fast you hit range-tool bots
+let rangeToolsOn = false;
 let accumulator = 0;
 let lastBlind = 0;
 
@@ -403,6 +413,7 @@ function renderLobbyList(): void {
     const row = document.createElement('div');
     row.className = 'lb-row';
     row.setAttribute('role', 'listitem');
+    if (l.rules?.length) row.title = `Custom rules: ${l.rules.join(', ')}`;
     const cell = (cls: string, ...kids: (string | Node)[]) => { const d = document.createElement('div'); d.className = cls; d.append(...kids); return d; };
     const name = document.createElement('span'); name.className = 'lb-name'; name.textContent = l.name;
     const sub = document.createElement('span'); sub.className = 'lb-sub'; sub.textContent = detailLabel(l);
@@ -581,6 +592,7 @@ function wire(c: Connection): void {
   c.onOnline = (count) => { if (conn === c || connecting) showOnline(count); };
   c.onLobbies = (list) => { listings = list; listKnown = true; renderLobbyList(); };
   c.onChat = (line) => { if (conn === c) chat.add(line); };
+  c.onMark = (m) => { if (conn !== c) return; marks.add(m); audio.ping(m.kind === 'enemy'); };
   c.onLobby = (lobby) => {
     chat.ffa = !!MODES[lobby.mode].ffa;
     if (!c.inMatch) { show('lobby'); chat.showInLobby(lobbyScreen.querySelector('.lr-side')!); }
@@ -637,6 +649,8 @@ function wire(c: Connection): void {
     }
     timeBlurb.textContent = (TIME_LIST.find((t) => t.id === lobby.timePick)?.blurb ?? '') + (iAmHost ? '' : '  (the host picks the time of day)');
     picker.setMode(lobby.mode);
+    picker.setBanned(lobby.rules?.banned ?? [], lobby.rules?.gear !== false);
+    rulesPanel.update(lobby);
     endMatchButton.hidden = !iAmHost;
     for (const b of sizeButtons.querySelectorAll('button')) {
       const on = (b.dataset.size === 'unlimited') === lobby.unlimited;
@@ -665,7 +679,22 @@ function wire(c: Connection): void {
         li.append(guns);
         list.append(li);
       }
-      for (let i = members.length; i < (oneList ? perTeam * 2 : perTeam); i++) {
+      // Custom rules: the bots that will join (each goes to the smaller team), shown in place of open slots.
+      const bots = mode.coop ? 0 : (lobby.rules?.bots ?? 0);
+      const sizes = [0, 1].map((t) => lobby.members.filter((m) => m.team === t).length);
+      let botsHere = 0;
+      for (let i = 0; i < bots; i++) {
+        const t = oneList ? 0 : sizes[0] <= sizes[1] ? 0 : 1;
+        sizes[t]++;
+        if (t === team) botsHere++;
+      }
+      for (let i = 0; i < botsHere; i++) {
+        const li = document.createElement('li');
+        li.className = 'bot';
+        li.textContent = `Bot (${lobby.rules.botLevel})`;
+        list.append(li);
+      }
+      for (let i = members.length + botsHere; i < (oneList ? perTeam * 2 : perTeam); i++) {
         const li = document.createElement('li');
         li.className = 'empty';
         li.textContent = 'open slot';
@@ -684,12 +713,16 @@ function wire(c: Connection): void {
     lastRound = -1;
     audio.reset();
     soundViz.reset();
+    marks.reset();
+    wheel = null;
+    raw.tapped.clear();
     predictor.reset();
     show('game');
     touch.chatOn = !c.training;
     if (c.training) chat.hide(); else chat.showInGame(settings.touchControls);
     // The Esc menu is a little different on the training range.
     trainingPanel.hidden = !c.training;
+    if (c.training) { reaction.reset(); showRangeTools(); }
     $('pause-title').replaceChildren(...(c.training ? ['Training range'] : ['Lobby ', $('pause-code')]));
     $('pause-note').textContent = c.training ? 'Loadout changes are yours right away. Grenades and gadgets refill each time you fill a building.' : 'Loadout changes take effect when you next spawn.';
     $('quit').textContent = c.training ? 'Leave training' : 'Leave match';
@@ -719,6 +752,43 @@ for (const b of trainingPanel.querySelectorAll<HTMLButtonElement>('button[data-a
     if (b.dataset.action !== 'mix' && b.dataset.action !== 'difficulty') { pauseScreen.hidden = true; canvas.focus(); }
   });
 }
+
+// Range tools (training Esc menu): pick a behavior and a count, spawn them in front of you.
+const RANGE_BLURBS: Record<RangeBehavior, string> = {
+  still: 'Paper targets that stand still. They pop back up 2 seconds after you drop them.',
+  strafe: 'Paper targets that walk side to side across your aim. They pop back up too.',
+  popup: 'Reaction drill: targets appear one at a time at random spots in front of you. Drop one and the next appears.',
+  shoot: 'Soldiers that hold their spot and shoot back. Difficulty sets how fast and accurate they are.',
+  rush: 'Soldiers that run straight at you, shooting. Difficulty sets how fast and accurate they are.',
+};
+let rangeBehavior: RangeBehavior = 'still';
+let rangeCount = 1;
+const pickIn = (box: HTMLElement, picked: HTMLButtonElement) => {
+  for (const o of box.querySelectorAll('button')) o.classList.toggle('picked', o === picked);
+};
+const rangeBehaviorBox = $<HTMLDivElement>('range-behavior');
+const rangeCountBox = $<HTMLDivElement>('range-count');
+for (const b of rangeBehaviorBox.querySelectorAll<HTMLButtonElement>('button')) {
+  b.addEventListener('click', () => { rangeBehavior = b.dataset.behavior as RangeBehavior; pickIn(rangeBehaviorBox, b); showRangeTools(); });
+}
+for (const b of rangeCountBox.querySelectorAll<HTMLButtonElement>('button')) {
+  b.addEventListener('click', () => { rangeCount = Number(b.dataset.count); pickIn(rangeCountBox, b); });
+}
+$('range-spawn').addEventListener('click', () => {
+  conn?.send({ t: 'range-spawn', behavior: rangeBehavior, count: rangeCount });
+  pauseScreen.hidden = true; canvas.focus();
+});
+$('range-clear').addEventListener('click', () => { conn?.send({ t: 'range-clear' }); showRangeTools(); });
+$('range-reset').addEventListener('click', () => { reaction.reset(); showRangeTools(); });
+/** The blurb for the picked behavior and your reaction times so far. */
+function showRangeTools(): void {
+  $('range-blurb').textContent = RANGE_BLURBS[rangeBehavior];
+  $('range-stats').textContent = reaction.hits
+    ? `Reaction times: last ${seconds(reaction.last)} · average ${seconds(reaction.average)} · best ${seconds(reaction.best)} · ${reaction.hits} hits`
+      + `${reaction.bestEver ? ` · best ever ${seconds(reaction.bestEver)}` : ''}\nRecent: ${reaction.times.slice().reverse().map((t) => (t / 1000).toFixed(2)).join(', ')}`
+    : `No reaction times yet. Spawn some bots and shoot them as soon as they appear.${reaction.bestEver ? ` Best ever: ${seconds(reaction.bestEver)}.` : ''}`;
+}
+showRangeTools();
 
 createButton.addEventListener('click', () => {
   void connectAndSend({ t: 'create', name: playerName(), public: newPublic });
@@ -838,6 +908,8 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): v
   game.tracers.push(...s.tracers); // your own shots are swapped for your predicted ones later
   game.thrown.length = 0;
   game.thrown.push(...s.thrown);
+  game.knives.length = 0;
+  game.knives.push(...(s.knives ?? []));
   game.blasts.length = 0;
   game.blasts.push(...s.blasts);
   game.pings.length = 0;
@@ -945,9 +1017,11 @@ function frame(now: number): void {
       // Tapped E on a door: start drawing it swinging now (training's terminals use E too, so not there).
       if (game.predictedDoor && !snaps[snaps.length - 1]?.s.training) guessDoor(game.predictedDoor.index, game.predictedDoor.target);
       game.predictedDoor = null;
+      if (rangeToolsOn) reaction.fire(now, predictor.shots);
       accumulator -= TICK;
     }
     me = shownMe()!;
+    handleMarks(me, menuOpen);
     // Damage prediction: your hits come off their health (and down them) before the server answers.
     predictor.applyHits(game.players, me, game.time);
     if (predictor.feedback.kills) audio.confirm('kill'); else if (predictor.feedback.hits) audio.confirm('hit');
@@ -1013,6 +1087,7 @@ function frame(now: number): void {
     const tx = eyes.x + Math.cos(eyes.aim) * lookAhead, ty = eyes.y + Math.sin(eyes.aim) * lookAhead;
     if (game.round !== lastRound) {
       lastRound = game.round;
+      marks.reset();
       camera.x = tx; camera.y = ty;
       controller.resetAim(me.aim);
     }
@@ -1023,6 +1098,8 @@ function frame(now: number): void {
     view.camY = camera.y;
 
     const training = snaps[snaps.length - 1].s.training;
+    rangeToolsOn = !!training;
+    if (training) reaction.frame(now, game.players, training.tools ?? [], view, predictor.shots);
     if (training) {
       const [mix, difficulty] = [training.stations.find((s) => s.title.startsWith('Enemy mix')), training.stations.find((s) => s.title.startsWith('Difficulty'))];
       if (mix) $('training-mix').textContent = mix.title;
@@ -1031,7 +1108,10 @@ function frame(now: number): void {
     const spectating = !!watched || !!ghost || !!killer;
     const touchOn = settings.touchControls;
     drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
+    if (training && !spectating) reaction.draw(ctx, view, now, training.info ? 88 : 52, !!training.tools?.length);
     if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
+    if (!kc) marks.draw(ctx, (x, y) => worldToScreen(view, x, y), conn.myId, view.w, view.h, view.scale);
+    if (wheel?.open) drawWheel(ctx, wheel.cx, wheel.cy, wheel.cx + wheel.dx, wheel.cy + wheel.dy);
     if (!kc && settings.soundOnScreen) soundViz.draw(ctx, worldToScreen(view, ears.x, ears.y), ears, view.scale);
     if (kc && killer) {
       drawKillcam(ctx, kc.frame, worldToScreen(view, killer.x, killer.y), view.w, view.h);
@@ -1067,6 +1147,89 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
+// --- Pings and quick callouts ----------------------------------------------------------
+/** The callout wheel while you hold its key (or the touch PING button). dx/dy: how far the pointer has
+ *  moved since you pressed, which picks the slice. at: the world spot you were pointing at. */
+let wheel: { cx: number; cy: number; dx: number; dy: number; sx: number; sy: number; at: { x: number; y: number }; open: boolean; since: number; touch: boolean } | null = null;
+let pingHeld = false, calloutHeld = false, padPingHeld = false;
+
+/** Where you're pointing in the world: the mouse, or with a stick or touch, along your aim. */
+function pointedAt(me: Player): { x: number; y: number } {
+  const g = raw.gamepad();
+  const stick = !!g && Math.hypot(g.axes[2] ?? 0, g.axes[3] ?? 0) > 0.3;
+  if (settings.touchControls || stick) return { x: me.x + Math.cos(controller.aim) * controller.lastAimDistance, y: me.y + Math.sin(controller.aim) * controller.lastAimDistance };
+  return screenToWorld(view, raw.mouseX, raw.mouseY);
+}
+
+/** A plain ping: lands on an enemy you can see, else a door, else the floor. */
+function sendPing(me: Player, at: { x: number; y: number }): void {
+  const ffa = !!MODES[game.mode].ffa;
+  const enemies = game.players.filter((p) => p.alive && p.id !== me.id && (ffa || p.team !== me.team));
+  const t = pickTarget(at, enemies, game.doors.filter((d) => !d.broken));
+  conn?.send({ t: 'mark', x: Math.round(t.x), y: Math.round(t.y), kind: t.kind });
+}
+
+function sendCallout(me: Player, slot: number, at: { x: number; y: number }): void {
+  const c = CALLOUTS[slot];
+  let spot = c.here ? at : { x: me.x, y: me.y };
+  // Door callouts snap to the nearest door you pointed at.
+  if (c.kind === 'door') { const t = pickTarget(at, [], game.doors.filter((d) => !d.broken)); if (t.kind === 'door') spot = t; }
+  conn?.send({ t: 'mark', x: Math.round(spot.x), y: Math.round(spot.y), kind: c.kind, call: slot });
+}
+
+/** Reads the ping and callout keys once per frame. */
+function handleMarks(me: Player, menuOpen: boolean): void {
+  const blocked = menuOpen || chat.isTyping;
+  const pingDown = !blocked && raw.down(binds.ping);
+  const pad = raw.gamepad();
+  const padDown = !blocked && !!pad && (pad.buttons[13]?.value ?? 0) > 0.4; // d-pad down
+  const pingTap = !blocked && raw.tapped.has(binds.ping);
+  if ((pingDown && !pingHeld) || (pingTap && !pingHeld) || (padDown && !padPingHeld)) sendPing(me, pointedAt(me));
+  pingHeld = pingDown; padPingHeld = padDown;
+
+  const callDown = !blocked && raw.down(binds.callout);
+  if (callDown && !calloutHeld && !wheel) {
+    const cx = Math.min(Math.max(raw.mouseX, WHEEL_RADIUS + 8), view.w - WHEEL_RADIUS - 8);
+    const cy = Math.min(Math.max(raw.mouseY, WHEEL_RADIUS + 8), view.h - WHEEL_RADIUS - 8);
+    wheel = { cx, cy, dx: 0, dy: 0, sx: raw.mouseX, sy: raw.mouseY, at: pointedAt(me), open: true, since: performance.now(), touch: false };
+  }
+  if (wheel && !wheel.touch) {
+    wheel.dx = raw.mouseX - wheel.sx; wheel.dy = raw.mouseY - wheel.sy;
+    // A gamepad's right stick picks a slice too.
+    if (pad && Math.hypot(pad.axes[2] ?? 0, pad.axes[3] ?? 0) > 0.5) { wheel.dx = (pad.axes[2] ?? 0) * 60; wheel.dy = (pad.axes[3] ?? 0) * 60; }
+    if (!callDown) {
+      const slot = wheelSlot(wheel.dx, wheel.dy, WHEEL_DEAD_ZONE);
+      if (slot >= 0 && !blocked) sendCallout(me, slot, wheel.at);
+      wheel = null;
+    }
+  }
+  calloutHeld = callDown;
+  raw.tapped.clear();
+  if (wheel?.touch && !wheel.open && performance.now() - wheel.since > 280) wheel.open = true; // held the PING button
+  controller.aimFrozen = !!wheel?.open; // keep watching your angle while you pick
+}
+
+// Touch: tap PING to ping where you aim; hold it (or slide off it) for the callout wheel.
+touch.onPingStart = (x, y) => {
+  const me = predictor.me;
+  if (!me || !conn?.inMatch) return;
+  const cx = Math.min(Math.max(x, WHEEL_RADIUS + 8), view.w - WHEEL_RADIUS - 8), cy = Math.min(Math.max(y, WHEEL_RADIUS + 8), view.h - WHEEL_RADIUS - 8);
+  wheel = { cx, cy, dx: 0, dy: 0, sx: x, sy: y, at: pointedAt(me), open: false, since: performance.now(), touch: true };
+};
+touch.onPingMove = (x, y) => {
+  if (!wheel?.touch) return;
+  wheel.dx = x - wheel.sx; wheel.dy = y - wheel.sy;
+  if (Math.hypot(wheel.dx, wheel.dy) > 20) wheel.open = true;
+};
+touch.onPingEnd = () => {
+  const me = predictor.me;
+  if (!wheel?.touch || !me) { wheel = null; return; }
+  if (!wheel.open) sendPing(me, wheel.at);
+  else { const slot = wheelSlot(wheel.dx, wheel.dy, WHEEL_DEAD_ZONE); if (slot >= 0) sendCallout(me, slot, wheel.at); }
+  wheel = null;
+  controller.aimFrozen = false;
+};
+
 /** Claw grip only works sideways, so ask portrait players to turn the device. */
 function drawRotateHint(): void {
   ctx.fillStyle = 'rgba(10,10,12,0.96)';
@@ -1088,4 +1251,4 @@ layout();
 requestAnimationFrame(frame);
 
 // Handy for poking at things from the browser console.
-(window as unknown as { floorplan: unknown }).floorplan = { game, controller, audio, soundViz, get view() { return view; }, get conn() { return conn; } };
+(window as unknown as { floorplan: unknown }).floorplan = { game, controller, audio, soundViz, marks, get view() { return view; }, get conn() { return conn; } };

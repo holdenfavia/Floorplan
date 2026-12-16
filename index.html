@@ -148,6 +148,8 @@
             <p class="lr-blurb" id="time-blurb"></p>
           </section>
         </div>
+        <!-- Custom game rules: round time, friendly fire, guns, bots (see client/rulespanel.ts) -->
+        <section id="rules"></section>
       </main>
       <aside class="lr-side">
         <div class="lr-players">
@@ -188,6 +190,33 @@
         <div class="row">
           <button type="button" class="quiet" data-action="mix" id="training-mix">Enemy mix</button>
           <button type="button" class="quiet" data-action="difficulty" id="training-difficulty">Difficulty</button>
+        </div>
+        <!-- Range tools: spawn bots around you, pick how they act, and time your reactions -->
+        <div class="range-tools">
+          <p class="slot-label">Range tools</p>
+          <div class="segmented" id="range-behavior">
+            <button type="button" data-behavior="still" class="picked">Still target</button>
+            <button type="button" data-behavior="strafe">Strafing</button>
+            <button type="button" data-behavior="popup">Pop-up drill</button>
+            <button type="button" data-behavior="shoot">Shoots back</button>
+            <button type="button" data-behavior="rush">Rushes you</button>
+          </div>
+          <p class="range-blurb" id="range-blurb"></p>
+          <div class="row">
+            <span class="range-count-label">How many</span>
+            <div class="segmented" id="range-count">
+              <button type="button" data-count="1" class="picked">1</button>
+              <button type="button" data-count="3">3</button>
+              <button type="button" data-count="5">5</button>
+              <button type="button" data-count="8">8</button>
+            </div>
+          </div>
+          <div class="row">
+            <button type="button" id="range-spawn">Spawn in front of me</button>
+            <button type="button" class="quiet" id="range-clear">Clear range bots</button>
+            <button type="button" class="quiet" id="range-reset">Reset times</button>
+          </div>
+          <p class="range-stats" id="range-stats"></p>
         </div>
       </div>
       <div class="row">

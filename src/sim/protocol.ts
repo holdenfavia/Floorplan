@@ -1,11 +1,11 @@
-import type { Beam, Blast, Objective, Ping, Player, Thrown, Tracer } from './game';
+import type { Beam, Blast, Objective, Ping, Player, Thrown, Tracer, GroundKnife } from './game';
 import type { Gear, RoleGadgets } from './gear';
 import type { Hole } from './breach';
 import type { MapPick, MapSize } from './environments';
 import type { ModeId } from './modes';
 import type { MapDef } from './map';
 import type { TimePick } from './night';
-import type { TrainingView } from './training';
+import type { RangeBehavior, TrainingView } from './training';
 import type { TrainingAction } from './trainingmap';
 import type { SoundEvent } from './sound';
 import type { InputState } from './types';
@@ -14,6 +14,8 @@ import type { Loadout } from './weapons';
 import type { LoadoutAttach } from './attachments';
 import type { LobbyListing } from './lobbylist';
 import type { ChatLine } from './chat';
+import type { CustomRules } from './customrules';
+import type { Mark, MarkKind } from './marks';
 
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
 
@@ -27,6 +29,7 @@ export type ClientMessage =
   | { t: 'mission'; index: number } // host only, in a Missions lobby: which of today's three missions
   | { t: 'time'; pick: TimePick } // host only, in the lobby: day, night, or mixed
   | { t: 'mapsize'; size: MapSize } // host only, in the lobby: tiny, small, average, large or gigantic
+  | { t: 'rules'; rules: CustomRules } // host only, in the lobby: custom game rules (round time, friendly fire, guns, bots)
   | { t: 'privacy'; public: boolean } // host only: show the lobby in the lobby browser, or keep it code-only
   | { t: 'size'; unlimited: boolean } // host only, in the lobby: 2 vs 2 (default) or Unlimited players
   | { t: 'end' } // host only, in a match: end it and send everyone back to the lobby
@@ -34,8 +37,11 @@ export type ClientMessage =
   | { t: 'cushion'; cushion: number } // your movement cushion setting, 0 snappy .. 100 fluid
   | { t: 'training'; name: string } // play the training range alone
   | { t: 'training-action'; action: TrainingAction } // training: same as pressing E at a terminal
+  | { t: 'range-spawn'; behavior: RangeBehavior; count: number } // training: spawn range-tool bots around you
+  | { t: 'range-clear' } // training: remove the range-tool bots and stop the reaction drill
   | { t: 'leave' } // go back to the menu
   | { t: 'chat'; text: string; team?: boolean } // a chat message to your lobby (team: your teammates only)
+  | { t: 'mark'; x: number; y: number; kind: MarkKind; call?: number } // in a match: ping a spot, door or enemy for your team (call: a quick callout from the wheel)
   | { t: 'input'; input: InputState };
 
 export interface LobbyMember { id: number; name: string; team: number; loadout: Loadout; gear: Gear; roles: RoleGadgets }
@@ -56,6 +62,7 @@ export interface LobbyInfo {
   timePick: TimePick; // day, night, or mixed
   mapSize: MapSize; // how big the generated maps are
   unlimited: boolean; // false: 2 vs 2, true: the host switched the lobby to Unlimited players
+  rules: CustomRules; // custom game rules the host set (the defaults change nothing)
   mission?: { day: string; index: number }; // Missions mode: today's date (as the server sees it) and which mission
 }
 
@@ -96,6 +103,7 @@ export interface Snapshot {
   players: Player[]; // only the ones you can see (yourself, teammates, visible enemies)
   tracers: Tracer[]; // gunfire is always visible
   thrown: Thrown[]; // grenades and gadgets you can see or hear, and every smoke cloud
+  knives?: GroundKnife[]; // throwing knives on the floor: your team's, and ones you can see
   blasts: Blast[]; // explosions and flashes you saw go off (not ones behind walls)
   sounds: SoundEvent[]; // noises from the last half second that you're close enough to hear
   beams?: Beam[]; // night: flashlight beams of enemies you can't see that shine into your view
@@ -113,6 +121,7 @@ export type ServerMessage =
   | { t: 'ended' } // the host ended the match: you're back in the lobby
   | { t: 'lobbies'; list: LobbyListing[] } // the lobby browser: every public lobby (sent to players on the home screen when it changes)
   | { t: 'online'; count: number } // how many players have the game open right now (sent when it changes)
-  | ({ t: 'chat' } & ChatLine) // a chat message, or a notice like "Sam joined"
+  | ({ t: 'chat' } & ChatLine)
+  | { t: 'mark'; mark: Mark } // a teammate (or you) pinged something // a chat message, or a notice like "Sam joined"
   | { t: 'map'; map: MapDef } // the house you're playing in; sent on joining a match and when a new round brings a new house
   | Snapshot;

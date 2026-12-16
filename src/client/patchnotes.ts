@@ -16,11 +16,58 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 11, date: 'Dec 16', title: 'Kills feel instant',
+    id: 17, date: 'Dec 16', title: 'Kills feel instant',
     notes: [
       { text: 'Hits and kills show the moment you fire, with a hit tick and a kill sound.', big: true },
       { text: 'Hit markers: yellow while waiting on the server, then white for a hit or red for a kill.' },
       { text: 'Fairer shots on a laggy connection: the server checks what was on your screen.' },
+    ],
+  },
+  {
+    id: 16, date: 'Dec 16', title: 'Medical gear',
+    notes: [
+      { text: 'Morphine syringe (gadget): heals 50. Use it on a teammate or yourself.', big: true },
+      { text: 'Saline bag (gadget): revive a downed teammate. Only one per round.', big: true },
+    ],
+  },
+  {
+    id: 15, date: 'Dec 16', title: 'Custom games',
+    notes: [
+      { text: 'Custom rules: round time, friendly fire, allowed guns and more.', big: true },
+      { text: 'Add bots to any match, so you can play when nobody else is on.', big: true },
+    ],
+  },
+  {
+    id: 14, date: 'Dec 16', title: 'Range tools',
+    notes: [
+      { text: 'Range tools in training (Esc menu): spawn targets or bots and pick how they act.', big: true },
+      { text: 'Pop-up reaction drill. Your reaction time shows after every hit.', big: true },
+      { text: 'Signposts removed from the training range.' },
+    ],
+  },
+  {
+    id: 13, date: 'Dec 16', title: 'Riot shield, crossbow, throwing knives',
+    notes: [
+      { text: 'Riot shield: blocks bullets from the front. Pistol only, slow walk.', big: true },
+      { text: 'Crossbow: silent, no smoke puff, 1 hit kills, slow to reload.', big: true },
+      { text: 'Throwing knives (sidearm): silent, short range, walk over them to pick them up.', big: true },
+    ],
+  },
+  {
+    id: 12, date: 'Dec 16', title: 'Four new grenades',
+    notes: [
+      { text: 'Stinger grenade: rubber pellets slow you, shake your aim and blur your view.', big: true },
+      { text: 'Gas grenade: a cloud that hurts anyone inside. Walls stop it.', big: true },
+      { text: 'Sticky charge: sticks to walls and doors, press the grenade key again to blow it.', big: true },
+      { text: 'EMP: one use, map-wide. Enemy gadgets and flashlights die for 8 seconds.', big: true },
+      { text: 'Smoke flows: it fills rooms, pours through doorways and stops at walls.', big: true },
+    ],
+  },
+  {
+    id: 11, date: 'Dec 16', title: 'Pings and callouts',
+    notes: [
+      { text: 'Ping (Z): mark a spot, door or enemy for your team without typing.', big: true },
+      { text: 'Quick callouts (hold X): Enemy here, Stack up, Breaching, Clear, Need help and more.', big: true },
     ],
   },
   {

@@ -1,5 +1,5 @@
 import { generateHouse } from './housegen';
-import type { Block, BlockKind, DoorDef, Ground, Label, MapDef, Room, RoomType, Sign } from './map';
+import type { Block, BlockKind, DoorDef, Ground, Label, MapDef, Room, RoomType } from './map';
 import type { Rect } from './types';
 
 /**
@@ -223,25 +223,6 @@ function buildShootHouse(blocks: Block[], doors: DoorDef[], indoor: Rect[], plyw
   ];
 }
 
-// ------------------------------------------------------------------------------- signposts
-
-/** Signposts at the paths' junctions. Each also gets a thin post block (you can't walk through it). */
-const SIGNS: Sign[] = [
-  { x: 1700, y: 1250, boards: [
-    { text: 'Firing range', dir: 'nw' }, { text: 'Armory', dir: 'ne' }, { text: 'House', dir: 'se' },
-    { text: 'Instructor', dir: 'sw' }, { text: 'Park', dir: 's' },
-  ] },
-  { x: 1310, y: 1380, boards: [
-    { text: 'Firing range', dir: 'n' }, { text: 'Shoot house', dir: 'w' }, { text: 'Plaza', dir: 'e' },
-  ] },
-  { x: 2370, y: 1150, boards: [
-    { text: 'Armory', dir: 'n' }, { text: 'Parking lot', dir: 'ne' }, { text: 'House', dir: 's' }, { text: 'Plaza', dir: 'w' },
-  ] },
-  { x: 1620, y: 1880, boards: [
-    { text: 'Plaza', dir: 'n' }, { text: 'Park', dir: 'w' },
-  ] },
-];
-
 // ------------------------------------------------------------------------------- the whole range
 
 export function buildTrainingRange(houseSeed: number): TrainingLayout {
@@ -339,9 +320,6 @@ export function buildTrainingRange(houseSeed: number): TrainingLayout {
     box(INSTRUCTOR.x + 30, INSTRUCTOR.y - 50, INSTRUCTOR.x + 40, INSTRUCTOR.y + 30, 'low', 'whiteboard'),
   );
 
-  // --- Signposts.
-  for (const s of SIGNS) blocks.push(box(s.x - 5, s.y - 5, s.x + 5, s.y + 5, 'low', 'signpost'));
-
   // --- The big random house: built of plywood too, like a real training shoot house.
   const house = placeHouse(houseSeed, blocks, doors, rooms, indoor, plywood);
   labels.push({ x: 1880, y: 1560, text: 'HOUSE', size: 26 });
@@ -362,7 +340,7 @@ export function buildTrainingRange(houseSeed: number): TrainingLayout {
     width: W, height: H,
     indoor, rooms: [...rooms, ...house.rooms], blocks, doors,
     spawns: [TRAINING_SPAWN, { x: 3900, y: 1150, angle: Math.PI }],
-    outdoor: 'grass', ground: g, labels, signs: SIGNS, plywood,
+    outdoor: 'grass', ground: g, labels, plywood,
   };
   return { map, armoryPosts, house: house.area, houseRooms: house.rooms, targets, stations };
 }

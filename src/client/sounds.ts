@@ -4,15 +4,15 @@
 
 export type SampleName =
   | 'shot-pistol' | 'shot-revolver' | 'shot-smg' | 'shot-rifle' | 'shot-carbine' | 'shot-lmg' | 'shot-sniper' | 'shot-shotgun'
-  | 'frag' | 'breach' | 'flash' | 'ring' | 'fire'
+  | 'frag' | 'breach' | 'flash' | 'ring' | 'fire' | 'zap'
   | 'dry' | 'mag-out' | 'mag-in' | 'shell-ready' | 'shell' | 'pump' | 'bolt' | 'swap' | 'knife'
   | 'step-wood' | 'step-tile' | 'step-concrete' | 'step-grass' | 'step-gravel'
-  | 'dooropen' | 'doorclose' | 'doorshut' | 'barricade' | 'plant' | 'throw' | 'bounce' | 'smoke' | 'gadget' | 'alarm'
+  | 'dooropen' | 'doorclose' | 'doorshut' | 'barricade' | 'plant' | 'throw' | 'bounce' | 'smoke' | 'gadget' | 'alarm' | 'ping'
   | 'impact' | 'hit' | 'hurt' | 'death' | 'glass'
   | 'ui-click' | 'ui-toggle' | 'hitmarker' | 'killconfirm';
 
-/** 'ring' (flashbang ringing), 'glass' (a window shattering), 'fire' (a molotov going up) and the hit / kill
- *  confirmation ticks ('hitmarker', 'killconfirm') have no file: they're made in audio.ts. */
+/** 'zap' (an EMP), 'ring' (flashbang ringing), 'glass' (a window shattering), 'fire' (a molotov going up) and the
+ *  hit / kill confirmation ticks ('hitmarker', 'killconfirm') have no file: they're made in audio.ts. */
 export const SAMPLES: Partial<Record<SampleName, string[]>> = {
   'alarm': ['alarm-1.mp3'],
   'barricade': ['barricade-1.mp3'],
@@ -73,4 +73,8 @@ export const WEAPON_SOUNDS: Record<string, { sample: SampleName; gain: number; r
   slug: { sample: 'shot-shotgun', gain: 1, rate: 0.92, pumpAfter: 0.4 },
   doublebarrel: { sample: 'shot-shotgun', gain: 1.05, rate: 0.96 },
   spas12: { sample: 'shot-shotgun', gain: 1, rate: 1.04 },
+  // Silent kit: the game sends these as quiet 'sil' shots; audio.ts plays a soft swish instead of a bang.
+  shield: { sample: 'shot-pistol', gain: 0.8, rate: 1 },
+  crossbow: { sample: 'throw', gain: 0.5, rate: 0.7 },
+  knives: { sample: 'throw', gain: 0.45, rate: 1.3 },
 };

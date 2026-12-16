@@ -36,7 +36,8 @@ const CARRY: Record<SoundKind, { ref: number; far: number; gain: number }> = {
   dooropen: { ref: 180, far: 650, gain: 0.55 }, doorclose: { ref: 180, far: 650, gain: 0.5 }, doorshut: { ref: 220, far: 750, gain: 0.6 }, kick: { ref: 420, far: 1600, gain: 1 },
   barricade: { ref: 250, far: 800, gain: 0.7 }, plant: { ref: 140, far: 500, gain: 0.6 },
   throw: { ref: 110, far: 420, gain: 0.45 }, bounce: { ref: 200, far: 650, gain: 0.55 },
-  smoke: { ref: 220, far: 700, gain: 0.5 }, fire: { ref: 260, far: 900, gain: 0.8 }, gadget: { ref: 90, far: 300, gain: 0.4 }, alarm: { ref: 400, far: 1200, gain: 0.6 },
+  smoke: { ref: 220, far: 700, gain: 0.5 }, fire: { ref: 260, far: 900, gain: 0.8 },
+  stinger: { ref: 400, far: 1400, gain: 0.8 }, emp: { ref: 260, far: 900, gain: 0.8 }, gadget: { ref: 90, far: 300, gain: 0.4 }, alarm: { ref: 400, far: 1200, gain: 0.6 },
   impact: { ref: 220, far: 900, gain: 0.4 }, splinter: { ref: 260, far: 900, gain: 0.6 }, glass: { ref: 260, far: 900, gain: 0.7 }, hit: { ref: 250, far: 900, gain: 0.7 }, death: { ref: 250, far: 900, gain: 0.7 },
 };
 
@@ -165,6 +166,11 @@ class GameAudio {
   }
 
   /** Flashbang ringing: dulls everything else and rings for a while. */
+  /** A teammate's ping or callout (louder for an enemy mark). */
+  ping(urgent: boolean): void {
+    this.play('ping', { bus: 'ui', gain: urgent ? 0.9 : 0.6, rate: urgent ? 1.12 : 1 });
+  }
+
   flashed(seconds: number): void {
     if (!this.running || seconds <= 0.3) return;
     const t = this.ctx!.currentTime;
@@ -181,6 +187,8 @@ class GameAudio {
       case 'shot': {
         const g = WEAPON_SOUNDS[e.w ?? ''] ?? WEAPON_SOUNDS.rifle;
         // Suppressed: a short, much quieter, higher-pitched cough with no echo down the halls.
+        // Crossbow or knife: just the swish of it leaving your hand.
+        if (e.sil) { this.at(e, g.sample, { gain: g.gain, rate: g.rate, near: mine }); return; }
         if (e.sup) this.at(e, g.sample, { gain: g.gain * 0.3, rate: g.rate * 1.45, near: mine });
         else this.at(e, g.sample, { gain: g.gain * (e.q ? 1.25 : 1), rate: g.rate, echo: true, near: mine });
         if (g.pumpAfter) this.at(e, 'pump', { delay: g.pumpAfter, gain: 0.55, near: mine, kind: 'pump' });
@@ -206,6 +214,12 @@ class GameAudio {
         return;
       case 'splinter': this.at(e, 'breach', { rate: 1.15 + Math.random() * 0.1 }); return; // a table or crate breaking: wood cracking apart
       case 'frag': case 'flash': this.at(e, e.k, { echo: true }); return;
+      case 'stinger': // a sharp pop, then pellets rattling off the walls
+        this.at(e, 'flash', { echo: true, rate: 1.35, gain: 0.7 });
+        this.at(e, 'bounce', { rate: 1.6, gain: 0.7, delay: 0.05 });
+        this.at(e, 'bounce', { rate: 1.9, gain: 0.5, delay: 0.12 });
+        return;
+      case 'emp': this.at(e, 'zap'); return;
       case 'fire': // the bottle smashing, then the fuel going up with a whoosh and crackle
         this.at(e, 'glass', { gain: 0.8 });
         this.at(e, 'fire', { delay: 0.04 });
@@ -362,6 +376,16 @@ function whoosh(): Synth {
     });
   };
 }
+/** An EMP: a sharp electric crack, then a buzzing hum that drops in pitch and dies away. */
+function zap(): Synth {
+  return (rate) => buf(rate, 1.4, (t, r) => {
+    const f = 120 * Math.exp(-t * 1.2) + 40;
+    const buzz = Math.sign(Math.sin(2 * Math.PI * f * t)) * 0.35 + Math.sin(2 * Math.PI * f * 3 * t) * 0.15;
+    const crack = r * Math.exp(-t / 0.025) * 0.9;
+    const crackle = Math.random() < 0.004 * Math.exp(-t * 2) ? r * 0.8 : 0;
+    return Math.tanh((buzz * Math.exp(-t / 0.5) + crack + crackle) * 1.3) * 0.6;
+  });
+}
 function shatter(): Synth {
   return (rate) => {
     const bits = Array.from({ length: 26 }, (_, i) => ({ at: i < 6 ? Math.random() * 0.03 : 0.02 + Math.pow(Math.random(), 1.7) * 0.6, f: 2600 + Math.random() * 5200, g: 0.15 + Math.random() * 0.3 }));
@@ -389,6 +413,7 @@ const SYNTHS: Record<SampleName, Synth> = {
   flash: bang({ crack: 0.03, body: 0.12, tone: 3000, thump: 70, len: 0.8, gain: 1 }),
   glass: shatter(),
   fire: whoosh(),
+  zap: zap(),
   ring: (rate) => buf(rate, 3, (t) => Math.sin(2 * Math.PI * 3800 * t) * Math.exp(-t / 1.1) * 0.25),
   dry: clicks([0], 2600, 0.4),
   'mag-out': clicks([0, 0.09], 1500),
@@ -411,6 +436,8 @@ const SYNTHS: Record<SampleName, Synth> = {
   smoke: (rate) => buf(rate, 2.5, (t, r) => r * 0.25 * Math.min(1, t * 8) * Math.exp(-t / 1.5)),
   gadget: beep(1400, 0.06, 2),
   alarm: beep(1000, 0.12, 4, 0.35),
+  // A soft two-note chime for pings: high then a little higher, quick decay.
+  ping: (rate) => buf(rate, 0.45, (t) => (Math.sin(2 * Math.PI * (t < 0.09 ? 1320 : 1760) * t) * Math.exp(-(t < 0.09 ? t : t - 0.09) / 0.09)) * 0.3),
   impact: clicks([0], 2000, 0.5),
   hit: thud(90, 0.15, 0.9),
   hurt: thud(70, 0.3, 1),

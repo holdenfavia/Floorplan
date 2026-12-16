@@ -5,11 +5,11 @@ import { cutHole, wallSpot, windowSpot, type Hole } from './breach';
 import { WOOD, woodHealth, distToRect } from './wood';
 import { blocksSight, objectiveRooms, TEST_MAP, type Block, type DoorDef, type MapDef } from './map';
 import { inConvex, NIGHT, outdoorsAt, windowLights, windowPool } from './night';
-import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, MELEE, PLAYER, ROUND_RESTART_DELAY, TEAM_NAMES } from './tuning';
+import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, KNIFE_PICKUP, MELEE, PLAYER, ROUND_RESTART_DELAY, SHIELD, TEAM_NAMES } from './tuning';
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, PUNCH, SENSOR, SMOKE, THROW,
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, EMP, GAS, SHAPED, STICKY, STINGER, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, MORPHINE, PUNCH, SALINE, SENSOR, SMOKE, THROW,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -17,9 +17,11 @@ import {
   type ModeId, type ModeInfo,
 } from './modes';
 import type { KillEvent, Snapshot } from './protocol';
+import { allowedLoadout, applyRules, DEFAULT_RULES, friendlyFactor, type CustomRules } from './customrules';
 import type { MissionView } from './missionplan';
 import { NO_ATTACH, SUPPRESSED_RANGE, withAttach, type Attach } from './attachments';
-import { HEAR_RANGE, SILENT_SPEED, STRIDE, type SoundEvent, type SoundKind } from './sound';
+import { inFill, SMOKE_CELL, smokeFill, type Fill } from './smokefill';
+import { HEAR_RANGE, SILENT_RANGE, SILENT_SPEED, STRIDE, type SoundEvent, type SoundKind } from './sound';
 
 /** One soldier's full state. Plain data, so it can be sent over the network as JSON later. */
 export interface Player {
@@ -63,6 +65,8 @@ export interface Player {
   gearLeft: number[]; // how many of each you still have this round
   throwLeft: number; // seconds until you can shoot again after throwing or planting
   blind: number; // seconds of flashbang blindness left
+  daze: number; // seconds left of a stinger hit: slowed, shaky aim, blurred vision
+  jammed: number; // seconds left of an EMP: your flashlight won't come on
   nextRoles: RoleGadgets; // attack/defend modes: [2 gadgets when attacking, 2 when defending]
   // Game modes
   kills: number;
@@ -75,7 +79,8 @@ export interface Player {
   owned: WeaponId[]; // Search and Destroy: guns you survived the last round with (free to keep)
   respawnAt: number; // game time you come back at, or -1
   protectedUntil: number; // can't be hurt until this game time (just respawned)
-  action: '' | 'plant' | 'defuse' | 'download' | 'charge'; // holding E on an objective (download, charge: Missions)
+  action: '' | 'plant' | 'defuse' | 'download' | 'charge' | 'heal' | 'revive'; // holding E on an objective (download, charge: Missions); heal/revive: morphine and saline
+  actionTarget: number; // heal/revive: the player being treated (yourself for self-injected morphine)
   actionLeft: number;
   actionTotal: number;
   knifeAt: number; // game time of your last melee strike (V, or the One in the Chamber knife), for drawing it
@@ -83,12 +88,20 @@ export interface Player {
   escorting: boolean; // Hostage Rescue: the hostage is following you
   inGlass: boolean; // standing in a punched-out window (the broken glass cuts you once each time you climb in)
   bot?: BotKind; // training range enemies and targets; real players leave this out
+  filler?: boolean; // a bot the host added to a normal match (custom games): shown on the scoreboard
 }
 
 /** Training range: paper targets, guards (stand still), patrollers (walk a route), hunters (come after you). */
 export type BotKind = 'target' | 'guard' | 'patrol' | 'hunter';
 
 /** Training mode plugs into the match through this. Matches between players don't have one. */
+/** Drives bots in an ordinary match (the lobby's Bots setting), without turning it into training. */
+export interface BotDriver {
+  inputs(game: Game, dt: number): Map<number, InputState>;
+  shot(game: Game, shooter: Player): void;
+  hurt(game: Game, victim: Player, from: Player | null): void;
+}
+
 export interface Director {
   /** Inputs for the bots this tick (player id -> input). */
   inputs(game: Game, dt: number): Map<number, InputState>;
@@ -288,11 +301,12 @@ export interface Thrown {
   next: number; // sensor: seconds to the next scan. decoy: seconds to the next fake shot
   burst: number; // decoy: fake shots left in this burst
   dir: number; // decoy: which way the fake gun points
+  jam?: number; // seconds an EMP has left it dead (gadgets do nothing, charge fuses pause)
 }
 
 /** An explosion or flash going off, shown for a moment to everyone (they're loud). */
 /** doorblow: a door blown off its hinges by a shotgun; `a` is the way it flew. */
-export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped' | 'doorblow'; x: number; y: number; time: number; a?: number }
+export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped' | 'doorblow' | 'sticky' | 'stinger' | 'emp'; x: number; y: number; time: number; a?: number }
 
 /** What one viewer last saw of things that change where they may not be looking. */
 export interface SightMemory { epoch: number; doors: number[]; broken: boolean[]; holes: Hole[]; blasts: Set<Blast> }
@@ -304,16 +318,23 @@ export interface Beam { x: number; y: number; aim: number }
 
 export interface Ping { team: number; x: number; y: number; time: number; until?: number; r?: number }
 
-interface Circle { x: number; y: number; r: number }
+/** A smoke cloud: a circle around everything it could cover, and the floor cells it actually covers right now. */
+interface Circle { x: number; y: number; r: number; fill?: Fill; filled?: number }
 
 export interface Tracer {
   x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number;
   quiet?: boolean; // suppressed: enemies far away don't see it
+  silent?: boolean; // crossbow, throwing knife: enemies only see it right next to it, and there's no smoke puff
+  proj?: 'bolt' | 'knife'; // drawn as a crossbow bolt or a spinning knife instead of a bullet streak
+  shield?: boolean; // stopped on someone's riot shield (sparks instead of dust or blood)
   shooter: number; shot: number; pellet: number; // who fired it, their shot number and which pellet: matches your own predicted shots to the server's
   local?: boolean; // drawn on your screen before the server confirmed it
   victim?: number; damage?: number; // your browser's guess: who this shot hurt and by how much (until the server answers)
   kill?: boolean; // your browser's guess: this shot took them down (red hit marker)
 }
+
+/** A throwing knife lying on the floor, waiting to be picked up. */
+export interface GroundKnife { id: number; x: number; y: number; a: number; owner: number; team: number }
 
 /** Lag compensation: the server checks your shot against where enemies were on YOUR screen. */
 export const LAG_COMP = {
@@ -365,6 +386,9 @@ export class Game {
   director: Director | null = null;
   readonly tracers: Tracer[] = [];
   readonly thrown: Thrown[] = [];
+  /** Throwing knives lying where they landed this round. */
+  readonly knives: GroundKnife[] = [];
+  private nextKnifeId = 1;
   readonly blasts: Blast[] = [];
   /** Noises from the last second: gunshots, footsteps, doors... (see sound.ts). */
   readonly sounds: SoundEvent[] = [];
@@ -398,8 +422,19 @@ export class Game {
     this.setMap(map);
   }
 
+  /** House rules the host set in the lobby (custom games). The defaults change nothing. */
+  custom: CustomRules = DEFAULT_RULES;
+  /** Computer players added to a normal match by the host's Bots setting (see teambots.ts). */
+  botDriver: BotDriver | null = null;
+  private rulesCache: { mode: ModeId; custom: CustomRules; rules: ModeInfo } | null = null;
+
+  /** The mode's rules with the host's custom rules on top. */
   get rules(): ModeInfo {
-    return MODES[this.mode];
+    const c = this.rulesCache;
+    if (c && c.mode === this.mode && c.custom === this.custom) return c.rules;
+    const rules = applyRules(MODES[this.mode], this.custom);
+    this.rulesCache = { mode: this.mode, custom: this.custom, rules };
+    return rules;
   }
 
   /** Swaps in a different map. Doors go back to how the new map starts. */
@@ -603,6 +638,7 @@ export class Game {
       gear = [gear[0], atk ? p.nextRoles[0] : p.nextRoles[2], atk ? p.nextRoles[1] : p.nextRoles[3]];
     }
     let gearLeft = gear.map((g) => GEAR[g].count);
+    if (r.ownGuns) guns = allowedLoadout(guns as Loadout, this.custom.banned); // custom games: banned guns swapped out
     if (this.mode === 'gungame') guns = [GUN_GAME_ORDER[Math.min(p.level, GUN_GAME_ORDER.length - 1)]];
     if (this.mode === 'chamber') guns = [CHAMBER.gun];
     if (r.economy) {
@@ -610,7 +646,7 @@ export class Game {
       const cost = (id: WeaponId) => (p.owned.includes(id) ? 0 : PRICES[id]);
       const before = p.money;
       const bought: WeaponId[] = [];
-      const pistol = cost(guns[1]) <= p.money ? guns[1] : 'pistol';
+      const pistol = cost(guns[1]) <= p.money ? guns[1] : allowedLoadout(['carbine', 'pistol'], this.custom.banned)[1];
       p.money -= cost(pistol);
       if (cost(guns[0]) <= p.money) { p.money -= cost(guns[0]); bought.push(guns[0]); }
       bought.push(pistol);
@@ -701,6 +737,7 @@ export class Game {
     for (const d of this.doors) resetDoor(d);
     this.layoutEpoch++; // everyone knows how the house starts again
     this.thrown.length = 0;
+    this.knives.length = 0;
     this.blasts.length = 0;
     this.pings.length = 0;
     this.kills.length = 0;
@@ -726,7 +763,7 @@ export class Game {
   step(inputs: Map<number, InputState>, dt: number, hold?: ReadonlySet<number>): void {
     this.time += dt;
     this.history = this.history.filter((h) => h.time <= this.time && this.time - h.time <= LAG_COMP.maxRewind + 0.1);
-    const botInputs = this.director?.inputs(this, dt);
+    const botInputs = this.director?.inputs(this, dt) ?? this.botDriver?.inputs(this, dt);
     for (const p of this.players) {
       if (hold?.has(p.id)) continue;
       this.simulatePlayer(p, inputs.get(p.id) ?? botInputs?.get(p.id) ?? emptyInput(p.aim), dt);
@@ -846,7 +883,42 @@ export class Game {
 
   /** Smoke clouds that are out right now. */
   smokes(): Circle[] {
-    return this.thrown.filter((t) => t.kind === 'smoke' && t.active && t.radius > 0).map((t) => ({ x: t.x, y: t.y, r: t.radius }));
+    const key = `${this.time}:${this.sightStamp}:${this.thrown.length}`;
+    if (key === this.smokeKey) return this.smokeCache;
+    this.smokeKey = key;
+    this.smokeCache = this.thrown.filter((t) => t.kind === 'smoke' && t.active && t.radius > 0).map((t) => {
+      const fill = this.fillFor(t);
+      return { x: t.x, y: t.y, r: fill.reach + SMOKE_CELL, fill, filled: this.filledCells(t) };
+    });
+    return this.smokeCache;
+  }
+  private smokeKey = '';
+  private smokeCache: Circle[] = [];
+
+  /** How a smoke or gas cloud spreads over the floor (worked out once per cloud, from the walls when it went off). */
+  fillFor(t: Thrown): Fill {
+    const k = `${t.id}:${Math.round(t.x)}:${Math.round(t.y)}`;
+    let f = this.fills.get(k);
+    if (!f) {
+      if (this.fills.size > 30) this.fills.clear();
+      f = smokeFill(this.sightBlockers(), t.x, t.y, t.kind === 'gas' ? GAS.cells : SMOKE.cells);
+      this.fills.set(k, f);
+    }
+    return f;
+  }
+  private readonly fills = new Map<string, Fill>();
+
+  /** How many of a cloud's cells are full of smoke right now: it flows out, then pulls back in at the end. */
+  filledCells(t: Thrown): number {
+    const spec = t.kind === 'gas' ? GAS : SMOKE;
+    const k = Math.min(1, (spec.duration - t.life) / spec.growTime, t.life / spec.fadeTime);
+    return Math.max(1, Math.round(this.fillFor(t).pts.length / 2 * Math.max(0, k)));
+  }
+
+  /** Is there smoke at (x, y) from cloud s? */
+  private smokeAt(s: Circle, x: number, y: number): boolean {
+    if ((x - s.x) ** 2 + (y - s.y) ** 2 > s.r * s.r) return false;
+    return !s.fill || inFill(s.fill, s.x, s.y, s.filled ?? Infinity, x, y);
   }
 
   /** How far you can see along a ray: walls, closed doors and smoke all stop it.
@@ -855,9 +927,17 @@ export class Game {
     let d = castRay(ox, oy, angle, max, blockers);
     const dx = Math.cos(angle), dy = Math.sin(angle);
     for (const s of smokes) {
-      if ((ox - s.x) ** 2 + (oy - s.y) ** 2 < s.r * s.r) { d = Math.min(d, SMOKE.seeInside); continue; }
-      const t = rayCircle(ox, oy, dx, dy, s.x, s.y, s.r);
-      if (t < d) d = Math.min(d, t + 10);
+      if (this.smokeAt(s, ox, oy)) { d = Math.min(d, SMOKE.seeInside); continue; }
+      const inCircle = (ox - s.x) ** 2 + (oy - s.y) ** 2 < s.r * s.r; // e.g. next room over, behind a wall
+      const t0 = inCircle ? 0 : rayCircle(ox, oy, dx, dy, s.x, s.y, s.r);
+      if (t0 >= d) continue;
+      // Smoke fills only the room it's in: walk through the circle until the first spot the smoke reaches.
+      const along = (s.x - ox) * dx + (s.y - oy) * dy;
+      const half = Math.sqrt(Math.max(0, s.r * s.r - ((ox - s.x) ** 2 + (oy - s.y) ** 2 - along * along)));
+      const t1 = Math.min(d, along + half); // where the ray leaves the circle
+      for (let t = Math.max(0, t0); t <= t1; t += SMOKE_CELL / 2) {
+        if (this.smokeAt(s, ox + dx * t, oy + dy * t)) { d = Math.min(d, t + 10); break; }
+      }
     }
     return d;
   }
@@ -886,7 +966,7 @@ export class Game {
     if (!p.alive || p.blind > BLIND_THRESHOLD) return null;
     let best: Thrown | null = null, bestOff = deg(DOORCAM.lookHalfDeg);
     for (const t of this.thrown) {
-      if (t.kind !== 'doorcam' || !t.active || t.team !== p.team) continue;
+      if (t.kind !== 'doorcam' || !t.active || t.team !== p.team || jammed(t)) continue;
       const d = Math.hypot(t.x - p.x, t.y - p.y);
       if (d > DOORCAM.lookRange) continue;
       const off = d < 1 ? 0 : Math.abs(angleDiff(p.aim, Math.atan2(t.y - p.y, t.x - p.x)));
@@ -1109,10 +1189,11 @@ export class Game {
   }
 
   /** Something made a noise. During prediction only the live pass counts (a replay already played it). */
-  sound(k: SoundKind, x: number, y: number, src: number, w?: string, q?: number, sup?: boolean): void {
+  sound(k: SoundKind, x: number, y: number, src: number, w?: string, q?: number, sup?: boolean | 'silent'): void {
     if (this.predicting === 'replay') return;
     const e: SoundEvent = { id: 0, k, x: Math.round(x), y: Math.round(y), time: this.time, src };
     if (sup) e.sup = 1;
+    if (sup === 'silent') e.sil = 1;
     if (w) e.w = w;
     if (q !== undefined) e.q = Math.round(q * 100) / 100;
     if (this.predicting === 'live') { this.predictedSounds.push(e); return; }
@@ -1149,21 +1230,27 @@ export class Game {
     this.viewTime = typeof inp.viewTime === 'number' && Number.isFinite(inp.viewTime) ? inp.viewTime : -1;
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     p.blind = Math.max(0, p.blind - dt);
+    p.daze = Math.max(0, p.daze - dt);
+    p.jammed = Math.max(0, p.jammed - dt);
     if (!p.alive) {
       p.vx = p.vy = 0;
       p.crouch = false;
       return;
     }
     p.crouch = !!inp.crouch;
-    p.light = inp.light !== false; // bots leave it out: their lights are always on
+    p.light = inp.light !== false && p.jammed <= 0; // bots leave it out: their lights are always on. An EMP kills it.
     // Right click is steady aim, except on the double barrel where it fires both barrels.
     p.steady = inp.steady && !this.weapon(p).bothBarrels;
     p.aimDistance = inp.aimDistance;
 
     // Planting or defusing: keep holding E and stand still until it's done.
-    if (p.action && this.predicting) { p.vx = p.vy = 0; return; } // the server decides when it ends
-    if (p.action) {
-      if (!inp.interactHeld || !this.roundActive || !this.canKeepActing(p)) {
+    // Morphine and saline: they keep going on their own while you stand still; moving stops them.
+    const medic = p.action === 'heal' || p.action === 'revive';
+    const moving = Math.hypot(inp.moveX, inp.moveY) > 0.25;
+    if (p.action && this.predicting && !(medic && moving)) { p.vx = p.vy = 0; return; } // the server decides when it ends
+    if (p.action && !this.predicting) {
+      const keep = medic ? !moving && this.canKeepTreating(p) : inp.interactHeld && this.roundActive && this.canKeepActing(p);
+      if (!keep) {
         p.action = '';
       } else {
         p.actionLeft -= dt;
@@ -1184,7 +1271,8 @@ export class Game {
     const ml = Math.hypot(mx, my);
     if (ml > 1) { mx /= ml; my /= ml; }
     const heavy = (this.weapon(p).moveSpeedMultiplier ?? 1) * (p.escorting ? 0.85 : 1); // e.g. the LMG slows you down
-    const speed = PLAYER.moveSpeed * heavy * (p.steady ? PLAYER.steadyMoveMultiplier : 1) * (p.crouch ? PLAYER.crouchMoveMultiplier : 1);
+    const speed = PLAYER.moveSpeed * heavy * (p.steady ? PLAYER.steadyMoveMultiplier : 1) * (p.crouch ? PLAYER.crouchMoveMultiplier : 1)
+      * (p.daze > 0 ? STINGER.moveMultiplier : 1); // stung: legs and eyes stinging
     const tx = mx * speed - p.vx, ty = my * speed - p.vy;
     const tl = Math.hypot(tx, ty), maxDv = (p.bot ? PLAYER.acceleration : cushionAcceleration(p.cushion)) * dt;
     if (tl <= maxDv) { p.vx += tx; p.vy += ty; } else { p.vx += (tx / tl) * maxDv; p.vy += (ty / tl) * maxDv; }
@@ -1196,7 +1284,7 @@ export class Game {
     // Sliding along a wall shouldn't keep building up speed into it.
     if (dt > 0) { p.vx = (p.x - ox) / dt; p.vy = (p.y - oy) / dt; }
     this.footsteps(p, Math.hypot(p.x - ox, p.y - oy), dt);
-    if (!this.predicting) this.glassCuts(p);
+    if (!this.predicting) { this.glassCuts(p); this.pickUpKnives(p); }
     if (this.predicting === 'live' && inp.interactPressed) this.predictDoor(p, inp);
 
     if (!this.predicting) {
@@ -1209,6 +1297,33 @@ export class Game {
     if (inp.meleePressed && p.meleeLeft <= 0 && p.throwLeft <= 0) this.melee(p);
     if (p.throwLeft > 0) { p.throwLeft -= dt; return; } // hands busy throwing or striking: no shooting
     this.updateWeapon(p, inp, dt, Math.abs(turn));
+  }
+
+  /** Walking over throwing knives on the floor picks them up, if you carry throwing knives and have room. */
+  private pickUpKnives(p: Player): void {
+    if (!this.knives.length || !p.alive) return;
+    const slot = p.loadout.indexOf('knives');
+    if (slot < 0) return;
+    const max = this.gun(p, 'knives').magazineSize;
+    for (let i = this.knives.length - 1; i >= 0 && p.ammo[slot] < max; i--) {
+      const k = this.knives[i];
+      if (Math.hypot(k.x - p.x, k.y - p.y) > KNIFE_PICKUP.reach) continue;
+      this.knives.splice(i, 1);
+      p.ammo[slot]++;
+      this.sound('shell', p.x, p.y, p.id, 'knives');
+    }
+  }
+
+  /** A throwing knife comes to rest on the floor at (x, y). */
+  private dropKnife(owner: Player, x: number, y: number, a: number): void {
+    this.knives.push({ id: this.nextKnifeId++, x: Math.round(x), y: Math.round(y), a: Math.round(a * 100) / 100, owner: owner.id, team: owner.team });
+    if (this.knives.length > KNIFE_PICKUP.max) this.knives.shift();
+  }
+
+  /** Is `o` holding a riot shield up toward a hit coming in at point (x, y)? */
+  shieldFaces(o: Player, x: number, y: number, ox = o.x, oy = o.y): boolean {
+    if (!o.alive || !this.weapon(o).shield) return false;
+    return Math.abs(angleDiff(o.aim, Math.atan2(y - oy, x - ox))) <= deg(SHIELD.arcDeg);
   }
 
   /** A footstep every STRIDE of walking. Slow walking (steady aim) is quieter; shuffling makes none. */
@@ -1246,7 +1361,7 @@ export class Game {
 
     // Settle over time, but never below what your current movement allows.
     const moveFloor = w.moveInstability * clamp(Math.hypot(p.vx, p.vy) / PLAYER.moveSpeed, 0, 1);
-    p.instability = Math.max(p.instability - dt / w.settleTime, moveFloor);
+    p.instability = Math.max(p.instability - dt / w.settleTime, moveFloor, p.daze > 0 ? STINGER.instability * Math.min(1, p.daze) : 0);
     p.instability = Math.min(p.instability + turned * w.turnInstability, 1);
 
     if (inp.swapPressed && p.loadout.length > 1) {
@@ -1282,10 +1397,10 @@ export class Game {
       }
       p.reloadLeft = 0;
     }
-    const noReload = this.mode === 'chamber'; // One in the Chamber: the only way to get a bullet is a kill
+    const noReload = this.mode === 'chamber' || !!w.thrown; // One in the Chamber: the only way to get a bullet is a kill. Knives: pick them up
     if (inp.reloadPressed && mag() < w.magazineSize && !noReload) { this.startReload(p, w); return; }
     if (noReload && mag() <= 0) {
-      if (inp.firePressed && p.cooldown <= 0 && !this.predicting) this.knife(p);
+      if (inp.firePressed && p.cooldown <= 0 && !this.predicting && !w.thrown) this.knife(p);
       return;
     }
 
@@ -1319,8 +1434,8 @@ export class Game {
     // Shotgun shell into a door from up close: it comes off its hinges.
     for (const [i, dmg] of this.doorHits) if (dmg >= DOOR_BLOW.minDamage) this.blowDoor(this.doors[i], p);
     p.instability = Math.min(p.instability + w.shotInstability * shells, 1);
-    this.sound('shot', p.x + Math.cos(p.aim) * PLAYER.radius, p.y + Math.sin(p.aim) * PLAYER.radius, p.id, w.id, shells > 1 ? 1 : undefined, w.suppressed);
-    if (!this.predicting) this.director?.shot(this, p);
+    this.sound('shot', p.x + Math.cos(p.aim) * PLAYER.radius, p.y + Math.sin(p.aim) * PLAYER.radius, p.id, w.id, shells > 1 ? 1 : undefined, w.silent ? 'silent' : w.suppressed);
+    if (!this.predicting) { this.director?.shot(this, p); this.botDriver?.shot(this, p); }
     const kick = deg(w.recoilKickDeg) * shells;
     p.recoil = clamp(p.recoil + kick * (rand() < 0.5 ? 1 : -1), -kick * 3, kick * 3);
   }
@@ -1334,26 +1449,36 @@ export class Game {
     if (shooter.crouch) dist = Math.min(dist, castRay(shooter.x, shooter.y, angle, dist, this.lowCoverNear(shooter.x, shooter.y)));
     let victim: Player | null = null;
     let coverHit = Infinity; // where the bullet hit low cover that someone crouched behind
+    let shieldHit = false; // stopped on a riot shield
     const lag = !this.predicting && !shooter.bot && this.viewTime >= 0;
+    const noFriendlyFire = friendlyFactor(this.custom) === 0;
     for (const o of this.players) {
       if (o === shooter || o.id === shooter.id || !o.alive) continue;
+      if (noFriendlyFire && o.team === shooter.team) continue; // friendly fire off: bullets pass teammates by
       // Online: test the enemy where the shooter's screen showed them a moment ago (see LAG_COMP).
       const at = (lag && this.rewound(o, this.viewTime)) || o;
+      // Riot shield: a bullet coming at its front stops on it (it sticks out a little past their body).
+      if (this.weapon(o).shield) {
+        const ts = rayCircle(shooter.x, shooter.y, dx, dy, at.x, at.y, PLAYER.radius + SHIELD.reach);
+        if (ts < dist && this.shieldFaces(o, shooter.x + dx * ts, shooter.y + dy * ts, at.x, at.y)) {
+          dist = ts; victim = null; shieldHit = true; continue;
+        }
+      }
       const t = rayCircle(shooter.x, shooter.y, dx, dy, at.x, at.y, PLAYER.radius);
       if (t >= dist) continue;
       if (o.crouch && Math.hypot(at.x - shooter.x, at.y - shooter.y) >= COVER.lookOver) {
         const c = castRay(shooter.x, shooter.y, angle, t, this.lowCoverNear(at.x, at.y));
         if (c < t) { coverHit = Math.min(coverHit, c); continue; }
       }
-      dist = t; victim = o;
+      dist = t; victim = o; shieldHit = false;
     }
-    if (coverHit < dist) { dist = coverHit; victim = null; }
+    if (coverHit < dist) { dist = coverHit; victim = null; shieldHit = false; }
     // Sensors and decoys on the ground can be shot to pieces.
     let gadget: Thrown | null = null;
     for (const g of this.thrown) {
       if (g.kind !== 'sensor' && g.kind !== 'decoy' && g.kind !== 'alarm') continue;
       const t = rayCircle(shooter.x, shooter.y, dx, dy, g.x, g.y, g.kind === 'sensor' ? SENSOR.hitRadius : g.kind === 'alarm' ? ALARM.hitRadius : DECOY.hitRadius);
-      if (t < dist) { dist = t; victim = null; gadget = g; }
+      if (t < dist) { dist = t; victim = null; gadget = g; shieldHit = false; }
     }
     const muzzle = Math.min(PLAYER.radius + (w.barrelLength ?? 16), dist);
     const tracer: Tracer = {
@@ -1363,6 +1488,9 @@ export class Game {
       shooter: shooter.id, shot, pellet,
     };
     if (w.suppressed) tracer.quiet = true;
+    if (w.silent) tracer.quiet = tracer.silent = true;
+    if (w.projectile) tracer.proj = w.projectile;
+    if (shieldHit) tracer.shield = true;
     if (this.predicting) {
       // Only a guess: no damage. Your screen shows the hit (blood splash, hit marker) right away;
       // if the server says it missed, the splash turns to dust and no blood stays on the floor.
@@ -1374,6 +1502,13 @@ export class Game {
     }
     if (gadget) this.thrown.splice(this.thrown.indexOf(gadget), 1);
     this.tracers.push(tracer);
+    // A thrown knife drops where it stopped: under whoever it hit, or just short of the wall.
+    if (w.thrown) {
+      const back = victim ? 0 : dist < w.maxRange - 1 ? KNIFE_PICKUP.wallGap : 0;
+      const kd = Math.max(PLAYER.radius, dist - back);
+      this.dropKnife(shooter, shooter.x + dx * kd, shooter.y + dy * kd, angle);
+    }
+    if (shieldHit) { this.sound('impact', tracer.x2, tracer.y2, shooter.id); return; }
     // One thud per person hit per shot, and a couple of wall impacts (not one per shotgun pellet).
     if (victim && victim.bot !== 'target') {
       if (!this.sounds.some((e) => e.k === 'hit' && e.src === victim!.id && e.time === this.time)) this.sound('hit', victim.x, victim.y, victim.id);
@@ -1441,6 +1576,8 @@ export class Game {
     const chamber = this.mode === 'chamber';
     const o = this.meleeTarget(p, chamber ? CHAMBER.knifeRange - PLAYER.radius : MELEE.reach, MELEE.arcDeg);
     if (!o) return;
+    // Straight into a riot shield: it bounces off.
+    if (!chamber && this.shieldFaces(o, p.x, p.y)) { this.sound('impact', o.x, o.y, p.id); return; }
     // From behind (they're facing away from you): a takedown.
     const behind = Math.abs(angleDiff(o.aim, Math.atan2(o.y - p.y, o.x - p.x))) < deg(60);
     this.sound('hit', o.x, o.y, o.id);
@@ -1463,9 +1600,16 @@ export class Game {
   private damage(p: Player, amount: number, attacker: Player | null = null, weapon = '', from?: { x: number; y: number }): void {
     if (!p.alive) return; // e.g. several shotgun pellets hitting someone already down
     if (this.time < p.protectedUntil) return; // just respawned
+    // Custom games: friendly fire can be off or halved (your own grenade still hurts you).
+    if (attacker && attacker !== p && attacker.id !== p.id && attacker.team === p.team) {
+      amount *= friendlyFactor(this.custom);
+      if (amount <= 0) return;
+    }
     p.health -= amount;
     p.hitFlash = 0.12;
+    if (p.action === 'heal' || p.action === 'revive') p.action = ''; // getting hit knocks the needle out
     this.director?.hurt(this, p, attacker);
+    this.botDriver?.hurt(this, p, attacker);
     if (p.health > 0) return;
     p.health = 0;
     p.alive = false;
@@ -1850,6 +1994,7 @@ export class Game {
   }
 
   private finishAction(p: Player): void {
+    if (p.action === 'heal' || p.action === 'revive') { this.finishTreatment(p); return; }
     if (this.director?.finishAction) { this.director.finishAction(this, p); p.action = ''; return; }
     const o = this.objective;
     if (p.action === 'plant') {
@@ -1893,6 +2038,78 @@ export class Game {
     this.hostageTrail = [];
   }
 
+  // --- Morphine and saline --------------------------------------------------------
+
+  /** Who a morphine press would treat: a hurt living teammate right next to you that you're facing, else
+   *  yourself if you're hurt. null: nobody needs it (so it isn't wasted). */
+  private morphineTarget(p: Player): Player | null {
+    let best: Player | null = null, bestTurn = Infinity;
+    for (const q of this.players) {
+      if (q === p || !q.alive || q.team !== p.team || this.rules.ffa || q.health >= PLAYER.maxHealth) continue;
+      if (Math.hypot(q.x - p.x, q.y - p.y) - PLAYER.radius * 2 > MORPHINE.reach) continue;
+      const turn = Math.abs(angleDiff(p.aim, Math.atan2(q.y - p.y, q.x - p.x)));
+      if (turn <= deg(MORPHINE.faceDeg) && turn < bestTurn) { best = q; bestTurn = turn; }
+    }
+    return best ?? (p.health < PLAYER.maxHealth ? p : null);
+  }
+
+  /** The closest teammate who went down (and hasn't come back yet) whose body is within saline reach. */
+  private salineTarget(p: Player): Player | null {
+    if (this.rules.ffa) return null;
+    let best: Player | null = null, bestDist = Infinity;
+    for (const q of this.players) {
+      if (q === p || q.alive || q.team !== p.team) continue;
+      const d = Math.hypot(q.x - p.x, q.y - p.y);
+      if (d - PLAYER.radius * 2 <= SALINE.reach && d < bestDist) { best = q; bestDist = d; }
+    }
+    return best;
+  }
+
+  /** Morphine or saline pressed: start treating someone (the item is used up only if you finish). */
+  private startTreatment(p: Player, kind: 'morphine' | 'saline'): void {
+    const target = kind === 'morphine' ? this.morphineTarget(p) : this.salineTarget(p);
+    if (!target) return;
+    p.action = kind === 'morphine' ? 'heal' : 'revive';
+    p.actionTarget = target.id;
+    p.actionLeft = p.actionTotal = kind === 'morphine' ? MORPHINE.time : SALINE.time;
+    p.reloadLeft = 0;
+    p.burstLeft = 0;
+    this.sound('plant', p.x, p.y, p.id);
+  }
+
+  private canKeepTreating(p: Player): boolean {
+    const t = this.players.find((q) => q.id === p.actionTarget);
+    if (!t) return false;
+    if (t === p) return p.action === 'heal';
+    const d = Math.hypot(t.x - p.x, t.y - p.y) - PLAYER.radius * 2;
+    if (p.action === 'heal') return t.alive && d <= MORPHINE.reach + 15; // a little slack if they shuffle
+    return !t.alive && d <= SALINE.reach + 15;
+  }
+
+  private finishTreatment(p: Player): void {
+    const kind = p.action === 'heal' ? 'morphine' : 'saline';
+    const t = this.players.find((q) => q.id === p.actionTarget);
+    p.action = '';
+    p.actionTarget = -1;
+    const slot = p.gear.indexOf(kind);
+    if (!t || slot < 0 || p.gearLeft[slot] <= 0) return;
+    p.gearLeft[slot]--;
+    if (kind === 'morphine') {
+      if (t.alive) t.health = Math.min(PLAYER.maxHealth, t.health + MORPHINE.heal);
+    } else if (!t.alive) {
+      // Back on their feet where they fell, with what they were carrying.
+      t.alive = true;
+      t.health = SALINE.health;
+      t.respawnAt = -1;
+      t.blind = 0;
+      t.daze = 0;
+      t.killedBy = -1;
+      t.action = '';
+      t.vx = t.vy = 0;
+    }
+    this.sound('plant', p.x, p.y, p.id);
+  }
+
   // --- Grenades and gadgets -------------------------------------------------------
 
   /** Climbing through a punched-out window: the broken glass cuts you a little, once each time you
@@ -1908,12 +2125,31 @@ export class Game {
 
   /** slot 0 = grenade, 1 and 2 = gadgets. Throws it toward your crosshair, or plants a breaching charge. */
   private useGear(p: Player, slot: number): void {
-    if (p.gearLeft[slot] <= 0 || p.throwLeft > 0) return;
     const kind = p.gear[slot];
+    if (kind === 'sticky' && p.throwLeft <= 0) {
+      // A sticky charge of yours is out: this press sets it off (the oldest one that's stuck and armed).
+      const mine = this.thrown.filter((t) => t.kind === 'sticky' && t.owner === p.id);
+      const ready = mine.find((t) => t.active && !jammed(t));
+      if (ready) { this.detonate(ready); return; }
+      if (mine.some((t) => !t.active)) return; // still flying: wait for it to stick
+    }
+    if (p.gearLeft[slot] <= 0 || p.throwLeft > 0) return;
     const base = {
       id: this.nextThrownId++, kind, owner: p.id, team: p.team, vx: 0, vy: 0,
       active: false, life: 0, radius: 0, door: -1, next: 0, burst: 3, dir: p.aim,
     };
+    if (kind === 'emp') {
+      // EMP: a phone call, not a throw. The whole map: every enemy gadget and charge goes dead and their flashlights go out.
+      p.gearLeft[slot]--;
+      this.blasts.push({ kind: 'emp', x: p.x, y: p.y, time: this.time });
+      this.sound('emp', p.x, p.y, p.id);
+      this.emp(p.team, p.id);
+      return;
+    }
+    if (kind === 'morphine' || kind === 'saline') {
+      this.startTreatment(p, kind);
+      return;
+    }
     if (kind === 'punch') {
       // Window punch: knock the glass out of the window you're next to. Never runs out.
       const hole = windowSpot(this.map.blocks, p.x, p.y, PLAYER.radius, PUNCH.reach);
@@ -1975,6 +2211,7 @@ export class Game {
       const dist = clamp(p.aimDistance, THROW.minRange, THROW.maxRange);
       const speed = Math.sqrt(2 * THROW.friction * dist); // slides to a stop right at the crosshair
       const timer = kind === 'frag' ? FRAG.fuse : kind === 'flash' ? FLASH.fuse : kind === 'smoke' ? SMOKE.fuse : kind === 'molotov' ? MOLOTOV.maxFlight
+        : kind === 'stinger' ? STINGER.fuse : kind === 'gas' ? GAS.fuse : kind === 'sticky' ? STICKY.armTime
         : kind === 'sensor' ? SENSOR.armTime : kind === 'alarm' ? ALARM.armTime : DECOY.armTime;
       this.thrown.push({ ...base, x: p.x, y: p.y, vx: Math.cos(p.aim) * speed, vy: Math.sin(p.aim) * speed, timer });
       p.throwLeft = THROW.busyTime;
@@ -2002,26 +2239,33 @@ export class Game {
         const ny = t.y + t.vy * dt;
         if (solid(t.x, ny)) { t.vy *= -THROW.bounce; t.vx *= 0.8; bounced = true; } else t.y = ny;
         if (bounced && t.kind === 'molotov' && !t.active) { this.ignite(t); continue; } // the bottle smashes on the wall
+        if (bounced && t.kind === 'sticky' && !t.active) { this.stick(t); continue; } // sticks where it hit
         if (bounced && speed > 60) this.sound('bounce', t.x, t.y, t.owner, undefined, Math.min(1, speed / 500));
       }
       const stopped = Math.hypot(t.vx, t.vy) < 1;
+      if (t.jam) t.jam = Math.max(0, t.jam - dt);
       if (!t.active) {
+        if (jammed(t) && (t.kind === 'breach' || t.kind === 'shaped')) continue; // EMP: the fuse is paused
         t.timer -= dt;
         if (t.kind === 'molotov' && (stopped || t.timer <= 0)) { this.ignite(t); continue; } // smashes where it lands
         if (t.timer > 0) continue;
-        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach' || t.kind === 'shaped') { this.detonate(t); continue; }
+        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach' || t.kind === 'shaped' || t.kind === 'stinger') { this.detonate(t); continue; }
         if (!stopped) continue; // smoke, sensor and decoy switch on once they come to rest
         t.vx = t.vy = 0;
         t.active = true;
-        t.life = t.kind === 'smoke' ? SMOKE.duration : t.kind === 'sensor' ? SENSOR.duration : t.kind === 'doorcam' ? DOORCAM.duration
+        t.life = t.kind === 'smoke' ? SMOKE.duration : t.kind === 'gas' ? GAS.duration : t.kind === 'sticky' ? 1e9 : t.kind === 'sensor' ? SENSOR.duration : t.kind === 'doorcam' ? DOORCAM.duration
           : t.kind === 'alarm' ? ALARM.duration : DECOY.duration;
         t.next = 0;
-        this.sound(t.kind === 'smoke' ? 'smoke' : 'gadget', t.x, t.y, t.owner);
+        this.sound(t.kind === 'smoke' || t.kind === 'gas' ? 'smoke' : t.kind === 'sticky' ? 'plant' : 'gadget', t.x, t.y, t.owner);
       }
       t.life -= dt;
       if (t.life <= 0) { this.thrown.splice(this.thrown.indexOf(t), 1); continue; }
       if (t.kind === 'molotov') {
         this.stepFire(t, dt);
+      } else if (t.kind === 'gas') {
+        this.stepGas(t, dt);
+      } else if (jammed(t)) {
+        // EMP: sensor, decoy, alarm and camera are dead until it wears off.
       } else if (t.kind === 'smoke') {
         const age = SMOKE.duration - t.life;
         t.radius = SMOKE.radius * Math.min(1, age / SMOKE.growTime, (t.life + 0.3) / SMOKE.fadeTime);
@@ -2110,6 +2354,50 @@ export class Game {
     }
   }
 
+  /** A sticky charge hitting a wall or door: it stays right there, stuck to whatever it hit. */
+  private stick(t: Thrown): void {
+    t.vx = t.vy = 0;
+    const di = this.doors.findIndex((d) => !d.broken && distToRect(t.x, t.y, d) < 8);
+    if (di >= 0) t.door = di;
+  }
+
+  /** Gas: the cloud grows and fades like smoke, and hurts anyone inside it (walls stop it). */
+  private stepGas(t: Thrown, dt: number): void {
+    const age = GAS.duration - t.life;
+    t.radius = GAS.radius * Math.min(1, age / GAS.growTime, (t.life + 0.3) / GAS.fadeTime);
+    const owner = this.players.find((o) => o.id === t.owner) ?? null;
+    const fill = this.fillFor(t), filled = this.filledCells(t);
+    for (const o of this.players) {
+      if (!o.alive || !inFill(fill, t.x, t.y, filled, o.x, o.y)) continue; // the gas flows where it can: walls stop it
+      this.damage(o, GAS.dps * dt, owner, 'gas', t);
+    }
+  }
+
+  /** EMP, set off by `team`: across the whole map, every enemy grenade, gadget and charge goes dead for a while,
+   *  and enemy flashlights go out. (Free-for-all: everyone else's.) */
+  private emp(team: number, by?: number): void {
+    const hit = (o: { team: number; owner?: number; id?: number }) => (this.rules.ffa ? (o.owner ?? o.id) !== by : o.team !== team);
+    for (const g of this.thrown) {
+      if (hit(g) && g.kind !== 'smoke' && g.kind !== 'gas' && g.kind !== 'molotov') g.jam = EMP.jam;
+    }
+    for (const o of this.players) {
+      if (o.alive && hit(o)) { o.jammed = EMP.jam; o.light = false; }
+    }
+  }
+
+  /** Stinger: rubber pellets in every direction. Stings, slows, shakes your aim and blurs your eyes. Walls stop it. */
+  private sting(t: Thrown, owner: Player | null): void {
+    for (const o of this.players) {
+      if (!o.alive) continue;
+      const dist = Math.hypot(o.x - t.x, o.y - t.y);
+      if (dist > STINGER.radius || !this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
+      const f = 1 - dist / STINGER.radius;
+      o.daze = Math.max(o.daze, STINGER.minDaze + (STINGER.daze - STINGER.minDaze) * f);
+      o.instability = 1;
+      this.damage(o, Math.max(1, STINGER.maxDamage * f), owner, 'stinger', t);
+    }
+  }
+
   /** Night: a burning molotov lights up the floor around it (not through walls). */
   private fireLit(x: number, y: number): boolean {
     return this.thrown.some((t) => t.kind === 'molotov' && t.active
@@ -2118,17 +2406,27 @@ export class Game {
 
   private detonate(t: Thrown): void {
     this.thrown.splice(this.thrown.indexOf(t), 1);
+    if (t.kind === 'stinger') {
+      this.blasts.push({ kind: t.kind, x: t.x, y: t.y, time: this.time });
+      this.sound(t.kind, t.x, t.y, t.owner);
+      this.sting(t, this.players.find((o) => o.id === t.owner) ?? null);
+      return;
+    }
+    if (t.kind === 'sticky' && t.door >= 0) {
+      const d = this.doors[t.door];
+      if (d && !d.broken) { d.open = true; d.broken = true; d.locked = false; d.angle = d.target = 0; }
+    }
     if (t.kind === 'breach' || t.kind === 'shaped') {
       const d = this.doors[t.door];
       if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = d.target = 0; }
       if (t.hole) this.breach(t.hole);
     }
     this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
-    this.sound(t.kind === 'shaped' ? 'breach' : t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
+    this.sound(t.kind === 'shaped' ? 'breach' : t.kind === 'sticky' ? 'frag' : t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
     const owner = this.players.find((o) => o.id === t.owner) ?? null;
     if (t.kind !== 'flash') {
       // Wooden cover nearby splinters.
-      const spec = t.kind === 'frag' ? FRAG : { ...BREACH, killRadius: 20 };
+      const spec = t.kind === 'frag' ? FRAG : t.kind === 'sticky' ? STICKY : { ...BREACH, killRadius: 20 };
       for (const b of [...this.map.blocks]) {
         if (b.id === undefined || !(this.woodHp[b.id] > 0)) continue;
         const dist = distToRect(t.x, t.y, b);
@@ -2149,7 +2447,7 @@ export class Game {
         o.blind = Math.max(o.blind, blind);
         continue;
       }
-      const spec = t.kind === 'frag' ? FRAG : { ...(t.kind === 'shaped' ? SHAPED : BREACH), killRadius: 20 };
+      const spec = t.kind === 'frag' ? FRAG : t.kind === 'sticky' ? STICKY : { ...(t.kind === 'shaped' ? SHAPED : BREACH), killRadius: 20 };
       if (dist > spec.radius || !this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
       const f = dist <= spec.killRadius ? 1 : 1 - (dist - spec.killRadius) / (spec.radius - spec.killRadius);
       if (t.kind === 'breach' || t.kind === 'shaped') o.blind = Math.max(o.blind, (t.kind === 'shaped' ? SHAPED : BREACH).stun * f + 0.3);
@@ -2175,9 +2473,9 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     loadout: [...loadout], nextLoadout: [...loadout], attach: {}, nextAttach: {}, weaponIndex: 0,
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9, killedBy: -1, killedWith: '',
-    gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
+    gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0, daze: 0, jammed: 0,
     nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, wins: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
-    respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false, inGlass: false,
+    respawnAt: -1, protectedUntil: 0, action: '', actionTarget: -1, actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false, inGlass: false,
   };
 }
 
@@ -2215,15 +2513,17 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
   // Smoke clouds are seen by everyone. Other grenades and gadgets only if they're yours or your
   // team's, you can see them, or they landed close enough to hear.
   const thrown = game.thrown.filter((t) =>
-    !eyes || t.team === team || ((t.kind === 'smoke' || t.kind === 'molotov') && t.active)
+    !eyes || t.team === team || ((t.kind === 'smoke' || t.kind === 'molotov' || t.kind === 'gas') && t.active)
     || eyes.some((e) => Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius || game.canSeePoint(e, t.x, t.y)));
   // Only noises close enough to hear: near you (or near whoever you're watching). Your own are always sent.
   const sounds = game.sounds.filter((e) => game.time - e.time < 0.5 && (!eyes || e.src === viewerId
-    || eyes.some((v) => Math.hypot(e.x - v.x, e.y - v.y) < (e.sup ? SUPPRESSED_RANGE : HEAR_RANGE[e.k] * (e.k === 'step' ? 0.35 + 0.65 * (e.q ?? 1) : 1)))));
+    || eyes.some((v) => Math.hypot(e.x - v.x, e.y - v.y) < (e.sil ? SILENT_RANGE : e.sup ? SUPPRESSED_RANGE : HEAR_RANGE[e.k] * (e.k === 'step' ? 0.35 + 0.65 * (e.q ?? 1) : 1)))));
   // Gunfire is visible from anywhere, except a suppressed enemy's: only up close (or if you can see the shooter).
   const tracers = !eyes ? game.tracers : game.tracers.filter((t) => !t.quiet || t.shooter === viewerId
     || players.some((p) => p.id === t.shooter) // a teammate, or an enemy you can see
-    || eyes.some((v) => Math.hypot(t.x1 - v.x, t.y1 - v.y) < SUPPRESSED_RANGE || Math.hypot(t.x2 - v.x, t.y2 - v.y) < 120)); // or it landed right by you
+    || eyes.some((v) => Math.hypot(t.x1 - v.x, t.y1 - v.y) < (t.silent ? SILENT_RANGE : SUPPRESSED_RANGE) || Math.hypot(t.x2 - v.x, t.y2 - v.y) < 120)); // or it landed right by you
+  // Throwing knives on the floor: your team's, and any you can see.
+  const knives = !eyes ? game.knives : game.knives.filter((k) => k.team === team || eyes.some((e) => game.canSeePoint(e, k.x, k.y)));
   // Night: enemies you can't see whose flashlight shines into your view. You see the light, not them.
   const seen = eyes ? rememberSights(game, viewerId, eyes) : null;
   const beams = game.night && eyes ? game.players.filter((q) => !players.includes(q) && eyes.some((e) => game.beamSeenBy(e, q)))
@@ -2254,10 +2554,11 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
     players: players.map((p) => (p.id === viewerId ? p : slimPlayer(p))),
     tracers,
     thrown,
+    knives,
     blasts: seen ? game.blasts.filter((b) => seen.blasts.has(b)) : game.blasts,
     sounds,
     pings: game.pings.filter((p) => p.team === team),
-    roster: game.players.filter((p) => !p.bot).map((p) => ({
+    roster: game.players.filter((p) => !p.bot || p.filler).map((p) => ({
       id: p.id, name: p.name, team: p.team, alive: p.alive, kills: p.kills, deaths: p.deaths, wins: p.wins, level: p.level, lives: p.lives,
       // Money is only shown for yourself and teammates.
       money: game.rules.economy && p.team === team ? p.money : -1,
@@ -2321,7 +2622,7 @@ function slimPlayer(p: Player): Player {
   return {
     ...rest, x: r2(p.x), y: r2(p.y), vx: r2(p.vx), vy: r2(p.vy), aim: r3(p.aim), aimDistance: Math.round(p.aimDistance),
     instability: r3(p.instability), recoil: r3(p.recoil), reloadLeft: r3(p.reloadLeft), equipLeft: r3(p.equipLeft),
-    cooldown: r3(p.cooldown), hitFlash: r3(p.hitFlash), throwLeft: r3(p.throwLeft), blind: r3(p.blind),
+    cooldown: r3(p.cooldown), hitFlash: r3(p.hitFlash), throwLeft: r3(p.throwLeft), blind: r3(p.blind), daze: r3(p.daze), jammed: r3(p.jammed),
     actionLeft: r3(p.actionLeft), meleeLeft: r3(p.meleeLeft),
   } as Player;
 }
@@ -2344,5 +2645,7 @@ function nearRects(rects: Rect[], x: number, y: number, r: number): Rect[] {
   });
 }
 
+/** An EMP has knocked this grenade or gadget out for now. */
+const jammed = (t: Thrown) => (t.jam ?? 0) > 0;
 const overlapsRect = (p: Rect, q: Rect) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
 const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, w: r.w + by * 2, h: r.h + by * 2 });
