@@ -30,7 +30,7 @@ function shoot(g: Game, a: Player, b: Player) {
   ok(r.roundTime === -1 && r.winScore === -1 && r.friendlyFire === 'on' && r.gear === true && r.bots === 0 && r.botLevel === 'normal', 'bad values fall back to the defaults');
   ok(r.banned.length === 1 && r.banned[0] === 'lmg', 'banned list keeps real guns once');
   ok(isDefaultRules(cleanRules(undefined)), 'nothing sent = plain mode');
-  const all = cleanRules({ banned: ['pistol', 'revolver', 'machinepistol'] });
+  const all = cleanRules({ banned: ['pistol', 'revolver', 'machinepistol', 'knives'] });
   ok(!all.banned.includes('pistol'), 'at least the service pistol always stays allowed');
   ok(presetOf(presetBanned('shotguns')) === 'shotguns' && presetOf([]) === 'all' && presetOf(['lmg']) === '', 'presets round-trip; a hand-picked list has no preset');
 }
@@ -81,7 +81,7 @@ function shoot(g: Game, a: Player, b: Player) {
   ok(s.a.loadout[0] === 'shotgun' && s.a.loadout[1] === 'pistol', 'shotguns only: a carbine pick becomes the first allowed main gun');
   ok(s.a2.loadout[0] === 'shotgun', 'an allowed pick is kept');
   const p = setup('elimination', { banned: presetBanned('pistols') });
-  ok(p.a.loadout.every((id) => ['pistol', 'revolver', 'machinepistol'].includes(id)) && p.a.loadout[0] !== p.a.loadout[1], 'pistols only: two different pistols');
+  ok(p.a.loadout.every((id) => ['pistol', 'revolver', 'machinepistol', 'knives'].includes(id)) && p.a.loadout[0] !== p.a.loadout[1], 'pistols only: two different pistols');
   ok(allowedLoadout(['carbine', 'pistol'], []).join() === 'carbine,pistol', 'nothing banned: loadout untouched');
   const gg = setup('gungame', { banned: presetBanned('pistols') });
   ok(gg.a.loadout[0] === 'lmg', 'gun game hands out its own guns whatever is banned');

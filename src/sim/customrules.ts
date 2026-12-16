@@ -45,10 +45,10 @@ export const FRIENDLY_FIRE: { id: FriendlyFire; name: string; blurb: string; fac
 /** Gun lists the host can pick in one click. */
 export const GUN_PRESETS: { id: string; name: string; allowed: WeaponId[] | null }[] = [
   { id: 'all', name: 'All guns', allowed: null },
-  { id: 'shotguns', name: 'Shotguns', allowed: ['shotgun', 'slug', 'doublebarrel', 'spas12', 'pistol', 'revolver', 'machinepistol'] },
-  { id: 'rifles', name: 'Rifles', allowed: ['carbine', 'rifle', 'marksman', 'dmr', 'lmg', 'pistol', 'revolver', 'machinepistol'] },
-  { id: 'smgs', name: 'SMGs', allowed: ['smg', 'pdw', 'pistol', 'revolver', 'machinepistol'] },
-  { id: 'pistols', name: 'Pistols only', allowed: ['pistol', 'revolver', 'machinepistol'] },
+  { id: 'shotguns', name: 'Shotguns', allowed: ['shotgun', 'slug', 'doublebarrel', 'spas12', 'pistol', 'revolver', 'machinepistol', 'knives'] },
+  { id: 'rifles', name: 'Rifles', allowed: ['carbine', 'rifle', 'marksman', 'dmr', 'lmg', 'crossbow', 'pistol', 'revolver', 'machinepistol', 'knives'] },
+  { id: 'smgs', name: 'SMGs', allowed: ['smg', 'pdw', 'pistol', 'revolver', 'machinepistol', 'knives'] },
+  { id: 'pistols', name: 'Pistols only', allowed: ['pistol', 'revolver', 'machinepistol', 'knives'] },
 ];
 
 const ALL_GUNS = Object.keys(WEAPONS) as WeaponId[];

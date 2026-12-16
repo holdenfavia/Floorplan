@@ -16,10 +16,18 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 13, date: 'Dec 16', title: 'Custom games',
+    id: 14, date: 'Dec 16', title: 'Custom games',
     notes: [
       { text: 'Custom rules: round time, friendly fire, allowed guns and more.', big: true },
       { text: 'Add bots to any match, so you can play when nobody else is on.', big: true },
+    ],
+  },
+  {
+    id: 13, date: 'Dec 16', title: 'Riot shield, crossbow, throwing knives',
+    notes: [
+      { text: 'Riot shield: blocks bullets from the front. Pistol only, slow walk.', big: true },
+      { text: 'Crossbow: silent, no smoke puff, 1 hit kills, slow to reload.', big: true },
+      { text: 'Throwing knives (sidearm): silent, short range, walk over them to pick them up.', big: true },
     ],
   },
   {

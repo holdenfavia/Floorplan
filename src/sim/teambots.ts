@@ -24,8 +24,11 @@ export class TeamBots implements BotDriver {
     this.mapVersion = game.mapVersion;
     this.round = game.round;
     const ffa = !!game.rules.ffa;
-    const mains = PRIMARIES.map((w) => w.id).filter((id) => !banned.includes(id) && id !== 'lmg');
-    const sides = SECONDARIES.map((w) => w.id).filter((id) => !banned.includes(id));
+    // Bots skip the odd ones they can't use well (LMG, shield, crossbow, throwing knives) unless that's all there is.
+    const odd: WeaponId[] = ['lmg', 'shield', 'crossbow', 'knives'];
+    const usable = (list: WeaponId[]) => (list.some((id) => !odd.includes(id)) ? list.filter((id) => !odd.includes(id)) : list);
+    const mains = usable(PRIMARIES.map((w) => w.id).filter((id) => !banned.includes(id)));
+    const sides = usable(SECONDARIES.map((w) => w.id).filter((id) => !banned.includes(id)));
     for (let i = 0; i < count; i++) {
       const counts = [0, 1].map((t) => game.players.filter((p) => p.team === t).length);
       const team = ffa ? 0 : counts[0] <= counts[1] ? 0 : 1;
