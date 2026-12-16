@@ -80,7 +80,8 @@ export interface Snapshot {
   banner: string;
   bannerUntil: number;
   doors: number[]; // how far each door has swung, in radians (0 = shut), as you last saw it
-  broken: boolean[]; // blown off by a breaching charge?
+  broken: boolean[]; // blown off by a breaching charge or a shotgun?
+  flung?: number[]; // doors a shotgun blew off: [door index, angle it fell, floor room, game time] per door
   breaches: Hole[]; // holes blown through walls this round that you have seen, in the order you saw them (outer: by a shaped charge)
   wood?: number[]; // chipped wooden cover still standing: [block id, health, block id, health...]
   smashed?: number[]; // wooden cover broken this round, by block id, in the order it broke

@@ -107,7 +107,7 @@ export function drawNight(ctx: CanvasRenderingContext2D, game: Game, viewer: Pla
   }
   for (const b of game.blasts) {
     const age = game.time - b.time;
-    if (age < 0 || age > 0.6) continue;
+    if (age < 0 || age > 0.6 || b.kind === 'doorblow') continue;
     glow(b.x, b.y, b.kind === 'flash' ? 420 : 300, 1 - age / 0.6);
   }
 

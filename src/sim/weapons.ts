@@ -35,6 +35,9 @@ export interface Weapon {
   /** Optional extras. Leave them out for a normal one-bullet gun. */
   pellets?: number; // shotguns: bullets per shot (each uses one round from the magazine together)
   pelletSpreadDeg?: number; // shotguns: how wide the pellets fan out around the aim
+  /** Shotguns: hits on wooden cover do this many times their damage (tables and crates go in a shell or two),
+   *  and a close blast at a door blows it off its hinges (see DOOR_BLOW in tuning.ts). */
+  woodFactor?: number;
   bothBarrels?: boolean; // double barrel: right click fires every loaded shell at once (instead of steady aim)
   burstCount?: number; // burst guns: one trigger pull fires this many rounds
   burstInterval?: number; // seconds between rounds inside a burst
@@ -118,12 +121,13 @@ export const LMG: Weapon = {
 
 export const SHOTGUN: Weapon = {
   id: 'shotgun', name: 'Pump shotgun', slot: 'primary',
-  blurb: '9 pellets, medium spread. 1 shot kills to mid range. Loads shell by shell.',
+  blurb: '9 pellets, medium spread. 1 shot kills to mid range. Shreds wooden cover, blows doors off up close.',
   assistConeDeg: 12, assistStrength: 0.35,
   damage: 12, maxRange: 850, automatic: false, fireInterval: 0.9, magazineSize: 5, reloadTime: 0.5, equipTime: 0.6,
   baseSpreadDeg: 0.8, maxExtraSpreadDeg: 8, settleTime: 0.5, moveInstability: 0.4, turnInstability: 0.25,
   shotInstability: 0.7, steadySpreadMultiplier: 0.6, recoilKickDeg: 5.0, recoilRecoveryDegPerSec: 8,
   pellets: 9, pelletSpreadDeg: 5, falloffStart: 300, falloffMinMultiplier: 0.5,
+  woodFactor: 5,
   reloadStyle: 'shells',
   reloadStart: 0.4,
   emptyReloadExtra: 0.4,
@@ -131,12 +135,13 @@ export const SHOTGUN: Weapon = {
 
 export const SLUG_SHOTGUN: Weapon = {
   id: 'slug', name: 'Slug shotgun', slot: 'primary',
-  blurb: 'One heavy slug. 1 hit kills up close, 2 at range. Loads shell by shell.',
+  blurb: 'One heavy slug. 1 hit kills up close, 2 at range. Smashes cover, blows doors off up close.',
   assistConeDeg: 4, assistStrength: 0.8,
   damage: 100, maxRange: 1300, automatic: false, fireInterval: 1.0, magazineSize: 5, reloadTime: 0.55, equipTime: 0.6,
   baseSpreadDeg: 0.6, maxExtraSpreadDeg: 12, settleTime: 0.6, moveInstability: 0.6, turnInstability: 0.3,
   shotInstability: 0.8, steadySpreadMultiplier: 0.5, recoilKickDeg: 5.5, recoilRecoveryDegPerSec: 8,
   falloffStart: 350, falloffMinMultiplier: 0.6,
+  woodFactor: 4,
   reloadStyle: 'shells',
   reloadStart: 0.4,
   emptyReloadExtra: 0.4,
@@ -144,12 +149,13 @@ export const SLUG_SHOTGUN: Weapon = {
 
 export const DOUBLE_BARREL: Weapon = {
   id: 'doublebarrel', name: 'Double barrel', slot: 'primary',
-  blurb: 'Tight spread, 2 quick shells. Right click fires both at once. Fast reload.',
+  blurb: 'Tight spread, 2 quick shells. Right click fires both at once. Shreds cover, blows doors off.',
   assistConeDeg: 12, assistStrength: 0.3,
   damage: 12, maxRange: 800, automatic: false, fireInterval: 0.3, magazineSize: 2, reloadTime: 0.35, equipTime: 0.5,
   baseSpreadDeg: 0.8, maxExtraSpreadDeg: 8, settleTime: 0.45, moveInstability: 0.35, turnInstability: 0.2,
   shotInstability: 0.5, steadySpreadMultiplier: 0.7, recoilKickDeg: 5.0, recoilRecoveryDegPerSec: 10,
   pellets: 9, pelletSpreadDeg: 3.5, falloffStart: 300, falloffMinMultiplier: 0.4,
+  woodFactor: 5,
   reloadStyle: 'shells',
   reloadStart: 0.5,
   bothBarrels: true,
@@ -157,12 +163,13 @@ export const DOUBLE_BARREL: Weapon = {
 
 export const SPAS12: Weapon = {
   id: 'spas12', name: 'SPAS-12', slot: 'primary',
-  blurb: 'Semi-auto, wide spread. 2 quick shots kill. 7 shells, loads shell by shell.',
+  blurb: 'Semi-auto, wide spread. 2 quick shots kill. 7 shells. Shreds cover, blows doors off.',
   assistConeDeg: 11, assistStrength: 0.35,
   damage: 12, maxRange: 750, automatic: false, fireInterval: 0.4, magazineSize: 7, reloadTime: 0.45, equipTime: 0.75,
   baseSpreadDeg: 1.0, maxExtraSpreadDeg: 9, settleTime: 0.5, moveInstability: 0.45, turnInstability: 0.25,
   shotInstability: 0.5, steadySpreadMultiplier: 0.6, recoilKickDeg: 3.5, recoilRecoveryDegPerSec: 9,
   pellets: 8, pelletSpreadDeg: 6.5, falloffStart: 250, falloffMinMultiplier: 0.45, moveSpeedMultiplier: 0.95,
+  woodFactor: 5,
   reloadStyle: 'shells',
   reloadStart: 0.45,
   emptyReloadExtra: 0.4,

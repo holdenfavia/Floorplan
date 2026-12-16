@@ -93,7 +93,7 @@ function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
     const a = shownDoorAngle(d, dt, i, now);
     const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
     const ply = plywood.some((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h);
-    drawDoorArt(ctx, a === d.angle ? d : { ...d, angle: a, open: a !== 0 }, ply);
+    drawDoorArt(ctx, a === d.angle ? d : { ...d, angle: a, open: a !== 0 }, ply, game.time);
   }
   drawObjectiveFloor(ctx, game);
 }

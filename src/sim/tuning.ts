@@ -29,6 +29,15 @@ export const DOOR = {
   kickBusy: 0.4, // seconds your hands are busy after kicking: no shooting
 };
 
+/** Shotguns blow doors off their hinges: a shell into a door from close enough tears it off and throws
+ *  it into the room. Only guns with Weapon.woodFactor (shotguns) can do it. */
+export const DOOR_BLOW = {
+  range: 200, // how close the shooter must be to the door (players are 28 wide: about 7 body widths)
+  minDamage: 50, // pellet damage from one shell that must land on the door (a full pump shell is 108)
+  room: 160, // how far past the doorway to look for floor for the door to fall flat on
+  flightTime: 0.5, // seconds the door takes to tip over and slap down (drawn by browsers)
+};
+
 /** Melee (V): a quick rifle-butt or pistol-whip strike at whoever is right in front of you. */
 export const MELEE = {
   reach: 30, // how far past your own body it reaches (players are 28 wide)
