@@ -453,6 +453,7 @@ function grassTufts(ctx: Ctx, x: number, y: number, w: number, h: number, seed: 
 }
 
 function drawGround(ctx: Ctx, g: Ground) {
+  if (!rectInPaintArea(g, 10)) return; // off the tile being painted
   const seed = Math.round(g.x * 3 + g.y * 7);
   ctx.save();
   ctx.beginPath();
@@ -492,6 +493,27 @@ function drawGround(ctx: Ctx, g: Ground) {
       ctx.strokeStyle = 'rgba(60,85,35,0.6)';
       ctx.lineWidth = 4;
       ctx.strokeRect(g.x, g.y, g.w, g.h);
+      break;
+    }
+    case 'asphalt': {
+      // A town street: dark tarmac, a pale kerb along each side and a dashed line down the middle.
+      ctx.fillStyle = '#3a3c3e';
+      ctx.fillRect(g.x, g.y, g.w, g.h);
+      blotches(ctx, g.x, g.y, g.w, g.h, Math.max(3, Math.floor((g.w * g.h) / 30000)), 'rgba(0,0,0,0.12)', 60, seed);
+      grain(ctx, g.x, g.y, g.w, g.h, 0.12, seed + 2);
+      const along = g.h > g.w;
+      ctx.strokeStyle = 'rgba(230,225,210,0.5)';
+      ctx.lineWidth = 5;
+      ctx.setLineDash([40, 30]);
+      ctx.beginPath();
+      if (along) { ctx.moveTo(g.x + g.w / 2, g.y); ctx.lineTo(g.x + g.w / 2, g.y + g.h); } else { ctx.moveTo(g.x, g.y + g.h / 2); ctx.lineTo(g.x + g.w, g.y + g.h / 2); }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = '#a9a69e';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      if (along) { ctx.moveTo(g.x + 3, g.y); ctx.lineTo(g.x + 3, g.y + g.h); ctx.moveTo(g.x + g.w - 3, g.y); ctx.lineTo(g.x + g.w - 3, g.y + g.h); } else { ctx.moveTo(g.x, g.y + 3); ctx.lineTo(g.x + g.w, g.y + 3); ctx.moveTo(g.x, g.y + g.h - 3); ctx.lineTo(g.x + g.w, g.y + g.h - 3); }
+      ctx.stroke();
       break;
     }
     case 'concrete': {

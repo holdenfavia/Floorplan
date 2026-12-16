@@ -13,9 +13,10 @@ import {
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
-  BOMB, CHAMBER, DEFAULT_MODE, FFA_TEAM_BASE, GUN_GAME_ORDER, HOSTAGE, MATCH_OVER_DELAY, MODES, MONEY, PRICES, RESPAWN_DELAY, SPAWN_PROTECTION,
+  BOMB, CHAMBER, DEFAULT_MODE, FFA_TEAM_BASE, GUN_GAME_ORDER, HOSTAGE, isRoyale, MATCH_OVER_DELAY, MODES, MONEY, PRICES, RESPAWN_DELAY, SPAWN_PROTECTION,
   type ModeId, type ModeInfo,
 } from './modes';
+import { newZone, outsideZone, stepZone, type Zone } from './royale';
 import type { KillEvent, Snapshot } from './protocol';
 import { allowedLoadout, applyRules, DEFAULT_RULES, friendlyFactor, type CustomRules } from './customrules';
 import type { MissionView } from './missionplan';
@@ -89,6 +90,7 @@ export interface Player {
   inGlass: boolean; // standing in a punched-out window (the broken glass cuts you once each time you climb in)
   bot?: BotKind; // training range enemies and targets; real players leave this out
   filler?: boolean; // a bot the host added to a normal match (custom games): shown on the scoreboard
+  lobbyTeam?: number; // battle royale duos: the lobby team (Blue/Orange) you picked, so friends end up in a squad together
 }
 
 /** Training range: paper targets, guards (stand still), patrollers (walk a route), hunters (come after you). */
@@ -134,10 +136,11 @@ export interface Objective {
   wave: number; // Last Stand
   enemiesLeft: number; // Last Stand
   mission: MissionView | null; // Missions: the objectives, twists and side goals
+  zone: Zone | null; // Battle royale: the police cordon, squads left and where the knocked-out squads placed
 }
 
 function emptyObjective(): Objective {
-  return { attackers: -1, sites: [], bomb: null, hostage: null, extract: null, roundEndsAt: -1, matchOver: false, wave: 0, enemiesLeft: 0, mission: null };
+  return { attackers: -1, sites: [], bomb: null, hostage: null, extract: null, roundEndsAt: -1, matchOver: false, wave: 0, enemiesLeft: 0, mission: null, zone: null };
 }
 
 /** A door in a wall gap. `angle` is how far it has swung on its hinge, in radians: 0 is shut,
@@ -157,6 +160,9 @@ export interface Door extends Rect {
 /** A fresh door, the way the map starts it. Doors that start open stand fully open. */
 export function newDoor(d: DoorDef, blocks: Rect[] = []): Door {
   const door: Door = { ...d, open: false, broken: false, locked: false, angle: 0, target: 0, room: [0, 0] };
+  // Only what's within a door's length can stop it swinging (big maps have hundreds of blocks).
+  const reach = Math.max(d.w, d.h) + 30;
+  blocks = blocks.filter((b) => b.x < d.x + d.w + reach && d.x - reach < b.x + b.w && b.y < d.y + d.h + reach && d.y - reach < b.y + b.h);
   door.room = [swingRoom(door, 1, blocks), swingRoom(door, -1, blocks)];
   resetDoor(door);
   return door;
@@ -529,7 +535,7 @@ export class Game {
 
   /** Adds a player to the given team, or to the team with fewer people. Returns null if that team is full. */
   addPlayer(name: string, maxPerTeam = 2, wantedTeam?: number, loadout: Loadout = DEFAULT_LOADOUT, gear: Gear = DEFAULT_GEAR, roles: RoleGadgets = DEFAULT_ROLE_GADGETS, attach?: [Attach, Attach]): Player | null {
-    if (this.rules.ffa && !this.director) return this.addFfaPlayer(name, loadout, gear, roles, attach);
+    if (this.rules.ffa && !this.director) return this.addFfaPlayer(name, loadout, gear, roles, attach, wantedTeam);
     const counts = [0, 1].map((t) => this.players.filter((p) => p.team === t).length);
     const team = wantedTeam ?? (counts[0] <= counts[1] ? 0 : 1);
     if (counts[team] >= maxPerTeam) return null;
@@ -551,9 +557,10 @@ export class Game {
   }
 
   /** Free-for-all: everyone is on a team of their own. */
-  private addFfaPlayer(name: string, loadout: Loadout, gear: Gear, roles: RoleGadgets, attach?: [Attach, Attach]): Player {
+  private addFfaPlayer(name: string, loadout: Loadout, gear: Gear, roles: RoleGadgets, attach?: [Attach, Attach], lobbyTeam?: number): Player {
     const id = this.nextId++;
-    const p = newPlayer(id, name, FFA_TEAM_BASE + id, loadout, gear);
+    const p = newPlayer(id, name, this.royale ? this.squadTeam(id, true, lobbyTeam) : FFA_TEAM_BASE + id, loadout, gear);
+    p.lobbyTeam = lobbyTeam;
     p.nextRoles = [...roles];
     if (attach) p.nextAttach = attachRecord(loadout, attach);
     p.money = MONEY.start;
@@ -564,9 +571,33 @@ export class Game {
     } else {
       this.spawn(p, 0);
       p.alive = this.roundActive;
+      // Battle royale: there's no dropping in halfway. You watch until the next match.
+      if (this.royale && this.time - this.roundStartedAt > 2) { p.alive = false; p.diedAt = -99; }
       if (others > 0) p.protectedUntil = this.time + SPAWN_PROTECTION;
     }
     return p;
+  }
+
+  /** Battle royale (either size). */
+  get royale(): boolean {
+    return isRoyale(this.mode);
+  }
+
+  /** Battle royale: the squad a new player joins. Solo: one of their own. Duos: a squad with a free spot,
+   *  people before bots, and friends who picked the same lobby team together; else a new squad. */
+  squadTeam(id: number, human: boolean, lobbyTeam?: number): number {
+    const size = this.rules.squad ?? 1;
+    if (size <= 1) return FFA_TEAM_BASE + id;
+    const squads = new Map<number, Player[]>();
+    for (const p of this.players) {
+      if (p.id === id || p.team < FFA_TEAM_BASE) continue;
+      squads.set(p.team, [...(squads.get(p.team) ?? []), p]);
+    }
+    const open = [...squads].filter(([, list]) => list.length < size);
+    const score = ([, list]: [number, Player[]]) => (human && list.every((q) => !q.filler) ? 2 : 0)
+      + (human && lobbyTeam !== undefined && list.some((q) => q.lobbyTeam === lobbyTeam) ? 1 : 0) + list.length * 0.1;
+    open.sort((a, b) => score(b) - score(a));
+    return open.length ? open[0][0] : FFA_TEAM_BASE + id;
   }
 
   private roundStartedAt = 0;
@@ -600,6 +631,7 @@ export class Game {
       const attackerYard = this.map.spawns[o.attackers % this.map.spawns.length];
       return { x: s.x, y: s.y, angle: Math.atan2(attackerYard.y - s.y, attackerYard.x - s.x) };
     }
+    if (this.royale && !this.director) return this.royaleSpawnPoint(p);
     if (this.rules.ffa && !this.director) return this.ffaSpawnPoint(p);
     const s = this.map.spawns[p.team % this.map.spawns.length];
     // Teammates line up 50 apart (0, +50, -50, +100, -100), a second line a step ahead of the first.
@@ -622,6 +654,35 @@ export class Game {
       if (r > bestRoom) { best = s; bestRoom = r; }
     }
     return { x: best.x, y: best.y, angle: Math.atan2(this.map.height / 2 - best.y, this.map.width / 2 - best.x) };
+  }
+
+  /** Battle royale: where each squad starts this match, by team. */
+  private squadStarts = new Map<number, { x: number; y: number; angle: number }>();
+
+  /** Battle royale: squads start at the town's yard spawns, as far from the other squads as they can be.
+   *  Squadmates start side by side. */
+  private royaleSpawnPoint(p: Player): { x: number; y: number; angle: number } {
+    let s = this.squadStarts.get(p.team);
+    if (!s) {
+      const taken = [...this.squadStarts.values()];
+      const spots = this.map.spawns.length ? this.map.spawns : [{ x: this.map.width / 2, y: this.map.height / 2, angle: 0 }];
+      let bestRoom = -1;
+      for (const c of spots) {
+        const room = (taken.length ? Math.min(...taken.map((t) => Math.hypot(t.x - c.x, t.y - c.y))) : 1e6) + Math.random() * 60;
+        if (room > bestRoom) { bestRoom = room; s = c; }
+      }
+      s = { x: s!.x, y: s!.y, angle: s!.angle };
+      this.squadStarts.set(p.team, s);
+      return s;
+    }
+    // A squadmate is already here: stand beside them (on a free spot).
+    const mates = this.players.filter((o) => o !== p && o.team === p.team).length;
+    const side = s.angle + Math.PI / 2;
+    for (const d of [45, -45, 90, -90, 0]) {
+      const x = s.x + Math.cos(side) * d * Math.max(1, mates), y = s.y + Math.sin(side) * d * Math.max(1, mates);
+      if (!this.moveBlockers().some((b) => pushCircleOutOfRect({ x, y }, PLAYER.radius + 2, b))) return { x, y, angle: s.angle };
+    }
+    return s;
   }
 
   /** Puts a player at their start with a fresh body and the guns and gear this mode gives them. */
@@ -755,6 +816,7 @@ export class Game {
     this.roundActive = true;
     this.roundStartedAt = this.time;
     this.restartAt = -1;
+    if (this.objective.zone) this.checkRoyaleOver(); // squads and players left, for the HUD
     const o = this.objective;
     o.roundEndsAt = this.rules.roundTime > 0 ? this.time + this.rules.roundTime : -1;
     const side = o.attackers >= 0 ? `  ·  ${TEAM_NAMES[o.attackers]} attacks` : '';
@@ -1680,6 +1742,7 @@ export class Game {
 
   private checkRoundOver(): void {
     if (this.director) return; // training has no rounds
+    if (this.royale) { this.checkRoyaleOver(); return; }
     if (!this.roundActive || !this.rules.rounds || this.teamsPresent() < 2) return;
     const standing = this.teamsStanding();
     const o = this.objective;
@@ -1695,6 +1758,30 @@ export class Game {
     } else {
       this.endRound(-1, 'Draw');
     }
+  }
+
+  /** Battle royale: a squad with nobody left alive is out, and places behind every squad still standing.
+   *  The last squad standing wins the match. */
+  private checkRoyaleOver(): void {
+    const z = this.objective.zone;
+    if (!this.roundActive || !z) return;
+    const squads = new Set(this.players.map((p) => p.team));
+    const standing = new Set(this.players.filter((p) => p.alive).map((p) => p.team));
+    const placed = new Set(z.places.filter((_, i) => i % 2 === 0));
+    for (const team of squads) {
+      if (standing.has(team) || placed.has(team)) continue;
+      z.places.push(team, Math.max(1, standing.size + 1));
+    }
+    z.squads = standing.size;
+    z.squadsTotal = Math.max(z.squadsTotal, squads.size);
+    z.alive = this.players.filter((p) => p.alive).length;
+    if (squads.size < 2 || standing.size > 1) return; // alone in the town (nobody to beat yet), or still a fight on
+    if (standing.size === 0) { this.endMatch(-1, 'Nobody made it out'); return; }
+    const winner = [...standing][0];
+    z.places.push(winner, 1);
+    for (const p of this.players) if (p.team === winner) p.wins++;
+    const names = this.players.filter((p) => p.team === winner).map((p) => p.name);
+    this.endMatch(winner, `${names.join(' & ')} ${names.length > 1 ? 'win' : 'wins'} the battle royale!`);
   }
 
   /** Scores the round (winner -1 = draw), pays out money, and queues the next round or the match end. */
@@ -1844,6 +1931,11 @@ export class Game {
     this.objective = o;
     this.defenderSpots = [];
     this.hostageTrail = [];
+    this.squadStarts.clear();
+    if (this.royale) {
+      o.zone = newZone(this.map, this.time, (x, y) => this.standable(x, y));
+      this.zoneTickAt = this.time + 1;
+    }
     if (o.attackers < 0) return;
     const rooms = objectiveRooms(this.map);
     // Custom maps may have no rooms drawn: then any building counts, or failing that the whole map.
@@ -1879,6 +1971,27 @@ export class Game {
     this.defenderSpots = this.freeSpots(defendRoom, Math.max(2, Math.ceil(this.players.length / 2)), PLAYER.radius);
   }
 
+  /** Can a player stand at (x, y) without being inside anything? */
+  standable(x: number, y: number): boolean {
+    return x > 0 && y > 0 && x < this.map.width && y < this.map.height
+      && !this.moveBlockers().some((b) => pushCircleOutOfRect({ x, y }, PLAYER.radius + 4, b));
+  }
+
+  /** Battle royale: the next whole second the cordon hurts people outside it. */
+  private zoneTickAt = 0;
+
+  /** Battle royale: the cordon closes in, and hurts everyone outside it once a second. */
+  private stepZone(): void {
+    const z = this.objective.zone;
+    if (!z) return;
+    stepZone(z, this.map, this.time, (x, y) => this.standable(x, y));
+    if (this.time < this.zoneTickAt) return;
+    this.zoneTickAt += 1;
+    for (const p of this.players) {
+      if (p.alive && outsideZone(z, p.x, p.y)) this.damage(p, z.dps, null, 'cordon');
+    }
+  }
+
   /** Random places inside `area` where a circle of radius r fits without touching anything. */
   private freeSpots(area: Rect, count: number, r: number): { x: number; y: number }[] {
     const blockers = this.moveBlockers();
@@ -1907,6 +2020,7 @@ export class Game {
       p.protectedUntil = this.time + SPAWN_PROTECTION;
     }
     if (!this.roundActive) return;
+    if (this.royale) this.stepZone();
     // The bomb. (Missions run their own bomb.)
     if (this.mode === 'bomb' && o.bomb && this.time >= o.bomb.explodeAt) {
       const b = o.bomb;
@@ -2404,7 +2518,7 @@ export class Game {
   /** EMP, set off by `team`: across the whole map, every enemy grenade, gadget and charge goes dead for a while,
    *  and enemy flashlights go out. (Free-for-all: everyone else's.) */
   private emp(team: number, by?: number): void {
-    const hit = (o: { team: number; owner?: number; id?: number }) => (this.rules.ffa ? (o.owner ?? o.id) !== by : o.team !== team);
+    const hit = (o: { team: number; owner?: number; id?: number }) => (this.rules.ffa && !this.royale ? (o.owner ?? o.id) !== by : o.team !== team);
     for (const g of this.thrown) {
       if (hit(g) && g.kind !== 'smoke' && g.kind !== 'gas' && g.kind !== 'molotov') g.jam = EMP.jam;
     }

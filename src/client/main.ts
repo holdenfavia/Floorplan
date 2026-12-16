@@ -15,7 +15,8 @@ import { GHOST, GHOST_SEES_ALL, GHOST_SPEED } from '../sim/spectate';
 import { drawKillFeed } from './modehud';
 import { drawBlackout, drawKillcam } from './killcamhud';
 import { blackoutFor, type KillcamFrame } from '../sim/killcam';
-import { MODE_LIST, MODES } from '../sim/modes';
+import { hasMates, isRoyale, MODE_LIST, MODES, ROYALE } from '../sim/modes';
+import { drawBigMap, drawMiniMap, drawPlacement, drawSafeArrow } from './royalehud';
 import { dailyMissions, dayKey, TIERS } from '../sim/missionplan';
 import { buildMissionBoard, missionCard, saveStars, starsFor } from './missionboard';
 import { ENV_LIST, ENVS, SIZE_LIST, SIZES } from '../sim/environments';
@@ -353,7 +354,7 @@ audio.world = {
     if (room) return room.type === 'kitchen' || room.type === 'bathroom' ? 'tile' : room.type === 'concrete' ? 'concrete' : 'wood';
     if (inside(x, y)) return 'wood';
     const ground = [...(game.map.ground ?? [])].reverse().find((g) => pointInRect(x, y, g)); // painted in order: the last one is on top
-    if (ground) return ground.kind === 'grass' || ground.kind === 'mown' ? 'grass' : ground.kind === 'concrete' ? 'concrete' : 'gravel';
+    if (ground) return ground.kind === 'grass' || ground.kind === 'mown' ? 'grass' : ground.kind === 'concrete' || ground.kind === 'asphalt' ? 'concrete' : 'gravel';
     return game.map.outdoor === 'grass' ? 'grass' : 'concrete';
   },
 };
@@ -595,7 +596,7 @@ function wire(c: Connection): void {
   c.onChat = (line) => { if (conn === c) chat.add(line); };
   c.onMark = (m) => { if (conn !== c) return; marks.add(m); audio.ping(m.kind === 'enemy'); };
   c.onLobby = (lobby) => {
-    chat.ffa = !!MODES[lobby.mode].ffa;
+    chat.ffa = !hasMates(MODES[lobby.mode]);
     if (!c.inMatch) { show('lobby'); chat.showInLobby(lobbyScreen.querySelector('.lr-side')!); }
     menuStatus.textContent = '';
     lobbyCode.textContent = lobby.code;
@@ -609,6 +610,9 @@ function wire(c: Connection): void {
     showMapThumbs(lobby);
     const iAmHost = lobby.host === lobby.you;
     showMissionPick(lobby, iAmHost);
+    const royale = isRoyale(lobby.mode);
+    if (royale) { $('map-pick').hidden = true; $('map-options').hidden = true; } // battle royale: always a new random town, by day
+    $('sizes').style.display = royale ? 'none' : ''; // (.segmented sets display, so hidden alone doesn't hide it)
     const me = lobby.members.find((m) => m.id === lobby.you);
     const mode = MODES[lobby.mode];
     for (const b of modeButtons.querySelectorAll('button')) {
@@ -659,13 +663,14 @@ function wire(c: Connection): void {
       b.setAttribute('aria-pressed', String(on));
       b.disabled = !iAmHost;
     }
-    sizeBlurb.textContent = (lobby.unlimited ? 'Anyone with the code can join.' : 'Up to 4 players.') + (iAmHost ? '' : '  (the host picks)');
+    sizeBlurb.textContent = royale ? `Up to ${ROYALE.players} players. Bots fill the empty spots.`
+      : (lobby.unlimited ? 'Anyone with the code can join.' : 'Up to 4 players.') + (iAmHost ? '' : '  (the host picks)');
     // Co-op and free-for-all show one list of everyone; team modes show Blue and Orange.
     const oneList = !!mode.coop || !!mode.ffa;
     $('team-1').parentElement!.hidden = oneList;
     $('team-1').parentElement!.parentElement!.style.gridTemplateColumns = oneList ? '1fr' : '';
-    $('team-0').parentElement!.querySelector('h3')!.textContent = mode.coop ? 'Your squad' : mode.ffa ? 'Players (free-for-all)' : 'Blue';
-    const perTeam = lobby.unlimited ? 0 : 2; // 0 = no open slots shown
+    $('team-0').parentElement!.querySelector('h3')!.textContent = mode.coop ? 'Your squad' : royale ? 'Players' : mode.ffa ? 'Players (free-for-all)' : 'Blue';
+    const perTeam = lobby.unlimited || royale ? 0 : 2; // 0 = no open slots shown
     for (const team of [0, 1]) {
       const list = teamLists[team];
       list.replaceChildren();
@@ -681,6 +686,17 @@ function wire(c: Connection): void {
         list.append(li);
       }
       // Custom rules: the bots that will join (each goes to the smaller team), shown in place of open slots.
+      if (royale) {
+        // Battle royale: one line for all the bots that fill the match.
+        const fill = Math.max(0, ROYALE.players - lobby.members.length);
+        if (team === 0 && fill) {
+          const li = document.createElement('li');
+          li.className = 'bot';
+          li.textContent = `+ ${fill} bot${fill === 1 ? '' : 's'} (${lobby.rules?.botLevel ?? 'normal'})`;
+          list.append(li);
+        }
+        continue;
+      }
       const bots = mode.coop ? 0 : (lobby.rules?.bots ?? 0);
       const sizes = [0, 1].map((t) => lobby.members.filter((m) => m.team === t).length);
       let botsHere = 0;
@@ -1046,7 +1062,7 @@ function frame(now: number): void {
     audio.predicted(game.predictedSounds, conn.myId);
     audio.events(latestSnap.sounds ?? [], conn.myId, latestSnap.time);
     {
-      const ffa = !!MODES[game.mode].ffa;
+      const ffa = !hasMates(MODES[game.mode]);
       const mates = new Set(ffa ? [conn.myId] : latestSnap.roster.filter((r) => r.team === me!.team).map((r) => r.id));
       soundViz.ingest(latestSnap.sounds ?? [], ears, (src) => mates.has(src), (x, y) => !game.clearLine(ears.x, ears.y, x, y, false));
     }
@@ -1124,6 +1140,21 @@ function frame(now: number): void {
     // Holding Tab (or the gamepad's Back/View button, or the touch SCORE button) shows the full scoreboard.
     const pad = raw.gamepad();
     const boardOpen = !training && !menuOpen && (raw.down(binds.scoreboard) || !!pad?.buttons[8]?.pressed || (touchOn && touch.scoreOpen));
+    // Battle royale: the town map (small in the corner, big while you hold M), the way back inside the
+    // cordon, and where your squad placed.
+    const zone = game.objective.zone;
+    const mapOpen = !!zone && !menuOpen && !chat.isTyping && raw.down(binds.map);
+    if (zone) {
+      const squad = [me, ...game.players.filter((p) => p.team === me!.team && p.id !== me!.id)]
+        .filter((p) => p.alive).map((p) => ({ x: p.x, y: p.y, aim: p.aim, you: p.id === conn!.myId }));
+      if (!kc && !boardOpen && !mapOpen) {
+        drawMiniMap(ctx, game, squad, 14, touchOn ? touch.topBarBottom + 10 : settings.showHint ? 38 : 14);
+        const at = worldToScreen(view, me.x, me.y);
+        drawSafeArrow(ctx, game, me, at.x, at.y, view.w, view.h, view.scale);
+        if (!me.alive) drawPlacement(ctx, game, me.team, me.kills, view.w, view.h);
+      }
+      if (mapOpen) drawBigMap(ctx, game, squad, view.w, view.h);
+    }
     if (boardOpen) drawScoreboard(ctx, game, latestSnap.roster, conn.myId, view.w, view.h);
     else if (!training && settings.showScoreboard && !killer) {
       // With touch controls the top-right corner holds FIRE and SWAP, so the list sits below them.
@@ -1178,7 +1209,7 @@ function pointedAt(me: Player): { x: number; y: number } {
 
 /** A plain ping: lands on an enemy you can see, else a door, else the floor. */
 function sendPing(me: Player, at: { x: number; y: number }): void {
-  const ffa = !!MODES[game.mode].ffa;
+  const ffa = !hasMates(MODES[game.mode]);
   const enemies = game.players.filter((p) => p.alive && p.id !== me.id && (ffa || p.team !== me.team));
   const t = pickTarget(at, enemies, game.doors.filter((d) => !d.broken));
   conn?.send({ t: 'mark', x: Math.round(t.x), y: Math.round(t.y), kind: t.kind });

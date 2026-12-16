@@ -4,7 +4,7 @@
 
 export type Action =
   | 'up' | 'down' | 'left' | 'right' | 'crouch'
-  | 'light' | 'fire' | 'steady' | 'reload' | 'swap' | 'melee' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'scoreboard' | 'fullscreen' | 'chat' | 'teamchat' | 'ping' | 'callout';
+  | 'light' | 'fire' | 'steady' | 'reload' | 'swap' | 'melee' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'scoreboard' | 'fullscreen' | 'chat' | 'teamchat' | 'ping' | 'callout' | 'map';
 
 export interface ActionInfo { id: Action; name: string; group: 'Move' | 'Shoot' | 'Use' }
 
@@ -30,13 +30,14 @@ export const ACTIONS: ActionInfo[] = [
   { id: 'teamchat', name: 'Chat to your team', group: 'Use' },
   { id: 'ping', name: 'Ping (mark a spot, door or enemy for your team)', group: 'Use' },
   { id: 'callout', name: 'Quick callouts (hold, point, let go)', group: 'Use' },
+  { id: 'map', name: 'Town map, battle royale (hold)', group: 'Use' },
 ];
 
 export const DEFAULT_BINDS: Record<Action, string> = {
   up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', crouch: 'KeyC',
   fire: 'Space', steady: 'Mouse2', reload: 'KeyR', swap: 'KeyQ', melee: 'KeyV',
   interact: 'KeyE', light: 'KeyL', grenade: 'KeyG', gadget: 'KeyF', gadget2: 'KeyT', scoreboard: 'Tab',
-  fullscreen: 'Equal', chat: 'Period', teamchat: 'Comma', ping: 'KeyZ', callout: 'KeyX',
+  fullscreen: 'Equal', chat: 'Period', teamchat: 'Comma', ping: 'KeyZ', callout: 'KeyX', map: 'KeyM',
 };
 
 /** Keys you can't bind: Escape always opens the menu, and so does ` / ~ (iPad keyboards often have no Esc). */

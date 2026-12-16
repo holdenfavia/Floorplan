@@ -117,7 +117,8 @@ export function drawScoreboard(ctx: Ctx, game: Game, roster: RosterEntry[], you:
       const dim = r.alive ? 1 : 0.45;
       ctx.textAlign = 'left';
       ctx.font = `${me ? 700 : 500} 15px ${FONT}`;
-      ctx.fillStyle = m.ffa ? (me ? TEAM_COLORS[0] : `rgba(255,255,255,${dim})`) : `rgba(255,255,255,${dim})`;
+      const mate = !!m.squad && m.squad > 1 && r.team === roster.find((e) => e.id === you)?.team; // battle royale duos: your squad in Blue too
+      ctx.fillStyle = m.ffa ? (me || mate ? TEAM_COLORS[0] : `rgba(255,255,255,${dim})`) : `rgba(255,255,255,${dim})`;
       ctx.globalAlpha = me || r.alive ? 1 : 0.6;
       const nameMax = colX(0) - COL / 2 - (x + PAD + 2) - 8;
       let name = r.name + (me ? '  (you)' : '');
