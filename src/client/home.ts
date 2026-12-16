@@ -108,7 +108,7 @@ export function buildKeybinds(root: HTMLElement): void {
 export function buildSettings(root: HTMLElement, onChange: () => void = () => {}): void {
   const refresh: (() => void)[] = [];
 
-  function toggle(key: 'showHint' | 'showScoreboard' | 'confirmLeave' | 'touchControls', label: string, help: string): HTMLElement {
+  function toggle(key: 'showHint' | 'showScoreboard' | 'confirmLeave' | 'touchControls' | 'soundOnScreen', label: string, help: string): HTMLElement {
     const row = el('label', 'setting');
     const box = el('input');
     box.type = 'checkbox';
@@ -202,7 +202,8 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
         'Aim assist', 'Your aim locks onto enemies you can see near your crosshair. Each gun locks differently.'),
       slider('Movement cushion', 'How quickly you speed up and stop. Snappy: instant starts and stops, so your aim settles sooner. Fluid: smooth and gliding. Works mid-match.'),
       toggle('confirmLeave', 'Ask before leaving a match', 'Leave match in the Esc menu asks you to click twice.')),
-    section('audio', 'Audio', 'Master, game sounds and menu volume',
+    section('audio', 'Audio', 'Volume, sound on screen',
+      toggle('soundOnScreen', 'Show sounds on screen', 'A ring around you glows toward sounds you can hear: red for gunfire, white for footsteps and doors, amber for reloads. Dashed means behind a wall. For playing without sound or headphones.'),
       slider('Master volume', 'Everything at once.', 'masterVolume', ['Off', 'Full']),
       slider('Game sounds', 'Guns, footsteps, doors, grenades.', 'effectsVolume', ['Off', 'Full']),
       slider('Menu sounds', 'Clicks in the menus.', 'uiVolume', ['Off', 'Full'])),
