@@ -54,7 +54,7 @@ export const NAMES: Record<BotKind, string> = { target: '', guard: 'Guard', patr
 export interface Point { x: number; y: number }
 
 /** What one bot is thinking. */
-interface Brain {
+export interface Brain {
   kind: BotKind;
   group: string; // which set of bots it belongs to (training: range/armory/house)
   seek?: boolean; // Last Stand: always heads for the nearest player
@@ -78,6 +78,7 @@ interface Brain {
   lastPos: Point;
   doorWait: number;
   diedAt: number;
+  tool?: string; // training range tools: the behavior you picked when you spawned it
   careful: boolean; // uses cover in a fight
   cover: Point | null; // the spot it's heading for / holding in a fight
   coverMode: 'peek' | 'hide' | null; // peek: shoot from the edge of cover. hide: fully out of sight

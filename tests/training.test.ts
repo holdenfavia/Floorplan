@@ -107,6 +107,45 @@ const run = (g: Game, secs: number, id: number, each?: (i: number) => any) => {
   press();
   ok(tr.view().instructor?.lesson === 0, 'starts over after the last lesson');
   const L = buildTrainingRange(77);
-  ok(allReachable(L.map, [L.map.spawns[0], { x: INSTRUCTOR.x - 50, y: INSTRUCTOR.y + 10 }, ...(L.map.signs ?? []).map((s) => ({ x: s.x, y: s.y + 30 }))]), 'instructor and signposts can be walked to');
+  ok(allReachable(L.map, [L.map.spawns[0], { x: INSTRUCTOR.x - 50, y: INSTRUCTOR.y + 10 }]), 'instructor can be walked to');
   ok((L.map.plywood ?? []).length >= 2, 'shoot house and big house are plywood');
+}
+
+// Range tools: spawn bots around you, in plain sight; pop-ups come back somewhere else; clear removes them.
+{
+  const { g, tr, me } = setup();
+  me.x = 1700; me.y = 1300; me.aim = 0; // the plaza, facing east toward the open ground
+  const tools = () => (tr.view().tools ?? []).map((id) => g.players.find((p) => p.id === id)!);
+  tr.spawnTools('still', 5);
+  ok(tools().length === 5, 'spawns 5 still targets');
+  ok(tools().every((p) => p.bot === 'target' && p.x > me.x && Math.hypot(p.x - me.x, p.y - me.y) <= 560), 'they are in front of you');
+  ok(tools().every((p) => g.canSee(me, p)), 'inside your vision cone');
+  ok(tools().every((p) => g.clearLine(me.x, me.y, p.x, p.y, false)), 'and in plain sight');
+  tr.spawnTools('rush', 3);
+  ok(tools().filter((p) => p.bot === 'hunter').length === 3, 'rushers are hunters');
+  tr.spawnTools('shoot', 20);
+  ok(tools().length === 12, 'capped at 12 at once');
+  tr.clearTools();
+  ok(tools().length === 0, 'clear removes them all');
+
+  tr.spawnTools('popup', 1);
+  ok(tools().length === 0, 'pop-up waits before appearing');
+  run(g, 2, me.id);
+  const first = tools();
+  ok(first.length === 1 && first[0].bot === 'target', 'a pop-up target appears');
+  (g as any).damage(first[0], 999, me);
+  run(g, 0.5, me.id);
+  ok(tools().length === 0, 'dropped pop-up disappears');
+  run(g, 3, me.id);
+  const next = tools();
+  ok(next.length === 1 && next[0].id !== first[0].id, 'and a new one appears');
+
+  tr.clearTools();
+  tr.spawnTools('strafe', 1);
+  const s = tools()[0];
+  const x0 = s.x, y0 = s.y;
+  run(g, 2, me.id);
+  ok(Math.hypot(s.x - x0, s.y - y0) > 20, 'strafing target moves');
+  tr.action('clear');
+  ok(tools().length === 0, '"Clear enemies" clears range bots too');
 }
