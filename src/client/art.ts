@@ -1411,87 +1411,67 @@ function drawCounter(ctx: Ctx, b: Block, seed: number) {
 // ---------------------------------------------------------------- doors
 
 /** A door a shotgun blew off its hinges. It tips over away from the shooter (seen from above: the thin top
- *  edge grows into the whole face of the door as it falls) and slaps flat on the floor, where it stays, the
- *  shot pattern punched through it near the lock. Just art: you walk over it. */
+ *  edge grows into the door's face as it falls) and lands flat just past the doorway, the same way a
+ *  kicked-in door looks, but thrown farther and spun, with the shot pattern punched through it by the handle. Just art: you walk over it. */
 export function drawFlungDoor(ctx: Ctx, d: Door, plywood: boolean, now: number): void {
   const f = d.flung!;
   const vertical = d.h >= d.w;
   const len = vertical ? d.h : d.w, thick = vertical ? d.w : d.h;
-  const r = rng(Math.round(d.x * 13 + d.y * 7 + 5));
-  const w2 = (len - 4) / 2; // half the door's width (across the way it fell)
-  const base = thick / 2 + 1;
-  const room = Math.max(len, f.room - base - 4);
-  const height = Math.min(len * 1.35, room); // how long the door is when it lies flat
-  const slide = Math.min(10, room - height);
+  const r = rng(Math.round(d.x * 13 + d.y * 29));
+  const w = len - 6, depth = 30; // same size as a kicked-in door lying on the floor
   const t = Math.max(0, Math.min(1, (now - f.at) / DOOR_BLOW.flightTime));
   const fall = t * t; // speeds up as it topples, like anything falling
   const tip = fall * Math.PI / 2;
-  const face = height * Math.sin(tip), edge = 6 * Math.cos(tip);
-  const x0 = base + slide * fall;
-  const twist = (r() - 0.5) * 0.3 * fall;
+  const face = depth * Math.sin(tip), edge = 6 * Math.cos(tip);
+  // Unlike a kick (which drops it straight down past the doorway), the blast throws it: out the way the
+  // shot leaned, sliding farther into the room and spinning round as it comes down.
+  const base = thick / 2 + 2;
+  const slide = Math.max(0, Math.min(24, f.room - base - depth - 10)) * (1 - (1 - t) * (1 - t));
+  const twist = (0.25 + r() * 0.25) * (r() < 0.5 ? 1 : -1) * (1 - (1 - t) * (1 - t));
   // Lands with a small bounce.
   const bounce = t >= 1 ? Math.max(0, Math.sin(Math.min(1, (now - f.at - DOOR_BLOW.flightTime) / 0.18) * Math.PI)) * 2.5 : 0;
 
   ctx.save();
   ctx.translate(d.x + d.w / 2, d.y + d.h / 2);
   ctx.rotate(f.a);
-  ctx.translate(x0, 0);
-  ctx.rotate(twist);
+  ctx.translate(base + slide, 0);
+  ctx.translate(depth / 2, 0); ctx.rotate(twist); ctx.translate(-depth / 2, 0); // spin about its middle
   // Shadow: long while the door is up, tucked underneath once it's down.
   const lift = (1 - fall) * 10 + bounce;
-  ctx.fillStyle = `rgba(0,0,0,${0.22 + 0.15 * fall})`;
-  ctx.fillRect(2 + lift * 0.6, -w2 + 2 + lift * 0.4, face + edge + lift * 0.8, w2 * 2);
-
-  const wood = plywood ? '#b88f58' : '#7c5431';
-  const dark = plywood ? '#8d6a3d' : '#5a3b21';
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(3 + lift * 0.6, -w / 2 + 2 + lift * 0.4, face + edge + lift * 0.6, w);
   // The face of the door (the side that faced the shooter, now looking up).
   if (face > 0.5) {
-    ctx.fillStyle = wood;
-    ctx.fillRect(0, -w2, face, w2 * 2);
-    // Light catches it more as it comes down flat.
-    ctx.fillStyle = `rgba(0,0,0,${0.35 * (1 - fall)})`;
-    ctx.fillRect(0, -w2, face, w2 * 2);
+    ctx.fillStyle = plywood ? '#b88f58' : '#7c5431';
+    ctx.fillRect(0, -w / 2, face, w);
+    ctx.fillStyle = `rgba(0,0,0,${0.35 * (1 - fall)})`; // darker while it's still tipping
+    ctx.fillRect(0, -w / 2, face, w);
     if (face > 12) {
-      // Six recessed panels, squashed while it's still tipping.
-      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
-      ctx.lineWidth = 1.2;
-      const rows = [[0.06, 0.24], [0.3, 0.6], [0.66, 0.94]];
-      for (const [u0, u1] of rows) {
-        for (const side of [-1, 1]) {
-          const y = side < 0 ? -w2 + 3 : 2;
-          ctx.strokeRect(face * u0, y, face * (u1 - u0), w2 - 5);
-        }
-      }
-      ctx.fillStyle = 'rgba(255,230,190,0.12)';
-      ctx.fillRect(0, -w2, face, 1.5);
-      // The shot that did it: pellet holes torn through by the lock, and the knob hanging off.
-      const hx = face * 0.47, hy = w2 - 8;
-      ctx.fillStyle = 'rgba(30,20,12,0.55)';
-      ctx.beginPath(); ctx.ellipse(hx, hy, 7 * Math.sin(tip) + 1, 7, 0, 0, Math.PI * 2); ctx.fill();
+      const k = face / depth;
+      // Two raised panels and the handle, like a kicked-in door.
+      ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(5 * k, -w / 2 + 5, face - 10 * k, w / 2 - 8);
+      ctx.strokeRect(5 * k, 3, face - 10 * k, w / 2 - 8);
+      ctx.fillStyle = 'rgba(255,230,190,0.15)';
+      ctx.fillRect(0, -w / 2, 1.2, w);
+      // The shot that did it: pellet holes torn through by the handle.
+      const hy = w / 2 - 9, hx = face / 2;
+      ctx.fillStyle = 'rgba(30,20,12,0.5)';
+      ctx.beginPath(); ctx.ellipse(hx, hy - 2, 6 * k + 1, 7, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#140d08';
-      for (let i = 0; i < 9; i++) {
-        const px = hx + (r() - 0.5) * 16 * Math.sin(tip), py = hy + (r() - 0.5) * 14;
-        ctx.beginPath(); ctx.arc(px, Math.min(w2 - 1.5, py), 1.3, 0, Math.PI * 2); ctx.fill();
+      for (let i = 0; i < 8; i++) {
+        ctx.beginPath(); ctx.arc(hx + (r() - 0.5) * 14 * k, hy - 2 + (r() - 0.5) * 12, 1.2, 0, Math.PI * 2); ctx.fill();
       }
       ctx.fillStyle = '#c9c3b5';
-      ctx.beginPath(); ctx.arc(hx + 9 * Math.sin(tip), hy - 3, 2.2, 0, Math.PI * 2); ctx.fill();
-      // Torn hinge side: splintered bites out of the edge.
-      ctx.fillStyle = 'rgba(20,14,10,0.9)';
-      for (const u of [0.12, 0.5, 0.86]) {
-        ctx.beginPath();
-        ctx.moveTo(face * u - 5, -w2); ctx.lineTo(face * u - 1, -w2 + 4); ctx.lineTo(face * u + 2, -w2 + 2); ctx.lineTo(face * u + 5, -w2);
-        ctx.closePath(); ctx.fill();
-      }
+      ctx.beginPath(); ctx.arc(hx + 3, hy + 1, 2.4, 0, Math.PI * 2); ctx.fill(); // handle, hanging loose
     }
   }
   // The top edge of the door, still showing while it's up.
   if (edge > 0.3) {
-    ctx.fillStyle = dark;
-    ctx.fillRect(face, -w2, edge, w2 * 2);
+    ctx.fillStyle = plywood ? '#8d6a3d' : '#5a3b21';
+    ctx.fillRect(face, -w / 2, edge, w);
   }
-  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(0, -w2, face + edge, w2 * 2);
   ctx.restore();
 }
 
