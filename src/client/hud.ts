@@ -229,6 +229,17 @@ export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: numb
     ctx.rect(8, 6, 6, 11);
     ctx.fill();
     ctx.beginPath(); ctx.moveTo(14, 6); ctx.quadraticCurveTo(17, 1, 21, 2); ctx.stroke(); // wire
+  } else if (id === 'plasma') {
+    // A cutting torch: handle, body and nozzle, with a short flame at the tip.
+    ctx.translate(11, 10); ctx.rotate(-Math.PI / 6); ctx.translate(-11, -10);
+    ctx.rect(1, 8, 7, 5); // handle
+    ctx.rect(8, 7, 7, 7); // body
+    ctx.rect(15, 9, 4, 3); // nozzle
+    ctx.fill();
+    ctx.fillStyle = cut;
+    ctx.fillRect(10, 9, 3, 1.2);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(19, 9); ctx.lineTo(23, 10.5); ctx.lineTo(19, 12); ctx.closePath(); ctx.fill(); // flame
   } else if (id === 'punch') {
     // A fist through cracked glass.
     ctx.rect(1, 1, 20, 18);

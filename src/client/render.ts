@@ -6,7 +6,7 @@ import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawGunSmokePuffs, drawGroundKnives, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage, visibleWorld } from './art';
 import { drawBeams, drawNight } from './nightart';
 import { drawInstructor, drawLessonPanel } from './instructor';
-import { drawBlasts, drawBlindness, drawDaze, drawFire, drawJammedNotice, drawPings, drawSmoke, drawThrownItems } from './gearart';
+import { drawBlasts, drawBlindness, drawDaze, drawFire, drawJammedNotice, drawPings, drawSmoke, drawThrownItems, drawPlasmaCuts } from './gearart';
 import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
 import { GUN_GAME_ORDER, MODES, shownTeam } from '../sim/modes';
 
@@ -51,6 +51,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   const ffa = MODES[game.mode].ffa;
   for (const p of game.players) drawPlayer(ctx, game, ffa ? { ...p, team: shownTeam(p.team, viewer.team, true) } : p);
   drawThrownItems(ctx, game, viewer);
+  drawPlasmaCuts(ctx, game);
   if (game.night) { drawNight(ctx, game, viewer); drawBeams(ctx, game, viewer); }
   if (sight) {
     drawFog(ctx, sight, v, camSight);

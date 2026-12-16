@@ -38,7 +38,7 @@ const CARRY: Record<SoundKind, { ref: number; far: number; gain: number }> = {
   throw: { ref: 110, far: 420, gain: 0.45 }, bounce: { ref: 200, far: 650, gain: 0.55 },
   smoke: { ref: 220, far: 700, gain: 0.5 }, fire: { ref: 260, far: 900, gain: 0.8 },
   stinger: { ref: 400, far: 1400, gain: 0.8 }, emp: { ref: 260, far: 900, gain: 0.8 }, gadget: { ref: 90, far: 300, gain: 0.4 }, alarm: { ref: 400, far: 1200, gain: 0.6 },
-  impact: { ref: 220, far: 900, gain: 0.4 }, splinter: { ref: 260, far: 900, gain: 0.6 }, glass: { ref: 260, far: 900, gain: 0.7 }, hit: { ref: 250, far: 900, gain: 0.7 }, death: { ref: 250, far: 900, gain: 0.7 },
+  impact: { ref: 220, far: 900, gain: 0.4 }, splinter: { ref: 260, far: 900, gain: 0.6 }, glass: { ref: 260, far: 900, gain: 0.7 }, plasma: { ref: 200, far: 700, gain: 0.6 }, hit: { ref: 250, far: 900, gain: 0.7 }, death: { ref: 250, far: 900, gain: 0.7 },
 };
 
 const MAX_VOICES = 40;
@@ -386,6 +386,21 @@ function zap(): Synth {
     return Math.tanh((buzz * Math.exp(-t / 0.5) + crack + crackle) * 1.3) * 0.6;
   });
 }
+/** A plasma cutter: an electric arc striking, then a harsh hiss with a buzzing hum under it and sparks
+ *  spitting, for as long as the cut takes (2s), fading at the end. */
+function plasma(): Synth {
+  return (rate) => {
+    let hp = 0, prev = 0;
+    return buf(rate, 2.1, (t, r) => {
+      hp = 0.7 * (hp + r - prev); prev = r; // bright hiss
+      const env = Math.min(1, t / 0.05) * (t > 1.85 ? Math.max(0, (2.1 - t) / 0.25) : 1);
+      const hum = Math.sign(Math.sin(2 * Math.PI * 120 * t)) * 0.12 + Math.sin(2 * Math.PI * 240 * t) * 0.08;
+      const spark = Math.random() < 0.003 ? r * 0.7 : 0;
+      const strike = r * Math.exp(-t / 0.02) * 0.8;
+      return Math.tanh((hp * 0.55 * (0.8 + 0.2 * Math.sin(t * 37)) + hum + spark) * env * 1.4 + strike) * 0.55;
+    });
+  };
+}
 function shatter(): Synth {
   return (rate) => {
     const bits = Array.from({ length: 26 }, (_, i) => ({ at: i < 6 ? Math.random() * 0.03 : 0.02 + Math.pow(Math.random(), 1.7) * 0.6, f: 2600 + Math.random() * 5200, g: 0.15 + Math.random() * 0.3 }));
@@ -412,6 +427,7 @@ const SYNTHS: Record<SampleName, Synth> = {
   breach: bang({ crack: 0.04, body: 0.3, tone: 600, thump: 50, len: 1.2, gain: 1 }),
   flash: bang({ crack: 0.03, body: 0.12, tone: 3000, thump: 70, len: 0.8, gain: 1 }),
   glass: shatter(),
+  plasma: plasma(),
   fire: whoosh(),
   zap: zap(),
   ring: (rate) => buf(rate, 3, (t) => Math.sin(2 * Math.PI * 3800 * t) * Math.exp(-t / 1.1) * 0.25),

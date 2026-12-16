@@ -27,6 +27,7 @@ export type SoundKind =
   | 'alarm' // an alarm tripped
   | 'impact' // a bullet hit a wall
   | 'splinter' // wooden cover broke apart
+  | 'plasma' // a plasma cutter started burning through a wall
   | 'glass' // a window punched out, or someone climbing through the broken glass
   | 'hit' // a bullet hit someone (src = who got hit)
   | 'death' // someone went down (src = who)
@@ -53,7 +54,7 @@ export const HEAR_RANGE: Record<SoundKind, number> = {
   step: 560, knife: 320,
   dooropen: 650, doorclose: 650, doorshut: 750, kick: 1600, barricade: 800, plant: 500,
   throw: 420, bounce: 650, smoke: 700, fire: 900, stinger: 1400, emp: 900, gadget: 300, alarm: 1200,
-  impact: 900, hit: 900, death: 900, splinter: 900, glass: 900,
+  impact: 900, hit: 900, death: 900, splinter: 900, glass: 900, plasma: 700,
 };
 
 /** Kinds your own browser plays the instant you act (it predicts your gun and feet), so the server's

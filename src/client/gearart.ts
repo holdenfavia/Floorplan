@@ -1,5 +1,6 @@
 import type { Blast, Game, Ping, Player } from '../sim/game';
-import { DOOR_BLOW } from '../sim/tuning';
+import { DOOR_BLOW, PLAYER } from '../sim/tuning';
+import { wallSpot } from '../sim/breach';
 import { ALARM, BREACH, DOORCAM, GAS, SHAPED, FLASH, FRAG, MOLOTOV, SENSOR, SMOKE, STICKY, STINGER, type GearId } from '../sim/gear';
 import { castRay } from '../sim/geometry';
 import { hash, SMOKE_CELL } from '../sim/smokefill';
@@ -9,6 +10,50 @@ import { hash, SMOKE_CELL } from '../sim/smokefill';
 
 type Ctx = CanvasRenderingContext2D;
 const TEAM_ACCENT = ['#4d8cff', '#ff8c33'];
+
+/** Someone burning a slot with a plasma cutter: a white-hot line creeping across the wall as the cut goes,
+ *  with orange sparks spraying back off it. Drawn under the fog, so you only see it where you can see. */
+export function drawPlasmaCuts(ctx: Ctx, game: Game): void {
+  for (const p of game.players) {
+    if (!p.alive || p.action !== 'cut') continue;
+    const spot = wallSpot(game.map.blocks, p.x, p.y, PLAYER.radius, false, { width: game.map.width, height: game.map.height });
+    if (!spot) continue;
+    const h = spot.hole;
+    const f = Math.min(1, Math.max(0, 1 - p.actionLeft / Math.max(p.actionTotal, 0.01)));
+    const vertical = h.h > h.w;
+    // The slot outline the torch is tracing: across the wall's thickness, then along it.
+    const len = (vertical ? h.h : h.w) * f;
+    const x0 = vertical ? spot.cx : h.x, y0 = vertical ? h.y : spot.cy;
+    const tx = vertical ? x0 : x0 + len, ty = vertical ? y0 + len : y0; // where the torch is now
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = 'rgba(255,140,40,0.9)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(tx, ty); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,245,220,1)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(tx, ty); ctx.stroke();
+    // Glow at the tip.
+    const flick = 0.7 + 0.3 * Math.sin(game.time * 53 + p.id);
+    const g = ctx.createRadialGradient(tx, ty, 0, tx, ty, 18 * flick);
+    g.addColorStop(0, 'rgba(255,255,240,0.95)');
+    g.addColorStop(0.3, 'rgba(120,180,255,0.6)');
+    g.addColorStop(1, 'rgba(255,120,30,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(tx, ty, 18 * flick, 0, Math.PI * 2); ctx.fill();
+    // Sparks spraying back toward the cutter.
+    const away = Math.atan2(p.y - ty, p.x - tx);
+    for (let i = 0; i < 14; i++) {
+      const seed = hash(Math.floor(game.time * 20) + i * 7, p.id);
+      const a = away + (seed - 0.5) * 2.2, d = 6 + hash(i, Math.floor(game.time * 20)) * 26;
+      const sx = tx + Math.cos(a) * d, sy = ty + Math.sin(a) * d;
+      ctx.strokeStyle = `rgba(255,${160 + Math.round(seed * 80)},60,${0.9 - d / 40})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx - Math.cos(a) * 4, sy - Math.sin(a) * 4); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
 
 /** Grenades and gadgets lying on (or sliding across) the floor. Drawn under the fog. */
 export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {

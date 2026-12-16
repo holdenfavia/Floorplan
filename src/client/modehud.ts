@@ -224,12 +224,13 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
       plant: 'PLANTING', defuse: 'DEFUSING', download: 'DOWNLOADING', charge: 'SETTING CHARGE',
       heal: !patient || patient.id === me.id ? 'INJECTING MORPHINE' : `INJECTING ${patient.name.toUpperCase()}`,
       revive: `REVIVING ${patient?.name.toUpperCase() ?? ''}`.trim(),
+      cut: 'CUTTING THROUGH THE WALL',
     }[me.action];
-    const medic = me.action === 'heal' || me.action === 'revive';
+    const medic = me.action === 'heal' || me.action === 'revive' || me.action === 'cut';
     ctx.fillText(medic ? `${doing}... hold still` : `${doing}... keep holding ${key('interact')}`, vw / 2, by - 10);
     ctx.fillStyle = 'rgba(255,255,255,0.15)';
     ctx.fillRect(bx, by + 2, bw, 6);
-    ctx.fillStyle = me.action === 'plant' || me.action === 'charge' ? '#ff5a4f' : me.action === 'download' ? '#6fb6ff' : '#5ad17a';
+    ctx.fillStyle = me.action === 'plant' || me.action === 'charge' ? '#ff5a4f' : me.action === 'download' ? '#6fb6ff' : me.action === 'cut' ? '#ff9a3c' : '#5ad17a';
     ctx.fillRect(bx, by + 2, bw * f, 6);
   }
   // Standing over a downed teammate with a saline bag: say which key brings them back.

@@ -237,6 +237,7 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Hole[] = [], debris: Debris = []
   const plywood = map.plywood ?? [];
   blocks.forEach((b) => {
     const i = b.id ?? map.blocks.indexOf(b);
+    if (b.name === 'slit') { drawSlit(ctx, b); return; }
     if (plywood.length && inPlywood(plywood, b)) { drawPlywoodBlock(ctx, b, i); return; }
     if (drawPropArt(ctx, b, i) || drawNamedBlock(ctx, b, i)) return;
     if (b.kind === 'window') drawWindow(ctx, b);
@@ -1117,6 +1118,7 @@ function drawDrywall(ctx: Ctx, b: Block, seed: number) {
 /** A wall blown open: scorch on the floor, broken plaster chunks and splintered stud ends on both sides. */
 function drawBreachRubble(ctx: Ctx, h: Hole, seed: number) {
   if (h.glass) { drawBrokenWindow(ctx, h, seed); return; }
+  if (h.slit) { drawSlitScorch(ctx, h, seed); return; }
   const concrete = !!h.outer; // a shaped charge through an outside wall: grey block chunks, not plaster
   const r = rng(9001 + seed * 131 + Math.round(h.x + h.y));
   const vertical = h.h > h.w; // the hole runs along a vertical wall
@@ -1153,6 +1155,41 @@ function drawBreachRubble(ctx: Ctx, h: Hole, seed: number) {
       const x = vertical ? cx + v : cx + u, y = vertical ? cy + u : cy + v;
       ctx.fillRect(x - s / 2, y - s / 2, s, s);
     }
+  }
+}
+
+/** A plasma cutter slot: a dark gap through the wall with its cut faces still glowing a dull orange.
+ *  You can see and shoot through it, but it's too narrow to climb through. */
+function drawSlit(ctx: Ctx, b: Block) {
+  const vertical = b.h > b.w; // a slot in a vertical wall runs along y
+  ctx.fillStyle = '#121214';
+  ctx.fillRect(b.x, b.y, b.w, b.h);
+  // The two cut faces at the ends of the slot: molten orange fading to dark slag.
+  ctx.fillStyle = '#d2661f';
+  if (vertical) { ctx.fillRect(b.x, b.y, b.w, 2); ctx.fillRect(b.x, b.y + b.h - 2, b.w, 2); }
+  else { ctx.fillRect(b.x, b.y, 2, b.h); ctx.fillRect(b.x + b.w - 2, b.y, 2, b.h); }
+  ctx.fillStyle = 'rgba(255,200,90,0.8)';
+  if (vertical) { ctx.fillRect(b.x + 1, b.y + 0.5, b.w - 2, 0.8); ctx.fillRect(b.x + 1, b.y + b.h - 1.3, b.w - 2, 0.8); }
+  else { ctx.fillRect(b.x + 0.5, b.y + 1, 0.8, b.h - 2); ctx.fillRect(b.x + b.w - 1.3, b.y + 1, 0.8, b.h - 2); }
+}
+
+/** Under a plasma slot: a scorch on the floor each side and cooled drips of molten wall. */
+function drawSlitScorch(ctx: Ctx, h: Hole, seed: number) {
+  const r = rng(5150 + seed * 53 + Math.round(h.x + h.y));
+  const vertical = h.h > h.w;
+  const cx = h.x + h.w / 2, cy = h.y + h.h / 2;
+  const along = vertical ? h.h : h.w, thick = vertical ? h.w : h.h;
+  const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, along * 1.1);
+  g.addColorStop(0, 'rgba(25,18,12,0.5)');
+  g.addColorStop(1, 'rgba(25,18,12,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(cx, cy, along * 1.1, 0, Math.PI * 2); ctx.fill();
+  for (let i = 0; i < 18; i++) {
+    const u = (r() - 0.5) * along * 1.2;
+    const v = (r() < 0.5 ? -1 : 1) * (thick / 2 + 1 + Math.pow(r(), 1.5) * 14);
+    const x = vertical ? cx + v : cx + u, y = vertical ? cy + u : cy + v;
+    ctx.fillStyle = r() < 0.25 ? 'rgba(190,90,30,0.85)' : 'rgba(40,36,34,0.85)';
+    ctx.beginPath(); ctx.arc(x, y, 0.8 + r() * 1.6, 0, Math.PI * 2); ctx.fill();
   }
 }
 

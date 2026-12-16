@@ -16,6 +16,12 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 22, date: 'Dec 16', title: 'Plasma cutter',
+    notes: [
+      { text: 'Plasma cutter (unlimited): cut a slot in any wall to shoot through, not walk through.', big: true },
+    ],
+  },
+  {
     id: 21, date: 'Dec 16', title: 'Battle royale',
     notes: [
       { text: 'New mode: Battle Royale, Duos or Solo. 16 players in a big random town, bots fill in.', big: true },

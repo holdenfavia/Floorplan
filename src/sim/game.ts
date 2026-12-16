@@ -9,7 +9,7 @@ import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, KNIFE_PICKUP, MEL
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, EMP, GAS, SHAPED, STICKY, STINGER, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, MORPHINE, PUNCH, SALINE, SENSOR, SMOKE, THROW, soakPlate,
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, EMP, GAS, SHAPED, STICKY, STINGER, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, MORPHINE, PLASMA, PUNCH, SALINE, SENSOR, SMOKE, THROW, soakPlate,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -80,7 +80,7 @@ export interface Player {
   owned: WeaponId[]; // Search and Destroy: guns you survived the last round with (free to keep)
   respawnAt: number; // game time you come back at, or -1
   protectedUntil: number; // can't be hurt until this game time (just respawned)
-  action: '' | 'plant' | 'defuse' | 'download' | 'charge' | 'heal' | 'revive'; // holding E on an objective (download, charge: Missions); heal/revive: morphine and saline
+  action: '' | 'plant' | 'defuse' | 'download' | 'charge' | 'heal' | 'revive' | 'cut'; // holding E on an objective (download, charge: Missions); heal/revive: morphine and saline
   actionTarget: number; // heal/revive: the player being treated (yourself for self-injected morphine)
   actionLeft: number;
   actionTotal: number;
@@ -371,6 +371,8 @@ export class Game {
   baseMap!: MapDef;
   /** Holes blown through walls this round, in order. Browsers get the list in every snapshot. */
   breaches: Hole[] = [];
+  /** Plasma cutter: the slot each player is burning right now (by player id), while their action is 'cut'. */
+  cuts = new Map<number, Hole>();
   /** Wooden cover's health, by block id (0 for blocks that aren't wood). See wood.ts. */
   woodHp: number[] = [];
   /** Health each wooden block started with, by block id. */
@@ -458,6 +460,7 @@ export class Game {
     this.woodMax = base.blocks.map(woodHealth);
     this.woodHp = [...this.woodMax];
     this.breaches = [];
+    this.cuts.clear();
     this.smashed = [];
     this.mapVersion++;
   }
@@ -477,7 +480,7 @@ export class Game {
 
   /** Browsers: match the server's list of holes. */
   syncBreaches(holes: Hole[]): void {
-    const same = (a: Hole, b: Hole) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && !a.outer === !b.outer && !a.glass === !b.glass;
+    const same = (a: Hole, b: Hole) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && !a.outer === !b.outer && !a.glass === !b.glass && !a.slit === !b.slit;
     if (holes.length < this.breaches.length || this.breaches.some((h, i) => !same(h, holes[i]))) this.resyncMap(holes, this.smashed);
     for (let i = this.breaches.length; i < holes.length; i++) this.breach(holes[i]);
   }
@@ -1307,11 +1310,11 @@ export class Game {
 
     // Planting or defusing: keep holding E and stand still until it's done.
     // Morphine and saline: they keep going on their own while you stand still; moving stops them.
-    const medic = p.action === 'heal' || p.action === 'revive';
+    const medic = p.action === 'heal' || p.action === 'revive' || p.action === 'cut'; // (cut: plasma cutter, same rules)
     const moving = Math.hypot(inp.moveX, inp.moveY) > 0.25;
     if (p.action && this.predicting && !(medic && moving)) { p.vx = p.vy = 0; return; } // the server decides when it ends
     if (p.action && !this.predicting) {
-      const keep = medic ? !moving && this.canKeepTreating(p) : inp.interactHeld && this.roundActive && this.canKeepActing(p);
+      const keep = medic ? !moving && (p.action === 'cut' ? this.cuts.has(p.id) : this.canKeepTreating(p)) : inp.interactHeld && this.roundActive && this.canKeepActing(p);
       if (!keep) {
         p.action = '';
       } else {
@@ -1673,7 +1676,7 @@ export class Game {
     if (hadPlate && !p.gear.some((g, i) => g === 'plate' && p.gearLeft[i] > 0)) this.sound('impact', p.x, p.y, p.id); // the plate cracks
     p.health -= amount;
     p.hitFlash = 0.12;
-    if (p.action === 'heal' || p.action === 'revive') p.action = ''; // getting hit knocks the needle out
+    if (p.action === 'heal' || p.action === 'revive' || p.action === 'cut') p.action = ''; // getting hit knocks the needle (or the torch) out
     this.director?.hurt(this, p, attacker);
     this.botDriver?.hurt(this, p, attacker);
     if (p.health > 0) return;
@@ -2113,6 +2116,13 @@ export class Game {
 
   private finishAction(p: Player): void {
     if (p.action === 'heal' || p.action === 'revive') { this.finishTreatment(p); return; }
+    if (p.action === 'cut') {
+      const hole = this.cuts.get(p.id);
+      p.action = '';
+      this.cuts.delete(p.id);
+      if (hole) { this.breach(hole); this.sound('splinter', hole.x + hole.w / 2, hole.y + hole.h / 2, p.id); }
+      return;
+    }
     if (this.director?.finishAction) { this.director.finishAction(this, p); p.action = ''; return; }
     const o = this.objective;
     if (p.action === 'plant') {
@@ -2267,6 +2277,19 @@ export class Game {
     }
     if (kind === 'morphine' || kind === 'saline') {
       this.startTreatment(p, kind);
+      return;
+    }
+    if (kind === 'plasma') {
+      // Plasma cutter: stand still by any wall to burn a shoot-through slot in it. Never runs out.
+      const spot = wallSpot(this.map.blocks, p.x, p.y, PLAYER.radius, false, { width: this.map.width, height: this.map.height });
+      if (!spot || p.action) return; // no wall in reach
+      this.cuts.set(p.id, spot.hole);
+      p.action = 'cut';
+      p.actionTarget = -1;
+      p.actionLeft = p.actionTotal = PLASMA.time;
+      p.reloadLeft = 0;
+      p.burstLeft = 0;
+      this.sound('plasma', spot.cx, spot.cy, p.id);
       return;
     }
     if (kind === 'punch') {
