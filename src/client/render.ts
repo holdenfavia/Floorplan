@@ -244,22 +244,30 @@ function drawAim(ctx: CanvasRenderingContext2D, game: Game, p: Player): void {
 }
 
 const HIT_MARKER_TIME = 0.25;
+const KILL_MARKER_TIME = 0.6;
 
 /** A small X at the crosshair the moment one of your bullets hits someone. It shows straight away
- *  (your browser's guess); if the server says the shot missed after all, it disappears. */
+ *  (your browser's guess); if the server says the shot missed after all, it disappears. A kill turns it red. */
 function drawHitMarker(ctx: CanvasRenderingContext2D, game: Game, p: Player, cx: number, cy: number): void {
-  let newest = -1;
-  for (const t of game.tracers) if (t.shooter === p.id && t.hitPlayer && t.time > newest) newest = t.time;
-  const age = game.time - newest;
-  if (newest < 0 || age > HIT_MARKER_TIME) return;
-  const a = 1 - Math.max(0, age) / HIT_MARKER_TIME;
-  const inner = 5, outer = 11 + (1 - a) * 3;
+  let newest = -1, kill = -1;
+  for (const t of game.tracers) {
+    if (t.shooter !== p.id || !t.hitPlayer) continue;
+    newest = Math.max(newest, t.time);
+    if (t.kill) kill = Math.max(kill, t.time);
+  }
+  // A kill: a bigger red X that stays up longer.
+  const killed = kill >= 0 && game.time - kill <= KILL_MARKER_TIME;
+  const life = killed ? KILL_MARKER_TIME : HIT_MARKER_TIME;
+  const age = game.time - (killed ? kill : newest);
+  if (newest < 0 || age > life) return;
+  const a = 1 - Math.max(0, age) / life;
+  const inner = killed ? 6 : 5, outer = (killed ? 16 : 11) + (1 - a) * 3;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.shadowColor = 'rgba(0,0,0,0.8)';
   ctx.shadowBlur = 3;
-  ctx.strokeStyle = `rgba(255,255,255,${a})`;
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = killed ? `rgba(235,40,35,${a})` : `rgba(255,255,255,${a})`;
+  ctx.lineWidth = killed ? 3 : 2;
   ctx.beginPath();
   for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
     ctx.moveTo(cx + sx * inner, cy + sy * inner);

@@ -880,6 +880,8 @@ function frame(now: number): void {
       accumulator -= TICK;
     }
     me = shownMe()!;
+    // Damage prediction: your hits come off their health (and down them) before the server answers.
+    predictor.applyHits(game.players, me, game.time);
     game.players.push(me);
 
     const merged = predictor.mergeTracers(game.tracers, conn.myId, game.time);

@@ -40,6 +40,7 @@ export class Predictor {
     this.offsetX = this.offsetY = 0;
     this.shots.length = 0;
     this.maxShot = 0;
+    this.downed.clear();
   }
 
   /** A new update from the server: start from what it says, then replay what it hasn't used yet. */
@@ -85,6 +86,48 @@ export class Predictor {
     return inp;
   }
 
+  /** Enemies we guess you just took down: when it happened and which way they fall. Kept until they're
+   *  alive again, so the fall isn't restarted when the server's (slightly later) copy arrives. */
+  private downed = new Map<number, { at: number; fall: number; until: number; confirmed: boolean }>();
+
+  /** Damage prediction: takes your unconfirmed hits off the players you hit, so health drops and
+   *  kills show the moment you fire. The server's next update confirms them (or puts them back up). */
+  applyHits(players: Player[], shooter: { x: number; y: number }, now: number): void {
+    const dmg = new Map<number, { total: number; first: Tracer }>();
+    for (const t of this.shots) {
+      if (!t.local || !t.hitPlayer || t.victim === undefined || !t.damage) continue;
+      const d = dmg.get(t.victim);
+      if (d) d.total += t.damage; else dmg.set(t.victim, { total: t.damage, first: t });
+    }
+    for (const p of players) {
+      const down = this.downed.get(p.id);
+      const hit = dmg.get(p.id);
+      if (hit && p.alive) {
+        p.health = Math.max(0, p.health - hit.total);
+        p.hitFlash = Math.max(p.hitFlash, 0.12);
+        if (p.health <= 0 && !down) {
+          // The shot that finished them: the newest one of ours that hit them.
+          let last = hit.first;
+          for (const t of this.shots) if (t.local && t.victim === p.id && t.time >= last.time) last = t;
+          last.kill = true;
+          this.downed.set(p.id, { at: last.time, fall: Math.atan2(p.y - shooter.y, p.x - shooter.x), until: now + 0.6, confirmed: false });
+        }
+      }
+      const d = this.downed.get(p.id);
+      if (!d) continue;
+      if (!p.alive) { d.confirmed = true; p.diedAt = d.at; p.fallAngle = d.fall; continue; } // keep our fall going
+      if (d.confirmed || now > d.until) {
+        // Up again, or the server never agreed: stop counting our guessed hits on them.
+        if (!d.confirmed) for (const t of this.shots) if (t.local && t.victim === p.id) { t.damage = 0; t.kill = false; }
+        this.downed.delete(p.id);
+        continue;
+      }
+      p.alive = false; p.health = 0; p.diedAt = d.at; p.fallAngle = d.fall;
+    }
+    // Forget people who went out of sight.
+    for (const id of this.downed.keys()) if (!players.some((p) => p.id === id) && now > this.downed.get(id)!.until) this.downed.delete(id);
+  }
+
   /** Fades out the correction. Call once per frame. */
   settle(dt: number): void {
     const k = Math.exp(-CORRECTION_RATE * dt);
@@ -102,6 +145,7 @@ export class Predictor {
         const mine = this.shots.find((l) => l.shot === t.shot && l.pellet === t.pellet);
         if (mine) {
           mine.x2 = t.x2; mine.y2 = t.y2; mine.hitPlayer = t.hitPlayer; mine.local = false;
+          if (!t.hitPlayer) mine.kill = false; // the server says it missed after all
           continue;
         }
         if (t.shot <= this.maxShot) continue; // we drew it already and it has faded

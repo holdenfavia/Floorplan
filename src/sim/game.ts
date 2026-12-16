@@ -305,6 +305,8 @@ export interface Tracer {
   quiet?: boolean; // suppressed: enemies far away don't see it
   shooter: number; shot: number; pellet: number; // who fired it, their shot number and which pellet: matches your own predicted shots to the server's
   local?: boolean; // drawn on your screen before the server confirmed it
+  victim?: number; damage?: number; // your browser's guess: who this shot hurt and by how much (until the server answers)
+  kill?: boolean; // your browser's guess: this shot took them down (red hit marker)
 }
 
 /** Lag compensation: the server checks your shot against where enemies were on YOUR screen. */
@@ -1357,7 +1359,10 @@ export class Game {
     if (this.predicting) {
       // Only a guess: no damage. Your screen shows the hit (blood splash, hit marker) right away;
       // if the server says it missed, the splash turns to dust and no blood stays on the floor.
-      this.predictedShots.push({ ...tracer, local: true });
+      const hurt = victim && victim.bot !== 'target' && this.time >= victim.protectedUntil;
+      this.predictedShots.push(hurt
+        ? { ...tracer, local: true, victim: victim!.id, damage: this.mode === 'chamber' ? 999 : damageAt(w, dist) }
+        : { ...tracer, local: true });
       return;
     }
     if (gadget) this.thrown.splice(this.thrown.indexOf(gadget), 1);
