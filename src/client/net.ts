@@ -25,6 +25,8 @@ export class Connection {
   onLobbies: (list: LobbyListing[]) => void = () => {};
   onChat: (line: ChatLine) => void = () => {};
   onMark: (mark: Mark) => void = () => {};
+  onMod: (on: boolean) => void = () => {};
+  onKicked: (message: string) => void = () => {};
   readonly ready: Promise<void>;
   private ws: WebSocket;
 
@@ -66,6 +68,10 @@ export class Connection {
         this.onChat({ from: msg.from, fromTeam: msg.fromTeam, text: msg.text, team: msg.team });
       } else if (msg.t === 'mark') {
         if (this.inMatch) this.onMark(msg.mark);
+      } else if (msg.t === 'mod') {
+        this.onMod(msg.on);
+      } else if (msg.t === 'kicked') {
+        this.onKicked(msg.message);
       } else if (msg.t === 'map') {
         this.onMap(msg.map);
       } else if (msg.t === 'error') {

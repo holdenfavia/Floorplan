@@ -535,6 +535,22 @@ nameInput.value = localStorage.getItem('floorplan-name') ?? '';
 codeInput.value = new URLSearchParams(location.search).get('code')?.replace(/\D/g, '').slice(0, 2) ?? '';
 codeInput.addEventListener('input', () => { codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 2); });
 
+// Moderator key: open the game once with ?mod=YOUR_KEY and this browser remembers it
+// (?mod=off forgets it). The key is taken out of the address bar right away.
+const MOD_STORE = 'floorplan-mod';
+{
+  const params = new URLSearchParams(location.search);
+  const key = params.get('mod');
+  if (key !== null) {
+    try { if (key && key !== 'off') localStorage.setItem(MOD_STORE, key); else localStorage.removeItem(MOD_STORE); } catch { /* private mode */ }
+    params.delete('mod');
+    history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : '') + location.hash);
+  }
+}
+function modKey(): string | null {
+  try { return localStorage.getItem(MOD_STORE); } catch { return null; }
+}
+
 function playerName(): string {
   const name = nameInput.value.trim() || 'Player';
   try { localStorage.setItem('floorplan-name', name); } catch { /* private mode */ }
@@ -556,6 +572,8 @@ function connect(): Promise<Connection | null> {
       conn = c;
       sendKit(picker.value); // the server needs your loadout before the match starts
       c.send({ t: 'cushion', cushion: settings.cushion });
+      const key = modKey();
+      if (key) c.send({ t: 'mod', key });
       if (menuStatus.textContent === DISCONNECTED) menuStatus.textContent = '';
       return c;
     },
@@ -745,6 +763,13 @@ function wire(c: Connection): void {
     $('quit').textContent = c.training ? 'Leave training' : 'Leave match';
   };
   c.onLeft = () => { chat.hide(); chat.clear(); renderBoard?.(); show('menu'); };
+  c.onMod = (on) => {
+    if (!on) { menuStatus.textContent = 'Moderator key not accepted. Open the game with ?mod=off to forget it.'; return; }
+    if (sessionStorage.getItem('floorplan-mod-told')) return; // say it once per tab, not on every reconnect
+    try { sessionStorage.setItem('floorplan-mod-told', '1'); } catch { /* private mode */ }
+    menuStatus.textContent = 'Moderator mode is on. In any lobby, type /help in chat.';
+  };
+  c.onKicked = (message) => { menuStatus.textContent = message; };
   c.onEnded = () => { if (c.lobby) c.onLobby(c.lobby); show('lobby'); };
   c.onError = (message) => { menuStatus.textContent = message; if (!lobbyScreen.hidden) lobbyStatus.textContent = message; };
   c.onClosed = () => {
