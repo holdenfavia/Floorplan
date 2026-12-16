@@ -2,7 +2,7 @@
  *  Every number here is tuning. Change them to make a grenade stronger, longer or rarer. */
 
 export type GrenadeId = 'frag' | 'flash' | 'smoke' | 'molotov' | 'stinger' | 'gas' | 'sticky' | 'emp';
-export type GadgetId = 'breach' | 'shaped' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm' | 'punch' | 'morphine' | 'saline';
+export type GadgetId = 'breach' | 'shaped' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm' | 'punch' | 'plasma' | 'morphine' | 'saline';
 export type GearId = GrenadeId | GadgetId;
 
 /** What you carry in the three throwable slots: [grenade, gadget 1, gadget 2]. The two gadgets are different. */
@@ -31,6 +31,7 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'breach', name: 'Breaching charge', slot: 'gadget', count: 2, role: 'attack', blurb: 'Stick it on a door or an inside wall (stand next to one). After 2.5s it blows the door off or a hole through the wall, and stuns whoever is behind it. Outside walls are too thick: that takes a shaped charge.' },
   { id: 'shaped', name: 'Shaped charge', slot: 'gadget', count: 1, role: 'attack', blurb: 'Only one. Stick it on any wall, even a building\'s outside wall (stand next to one). After 3s it cuts a walk-through hole and stuns whoever is behind it. Bank vaults, the compound\'s outer wall and anything on the cargo ship still hold.' },
   { id: 'punch', name: 'Window punch', slot: 'gadget', count: 1, unlimited: true, role: 'attack', blurb: 'Never runs out. Stand next to a window and punch the glass out. Then you can climb through the gap, but the broken glass cuts you a little each time.' },
+  { id: 'plasma', name: 'Plasma cutter', slot: 'gadget', count: 1, unlimited: true, role: 'both', blurb: 'Never runs out. Stand next to ANY wall, even a vault or the compound wall, and hold still for 2s to burn a narrow slot through it. You can see and shoot through the slot, but nobody fits through it. Moving or getting shot stops the cut.' },
   { id: 'sensor', name: 'Motion sensor', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. Every 1.5s its zone flashes red if an enemy is inside (not where), and they see the flash too. Enemies can shoot it.' },
   { id: 'decoy', name: 'Decoy', slot: 'gadget', count: 2, role: 'attack', blurb: 'Throw it down. It fakes bursts of gunfire for 8s so enemies look the wrong way.' },
   { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 4, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s, look at it to see a narrow, fixed slice straight through to the other side.' },
@@ -119,6 +120,8 @@ export const DOORCAM = { plantTime: 0.5, armTime: 0.4, duration: 8, range: 520, 
 export const BARRICADE = { plantTime: 1.0 };
 /** Window punch: reach = how close (from your edge) the glass must be; cut = damage from climbing through broken glass. */
 export const PUNCH = { reach: 24, busyTime: 0.5, cut: 8 };
+/** Plasma cutter: how long the cut takes, standing still. (Reach is the same as a breaching charge's: HOLE.reach.) */
+export const PLASMA = { time: 2 };
 /** Morphine: heal amount, how long the injection takes, and how close a teammate must be (from your edge to theirs).
  *  faceDeg: you inject a teammate only if you're facing them, within this many degrees; otherwise yourself. */
 export const MORPHINE = { heal: 50, time: 1.5, reach: 30, faceDeg: 70 };

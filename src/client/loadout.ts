@@ -108,6 +108,7 @@ function gunStats(w: Weapon): string {
 }
 
 function gearStats(g: GearInfo, action: GearAction): string {
+  if (g.id === 'plasma') return `Unlimited · press ${key(action)} next to any wall, hold still 2s`;
   if (g.id === 'punch') return `Unlimited · press ${key(action)} next to a window`;
   if (g.id === 'morphine') return `${g.count} per round · +${MORPHINE.heal} health · press ${key(action)} facing a hurt teammate, or alone for yourself`;
   if (g.id === 'saline') return `1 per round · press ${key(action)} over a downed teammate`;

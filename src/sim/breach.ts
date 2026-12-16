@@ -20,24 +20,40 @@ export const HOLE = {
 };
 
 /** A hole blown through a wall. `outer`: made by a shaped charge, so it also cuts outside walls.
- *  `glass`: a window punched out (window punch): only takes out the glass, nothing else. */
-export type Hole = Rect & { outer?: boolean; glass?: boolean };
+ *  `glass`: a window punched out (window punch): only takes out the glass, nothing else.
+ *  `slit`: a plasma cutter slot. Cuts ANY wall (not the map's edge), but it's too narrow to climb through:
+ *  the gap is filled with a see-through, shoot-through block (kind 'window', name 'slit'). */
+export type Hole = Rect & { outer?: boolean; glass?: boolean; slit?: boolean };
 
-/** Windows that can be punched out: house and office glass, not grilles or the training cage. */
-export const punchable = (b: Block) => b.kind === 'window' && b.name !== 'grille' && b.name !== 'cage' && b.name !== 'bars' && b.name !== 'chain fence';
+/** Plasma cutter slot: width along the wall (a player is 28 across, so nobody fits even without the filler). */
+export const SLIT = { width: 22 };
+
+/** Windows that can be punched out: house and office glass, not grilles, the training cage or a plasma slot. */
+export const punchable = (b: Block) => b.kind === 'window' && b.name !== 'grille' && b.name !== 'cage' && b.name !== 'bars' && b.name !== 'chain fence' && b.name !== 'slit';
 
 const overlaps = (p: Rect, q: Rect) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
 
 /** Takes the hole out of every breakable wall it touches (in place). Returns true if anything changed. */
 export function cutHole(blocks: Block[], hole: Hole): boolean {
   let changed = false;
+  const fillers: Block[] = [];
   for (let i = blocks.length - 1; i >= 0; i--) {
     const b = blocks[i];
     if (hole.glass) {
       if (punchable(b) && overlaps(b, hole)) { blocks.splice(i, 1); changed = true; }
       continue;
     }
-    if (!(b.breakable || (hole.outer && b.exterior)) || !overlaps(b, hole)) continue;
+    if (!(hole.slit ? b.kind === 'wall' : b.breakable || (hole.outer && b.exterior)) || !overlaps(b, hole)) continue;
+    if (hole.slit) {
+      // Fill the slot with a block you can see and shoot through but not walk through. It keeps the wall's
+      // breakable/exterior marks, so a charge that later blows a hole here takes the slot out too.
+      const f: Block = { kind: 'window', name: 'slit', x: Math.max(b.x, hole.x), y: Math.max(b.y, hole.y), w: 0, h: 0 };
+      f.w = Math.min(b.x + b.w, hole.x + hole.w) - f.x;
+      f.h = Math.min(b.y + b.h, hole.y + hole.h) - f.y;
+      if (b.breakable) f.breakable = true;
+      if (b.exterior) f.exterior = true;
+      fillers.push(f);
+    }
     changed = true;
     const pieces: Block[] = [];
     if (b.h >= b.w) {
@@ -56,19 +72,23 @@ export function cutHole(blocks: Block[], hole: Hole): boolean {
       if (pieces[1]) blocks.push(pieces[1]);
     } else blocks.splice(i, 1);
   }
+  blocks.push(...fillers);
   return changed;
 }
 
 /** Where a charge planted by someone standing at (x, y) would go: the nearest breakable wall within reach
  *  (with `shaped`, outside walls count too). Returns the hole it would make and where the charge sticks
  *  (on your side of the wall), or null. */
-export function wallSpot(blocks: Block[], x: number, y: number, radius: number, shaped = false): { hole: Hole; cx: number; cy: number; dir: number } | null {
+export function wallSpot(blocks: Block[], x: number, y: number, radius: number, shaped = false, slit?: { width: number; height: number }): { hole: Hole; cx: number; cy: number; dir: number } | null {
   let best: { hole: Hole; cx: number; cy: number; dir: number } | null = null;
   let bestDist = radius + HOLE.reach;
   const walls = blocks.filter((b) => b.kind === 'wall');
-  const half = HOLE.width / 2;
+  const width = slit ? SLIT.width : HOLE.width;
+  const half = width / 2;
+  // The map's own edge: a plasma cutter can't open a slot onto nothing.
+  const edge = (b: Block) => !!slit && (b.x <= 0 || b.y <= 0 || b.x + b.w >= slit.width || b.y + b.h >= slit.height);
   for (const b of blocks) {
-    if (!b.breakable && !(shaped && b.exterior)) continue;
+    if (slit ? b.kind !== 'wall' || edge(b) : !b.breakable && !(shaped && b.exterior)) continue;
     const vertical = b.h >= b.w;
     const along = vertical ? y : x;
     // Other walls running into this one (outside walls at its ends, inside walls meeting it in a T)
@@ -86,7 +106,7 @@ export function wallSpot(blocks: Block[], x: number, y: number, radius: number, 
       lo = Math.max(lo, c1);
     }
     if (hi > lo) stretches.push([lo, hi]);
-    const fits = stretches.filter(([s0, s1]) => s1 - s0 >= HOLE.width * 0.6); // shorter is a stub: nothing worth blowing open
+    const fits = stretches.filter(([s0, s1]) => s1 - s0 >= width * (slit ? 1 : 0.6)); // shorter is a stub: nothing worth blowing open
     if (!fits.length) continue;
     const gap = (s: [number, number]) => (along < s[0] ? s[0] - along : along > s[1] ? along - s[1] : 0);
     [lo, hi] = fits.reduce((p, q) => (gap(q) < gap(p) ? q : p));
@@ -98,10 +118,10 @@ export function wallSpot(blocks: Block[], x: number, y: number, radius: number, 
     const at = Math.max(lo + m, Math.min(along, hi - m)); // centre of the hole along the wall
     if (vertical) {
       const side = Math.sign(x - (b.x + b.w / 2)) || 1;
-      best = { hole: { x: b.x - 1, y: at - half, w: b.w + 2, h: HOLE.width, ...(b.exterior ? { outer: true } : {}) }, cx: b.x + b.w / 2 + side * (b.w / 2 + 3), cy: at, dir: 0 };
+      best = { hole: { x: b.x - 1, y: at - half, w: b.w + 2, h: width, ...(slit ? { slit: true } : b.exterior ? { outer: true } : {}) }, cx: b.x + b.w / 2 + side * (b.w / 2 + 3), cy: at, dir: 0 };
     } else {
       const side = Math.sign(y - (b.y + b.h / 2)) || 1;
-      best = { hole: { x: at - half, y: b.y - 1, w: HOLE.width, h: b.h + 2, ...(b.exterior ? { outer: true } : {}) }, cx: at, cy: b.y + b.h / 2 + side * (b.h / 2 + 3), dir: Math.PI / 2 };
+      best = { hole: { x: at - half, y: b.y - 1, w: width, h: b.h + 2, ...(slit ? { slit: true } : b.exterior ? { outer: true } : {}) }, cx: at, cy: b.y + b.h / 2 + side * (b.h / 2 + 3), dir: Math.PI / 2 };
     }
     bestDist = dist;
   }
