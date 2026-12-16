@@ -16,6 +16,14 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 17, date: 'Dec 16', title: 'Kills feel instant',
+    notes: [
+      { text: 'Hits and kills show the moment you fire, with a hit tick and a kill sound.', big: true },
+      { text: 'Hit markers: yellow while waiting on the server, then white for a hit or red for a kill.' },
+      { text: 'Fairer shots on a laggy connection: the server checks what was on your screen.' },
+    ],
+  },
+  {
     id: 16, date: 'Dec 16', title: 'Medical gear',
     notes: [
       { text: 'Morphine syringe (gadget): heals 50. Use it on a teammate or yourself.', big: true },
