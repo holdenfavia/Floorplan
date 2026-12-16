@@ -128,6 +128,12 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
     const left_ = p.gearLeft[i] ?? 0;
     ctx.globalAlpha = left_ > 0 ? 1 : 0.3;
     drawGearIcon(ctx, id, x, 10, 22, 20);
+    if (id === 'sticky' && game.thrown.some((t) => t.kind === 'sticky' && t.owner === p.id && t.active)) {
+      // A sticky charge of yours is stuck and waiting: a red light says the grenade key sets it off.
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = `rgba(255,80,60,${0.6 + 0.4 * Math.sin(game.time * 6)})`;
+      ctx.beginPath(); ctx.arc(x + 21, 10, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
     ctx.textAlign = 'left';
     ctx.font = `600 14px ${FONT}`;
     ctx.fillStyle = TEXT;
@@ -163,6 +169,38 @@ export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: numb
     ctx.fillRect(6, 13, 10, 3); // label
     ctx.fillStyle = color;
     ctx.beginPath(); ctx.moveTo(11, 4); ctx.quadraticCurveTo(7, 1, 11, -2); ctx.quadraticCurveTo(15, 1, 11, 4); ctx.fill(); // flame
+  } else if (id === 'stinger') {
+    // A ball covered in rubber pellets.
+    ctx.arc(11, 12, 7.5, 0, Math.PI * 2);
+    ctx.rect(8, 2, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = cut;
+    for (const [px, py] of [[8, 9], [14, 9], [11, 13], [7.5, 15], [14.5, 15]]) { ctx.beginPath(); ctx.arc(px, py, 1.2, 0, Math.PI * 2); ctx.fill(); }
+  } else if (id === 'gas') {
+    // A canister with a vent and a wisp of gas.
+    ctx.rect(4, 7, 11, 13);
+    ctx.rect(7, 4, 5, 3);
+    ctx.fill();
+    ctx.fillStyle = cut;
+    ctx.fillRect(4, 11, 11, 2.5);
+    ctx.beginPath(); ctx.moveTo(13, 4); ctx.quadraticCurveTo(17, 0, 20, 3); ctx.quadraticCurveTo(22, 6, 19, 8); ctx.stroke();
+  } else if (id === 'sticky') {
+    // A lump of putty with a detonator and a clicker button.
+    ctx.ellipse(10, 13, 8.5, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = cut;
+    ctx.fillRect(7, 10, 6, 4);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(13, 9); ctx.quadraticCurveTo(16, 2, 20, 3); ctx.stroke();
+    ctx.beginPath(); ctx.arc(20, 3, 2, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'emp') {
+    // A cylinder with coils and a lightning bolt.
+    ctx.rect(4, 5, 10, 15);
+    ctx.fill();
+    ctx.fillStyle = cut;
+    for (const yy of [8, 12, 16]) ctx.fillRect(4, yy, 10, 1.3);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(19, 1); ctx.lineTo(15.5, 9); ctx.lineTo(18.5, 9); ctx.lineTo(16, 17); ctx.lineTo(22, 7); ctx.lineTo(19, 7); ctx.lineTo(21, 1); ctx.closePath(); ctx.fill();
   } else if (id === 'flash' || id === 'smoke') {
     ctx.rect(5, 4, 12, 16);
     ctx.rect(8, 1, 6, 3);
