@@ -203,7 +203,7 @@ export function buildSettings(root: HTMLElement, onChange: () => void = () => {}
       slider('Movement cushion', 'How quickly you speed up and stop. Snappy: instant starts and stops, so your aim settles sooner. Fluid: smooth and gliding. Works mid-match.'),
       toggle('confirmLeave', 'Ask before leaving a match', 'Leave match in the Esc menu asks you to click twice.')),
     section('audio', 'Audio', 'Volume, sound on screen',
-      toggle('soundOnScreen', 'Show sounds on screen', 'A ring around you lights up toward sounds you can hear: red for gunfire, white for footsteps and doors, amber for reloads. Dashed means behind a wall. For playing without sound or headphones.'),
+      toggle('soundOnScreen', 'Show sounds on screen', 'A ring around you glows toward sounds you can hear: red for gunfire, white for footsteps and doors, amber for reloads. Dashed means behind a wall. For playing without sound or headphones.'),
       slider('Master volume', 'Everything at once.', 'masterVolume', ['Off', 'Full']),
       slider('Game sounds', 'Guns, footsteps, doors, grenades.', 'effectsVolume', ['Off', 'Full']),
       slider('Menu sounds', 'Clicks in the menus.', 'uiVolume', ['Off', 'Full'])),

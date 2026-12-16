@@ -7,7 +7,7 @@ import { SUPPRESSED_RANGE } from '../sim/attachments';
  * which are exactly the ones you could hear (sim/sound.ts HEAR_RANGE, suppressed shots only up close),
  * so it never gives away more than your ears would.
  *
- * The look: a faint ring around you; the part facing a sound lights up, with a small icon just outside.
+ * The look: a faint ring around you; the part facing a sound lights up in a soft colour (no icons).
  * Red = gunfire and explosions, white = footsteps and doors, amber = reloads and gear. Dashed = behind a wall.
  * Everything is kept see-through so it never hides the map. Turned on in Settings > Audio.
  */
@@ -84,7 +84,7 @@ function fade(h: Heard, now: number): number {
 }
 function angleTo(h: Heard, ears: Listener): number { return Math.atan2(h.y - ears.y, h.x - ears.x); }
 
-/** A thin ring around your character; the part facing a sound lights up, with an icon just outside. */
+/** A thin ring around your character; the part facing a sound lights up in a soft colour. */
 function drawHalo(ctx: CanvasRenderingContext2D, heard: Heard[], me: { x: number; y: number }, ears: Listener, now: number, scale: number): void {
   const R = Math.max(84, 62 * scale);
   ctx.lineCap = 'round';
@@ -101,61 +101,5 @@ function drawHalo(ctx: CanvasRenderingContext2D, heard: Heard[], me: { x: number
     if (h.muffled) ctx.setLineDash([5, 4]);
     ctx.beginPath(); ctx.arc(me.x, me.y, R, a - spread / 2, a + spread / 2); ctx.stroke();
     ctx.setLineDash([]);
-    const ix = me.x + Math.cos(a) * (R + 22), iy = me.y + Math.sin(a) * (R + 22);
-    chip(ctx, ix, iy, 12, h);
   }
-}
-
-function chip(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, h: Heard): void {
-  ctx.fillStyle = 'rgba(14, 16, 20, 0.35)';
-  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = COLOR[h.group]; ctx.lineWidth = 1.5;
-  if (h.muffled) ctx.setLineDash([3, 3]);
-  ctx.stroke(); ctx.setLineDash([]);
-  icon(ctx, h.group, x, y, r * 0.62, COLOR[h.group]);
-}
-
-/** Tiny glyphs, s = half size. */
-function icon(ctx: CanvasRenderingContext2D, g: Group, x: number, y: number, s: number, color: string): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.4, s * 0.18); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  if (g === 'gun' || g === 'blast') {
-    // Burst: spiky star (bigger, filled for explosions).
-    const n = g === 'blast' ? 10 : 8, inner = g === 'blast' ? 0.45 : 0.35;
-    ctx.beginPath();
-    for (let i = 0; i < n * 2; i++) {
-      const r = (i % 2 ? inner : 1) * s, a = (i / (n * 2)) * Math.PI * 2 - Math.PI / 2;
-      i ? ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r) : ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-    }
-    ctx.closePath();
-    if (g === 'blast') ctx.fill(); else ctx.stroke();
-    if (g === 'gun') { ctx.beginPath(); ctx.arc(0, 0, s * 0.18, 0, Math.PI * 2); ctx.fill(); }
-  } else if (g === 'step') {
-    // Two footprints.
-    for (const [fx, fy, rot] of [[-0.35, 0.2, -0.2], [0.35, -0.25, 0.2]] as const) {
-      ctx.beginPath(); ctx.ellipse(fx * s, fy * s, s * 0.26, s * 0.5, rot, 0, Math.PI * 2); ctx.fill();
-    }
-  } else if (g === 'door') {
-    // Door leaf and its swing.
-    ctx.beginPath(); ctx.moveTo(-s * 0.7, s * 0.7); ctx.lineTo(-s * 0.7, -s * 0.7); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-s * 0.7, s * 0.7); ctx.lineTo(s * 0.7, s * 0.7); ctx.stroke();
-    ctx.setLineDash([2, 2]);
-    ctx.beginPath(); ctx.arc(-s * 0.7, s * 0.7, s * 1.4, -Math.PI / 2, 0); ctx.stroke();
-    ctx.setLineDash([]);
-  } else if (g === 'gear') {
-    // A magazine.
-    ctx.beginPath(); ctx.moveTo(-s * 0.35, -s * 0.8); ctx.lineTo(s * 0.25, -s * 0.8); ctx.lineTo(s * 0.5, s * 0.8); ctx.lineTo(-s * 0.1, s * 0.8); ctx.closePath(); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-s * 0.2, -s * 0.3); ctx.lineTo(s * 0.3, -s * 0.3); ctx.stroke();
-  } else if (g === 'break') {
-    // Shards.
-    for (const [a, b, c, d] of [[-0.8, -0.2, -0.2, -0.8], [0.1, -0.7, 0.8, 0], [-0.5, 0.8, 0.4, 0.4]] as const) {
-      ctx.beginPath(); ctx.moveTo(a * s, b * s); ctx.lineTo(c * s, d * s); ctx.stroke();
-    }
-  } else {
-    // Alarm: a dot with sound waves either side.
-    ctx.beginPath(); ctx.arc(0, 0, s * 0.25, 0, Math.PI * 2); ctx.fill();
-    for (const sgn of [-1, 1]) { ctx.beginPath(); ctx.arc(0, 0, s * 0.7, sgn > 0 ? -0.8 : Math.PI - 0.8, sgn > 0 ? 0.8 : Math.PI + 0.8); ctx.stroke(); }
-  }
-  ctx.restore();
 }
