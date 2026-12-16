@@ -124,7 +124,7 @@ The host picks a mode in the lobby (and can end a match from the Esc menu to go 
 - **One in the Chamber**: a pistol with one bullet that always kills; a kill gives you another. Out of bullets, left click knifes. 3 lives each.
 - **Last Stand** (co-op): everyone starts in the house and holds it against waves of bots (the training range bots, in `src/sim/bots.ts`) coming in from the yard. Each wave has more bots, better guns and sharper aim. Clear a wave and everyone gets back up. If you're all down at once, you're overrun and it starts again from wave 1.
 
-In Bomb Defuse and Hostage Rescue attackers and defenders get different gadgets (two each): attackers pick two from the breaching charge, decoy and **door camera** (slide it under a door to mark enemies on the other side for 8s); defenders pick two from the motion sensor, **barricade** (boards up a door so only a breaching charge gets through) and **trip alarm** (marks enemies who walk past it).
+In Bomb Defuse and Hostage Rescue attackers and defenders get different gadgets (two each): attackers pick two from the breaching charge, decoy and **door camera** (slide it under a door, then aim at it to see a narrow fixed slice straight into the room beyond, for 8s); defenders pick two from the motion sensor, **barricade** (boards up a door so only a breaching charge gets through) and **trip alarm** (marks enemies who walk past it).
 
 All mode tuning (round times, money, prices, the Gun Game ladder) is in `src/sim/modes.ts`.
 
@@ -139,7 +139,7 @@ All mode tuning (round times, money, prices, the Gun Game ladder) is in `src/sim
   - **Pistols**: Service pistol, Revolver, Machine pistol.
   - Every gun's numbers (damage, magazine, reload, accuracy, recoil, pellets, bursts, how much it slows you) are in `src/sim/weapons.ts`.
 - **Grenades** (G, thrown to your crosshair, they bounce off walls and fly over low cover and windows): **Frag** explodes after 2.5s (walls stop the blast, it hurts teammates too). **Flashbang** blinds anyone who can see it; look away to shrug it off. **Smoke** makes a cloud nobody can see through for 14s (bullets still go through).
-- **Gadgets** (F for the first, T for the second; you carry two different ones): **Breaching charge** sticks to the door or inside wall you're next to and after 2.5s blows the door off or a walk-through hole in the wall, hurting and stunning whoever is behind it (inside walls are paler drywall; outside brick walls can't be breached). **Motion sensor** flashes its whole zone red for your team every 1.5s while an enemy is inside (it doesn't show where) (enemies can shoot it). **Decoy** fakes bursts of gunfire for 8s.
+- **Gadgets** (F for the first, T for the second; you carry two different ones): **Breaching charge** sticks to the door or inside wall you're next to and after 2.5s blows the door off or a walk-through hole in the wall, hurting and stunning whoever is behind it (inside walls are paler drywall; outside brick walls can't be breached). **Motion sensor** flashes its whole zone red every 1.5s while an enemy is inside (it doesn't show where); the enemy who set it off sees the flash too (enemies can shoot it). **Decoy** fakes bursts of gunfire for 8s.
 - Grenade and gadget numbers are in `src/sim/gear.ts`.
 - **Recoil** kicks your aim sideways each shot and recovers over a fraction of a second.
 - **Cover.** Grey walls, brown crates and doors block everything. Green counters are **low cover**: they block movement but you can see and shoot over them.

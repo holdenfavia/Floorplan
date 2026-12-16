@@ -42,9 +42,10 @@ export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
       ctx.setLineDash([]);
     }
     if (t.kind === 'doorcam' && t.active && t.team === viewer.team) {
-      // Your own door camera: a faint cone showing where it looks.
-      ctx.fillStyle = 'rgba(127,178,255,0.06)';
-      ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.arc(t.x, t.y, DOORCAM.range, t.dir - 1.4, t.dir + 1.4); ctx.closePath(); ctx.fill();
+      // Your team's door camera: a small wedge showing the slice it sees. Aim at it to look through it.
+      ctx.fillStyle = 'rgba(127,178,255,0.18)';
+      const half = DOORCAM.viewHalfDeg * Math.PI / 180;
+      ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.arc(t.x, t.y, 40, t.dir - half, t.dir + half); ctx.closePath(); ctx.fill();
     }
     if ((t.kind === 'breach' || t.kind === 'shaped') && t.team === viewer.team) {
       // Fuse ring counting down on your own charges.
