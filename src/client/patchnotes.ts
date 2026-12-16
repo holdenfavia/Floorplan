@@ -16,10 +16,17 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 11, date: 'Dec 16', title: 'Custom games',
+    id: 12, date: 'Dec 16', title: 'Custom games',
     notes: [
       { text: 'Custom rules: round time, friendly fire, allowed guns and more.', big: true },
       { text: 'Add bots to any match, so you can play when nobody else is on.', big: true },
+    ],
+  },
+  {
+    id: 11, date: 'Dec 16', title: 'Pings and callouts',
+    notes: [
+      { text: 'Ping (Z): mark a spot, door or enemy for your team without typing.', big: true },
+      { text: 'Quick callouts (hold X): Enemy here, Stack up, Breaching, Clear, Need help and more.', big: true },
     ],
   },
   {

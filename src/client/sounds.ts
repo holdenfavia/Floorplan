@@ -7,7 +7,7 @@ export type SampleName =
   | 'frag' | 'breach' | 'flash' | 'ring' | 'fire'
   | 'dry' | 'mag-out' | 'mag-in' | 'shell-ready' | 'shell' | 'pump' | 'bolt' | 'swap' | 'knife'
   | 'step-wood' | 'step-tile' | 'step-concrete' | 'step-grass' | 'step-gravel'
-  | 'dooropen' | 'doorclose' | 'doorshut' | 'barricade' | 'plant' | 'throw' | 'bounce' | 'smoke' | 'gadget' | 'alarm'
+  | 'dooropen' | 'doorclose' | 'doorshut' | 'barricade' | 'plant' | 'throw' | 'bounce' | 'smoke' | 'gadget' | 'alarm' | 'ping'
   | 'impact' | 'hit' | 'hurt' | 'death' | 'glass'
   | 'ui-click' | 'ui-toggle';
 
