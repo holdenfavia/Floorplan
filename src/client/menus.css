@@ -581,3 +581,38 @@ label.setting { justify-content: flex-start; }
   .screen .lr-buttons #start { grid-column: 1 / -1; }
 }
 .screen.lobby-room[hidden] { display: none; }
+
+/* ---- Missions: today's three missions (home tab) and the picked one (lobby) ---- */
+.mission-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.mission-top .note { margin: 0; }
+.mission-total { font-family: var(--head); font-size: 20px; font-weight: 700; letter-spacing: 0.04em; color: var(--pen); white-space: nowrap; }
+.mission-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.mission-card {
+  background: var(--card); border: 1px solid var(--line); display: grid; gap: 8px; align-content: start; text-align: left;
+  padding: 0 0 14px; position: relative;
+}
+.mission-card > :not(.mission-pic) { margin-inline: 14px; }
+.mission-pic { position: relative; aspect-ratio: 2.1 / 1; background: #3a3d42; border-bottom: 1px solid var(--line); overflow: hidden; }
+.mission-pic canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.mission-pic.night canvas { filter: brightness(0.55) saturate(0.7); }
+.mission-tier {
+  position: absolute; top: 8px; left: 8px; padding: 2px 8px; font-family: var(--head); font-weight: 700; font-size: 14px;
+  letter-spacing: 0.08em; text-transform: uppercase; background: var(--btn); color: var(--btn-text);
+}
+.mission-card[data-tier="2"] .mission-tier { background: #b8741a; color: #fff; }
+.mission-card[data-tier="3"] .mission-tier { background: #b3261e; color: #fff; }
+.mission-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.mission-head h3 { margin: 0; font-family: var(--head); font-size: 22px; text-transform: uppercase; letter-spacing: 0.04em; line-height: 1.1; }
+.mission-stars { font-size: 18px; color: var(--ink-soft); letter-spacing: 2px; white-space: nowrap; }
+.mission-stars.got { color: #d89a12; }
+.mission-card p.mission-where { margin: 0; font-size: 12px; color: var(--ink-soft); }
+.mission-tasks { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.mission-tasks li b { display: block; font-size: 14px; }
+.mission-tasks li small { display: block; font-size: 11px; color: var(--ink-soft); line-height: 1.35; }
+.mission-tasks li.exfil b { color: var(--ink-soft); }
+.mission-twists { display: flex; flex-wrap: wrap; gap: 4px; }
+.mission-twists .twist { font-size: 11px; padding: 1px 7px; border: 1px solid #c0701e; color: #c0701e; cursor: help; }
+.theme-dark .mission-twists .twist { border-color: #ffb066; color: #ffb066; }
+.mission-goals { list-style: none; margin: 0; padding: 0; font-size: 12px; color: var(--ink-soft); display: grid; gap: 1px; }
+.mission-card > button { justify-self: start; }
+#mission-brief .mission-card { max-width: 560px; }

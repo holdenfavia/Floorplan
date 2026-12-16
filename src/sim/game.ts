@@ -17,6 +17,7 @@ import {
   type ModeId, type ModeInfo,
 } from './modes';
 import type { KillEvent, Snapshot } from './protocol';
+import type { MissionView } from './missionplan';
 import { NO_ATTACH, SUPPRESSED_RANGE, withAttach, type Attach } from './attachments';
 import { HEAR_RANGE, SILENT_SPEED, STRIDE, type SoundEvent, type SoundKind } from './sound';
 
@@ -74,7 +75,7 @@ export interface Player {
   owned: WeaponId[]; // Search and Destroy: guns you survived the last round with (free to keep)
   respawnAt: number; // game time you come back at, or -1
   protectedUntil: number; // can't be hurt until this game time (just respawned)
-  action: '' | 'plant' | 'defuse'; // holding E on an objective
+  action: '' | 'plant' | 'defuse' | 'download' | 'charge'; // holding E on an objective (download, charge: Missions)
   actionLeft: number;
   actionTotal: number;
   knifeAt: number; // game time of your last melee strike (V, or the One in the Chamber knife), for drawing it
@@ -99,6 +100,10 @@ export interface Director {
   shot(game: Game, shooter: Player): void;
   /** Someone got hit. */
   hurt(game: Game, victim: Player, from: Player | null): void;
+  /** Optional: someone is holding E on something the director started (p.action). Keep going? */
+  keepActing?(game: Game, p: Player): boolean;
+  /** Optional: they held E long enough. */
+  finishAction?(game: Game, p: Player): void;
 }
 
 /** A bomb site in Bomb Defuse: a room. */
@@ -115,10 +120,11 @@ export interface Objective {
   matchOver: boolean;
   wave: number; // Last Stand
   enemiesLeft: number; // Last Stand
+  mission: MissionView | null; // Missions: the objectives, twists and side goals
 }
 
 function emptyObjective(): Objective {
-  return { attackers: -1, sites: [], bomb: null, hostage: null, extract: null, roundEndsAt: -1, matchOver: false, wave: 0, enemiesLeft: 0 };
+  return { attackers: -1, sites: [], bomb: null, hostage: null, extract: null, roundEndsAt: -1, matchOver: false, wave: 0, enemiesLeft: 0, mission: null };
 }
 
 /** A door in a wall gap. `angle` is how far it has swung on its hinge, in radians: 0 is shut,
@@ -638,7 +644,7 @@ export class Game {
     if (attach) p.nextAttach = attachRecord(loadout, attach);
     if (gear) p.nextGear = [...gear];
     if (roles) p.nextRoles = [...roles];
-    if (this.director && p.alive && this.mode !== 'laststand') {
+    if (this.director && p.alive && !this.rules.coop) {
       // Training: new guns right away, fully loaded.
       p.loadout = [...loadout];
       p.attach = { ...p.nextAttach };
@@ -1692,8 +1698,8 @@ export class Game {
       p.protectedUntil = this.time + SPAWN_PROTECTION;
     }
     if (!this.roundActive) return;
-    // The bomb.
-    if (o.bomb && this.time >= o.bomb.explodeAt) {
+    // The bomb. (Missions run their own bomb.)
+    if (this.mode === 'bomb' && o.bomb && this.time >= o.bomb.explodeAt) {
       const b = o.bomb;
       o.bomb = null;
       this.blasts.push({ kind: 'frag', x: b.x, y: b.y, time: this.time });
@@ -1720,7 +1726,7 @@ export class Game {
             h.x += ((t.x - h.x) / d) * budget; h.y += ((t.y - h.y) / d) * budget; budget = 0;
           }
         }
-        if (o.extract && Math.hypot(h.x - o.extract.x, h.y - o.extract.y) < o.extract.r) {
+        if (this.mode === 'hostage' && o.extract && Math.hypot(h.x - o.extract.x, h.y - o.extract.y) < o.extract.r) {
           this.endRound(o.attackers, `Hostage rescued. ${TEAM_NAMES[o.attackers]} wins the round`);
           return;
         }
@@ -1778,6 +1784,7 @@ export class Game {
   }
 
   private canKeepActing(p: Player): boolean {
+    if (this.director?.keepActing) return this.director.keepActing(this, p);
     const o = this.objective;
     if (p.action === 'plant') return !o.bomb && !!this.siteAt(p);
     if (p.action === 'defuse') return !!o.bomb && Math.hypot(p.x - o.bomb.x, p.y - o.bomb.y) < BOMB.reach;
@@ -1785,6 +1792,7 @@ export class Game {
   }
 
   private finishAction(p: Player): void {
+    if (this.director?.finishAction) { this.director.finishAction(this, p); p.action = ''; return; }
     const o = this.objective;
     if (p.action === 'plant') {
       o.bomb = { x: p.x, y: p.y, site: this.siteAt(p)?.name ?? '', explodeAt: this.time + BOMB.fuse };
@@ -1799,7 +1807,27 @@ export class Game {
     p.action = '';
   }
 
-  private dropHostage(): void {
+  /** A big explosion (Missions: the weapons cache, a bomb that wasn't defused). Hurts anyone in the open nearby. */
+  explode(x: number, y: number, radius: number): void {
+    this.blasts.push({ kind: 'frag', x, y, time: this.time });
+    this.sound('bomb', x, y, -1);
+    for (const p of this.players) {
+      if (!p.alive) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < radius && this.clearLine(x, y, p.x, p.y, false)) this.damage(p, 200 * (1 - d / radius) + 40, null, '', { x, y });
+    }
+  }
+
+  /** p starts leading the hostage (Missions use this too). */
+  escortHostage(p: Player): void {
+    const h = this.objective.hostage;
+    if (!h) return;
+    h.escort = p.id;
+    p.escorting = true;
+    this.hostageTrail = [];
+  }
+
+  dropHostage(): void {
     const h = this.objective.hostage;
     if (!h) return;
     for (const p of this.players) if (p.id === h.escort) p.escorting = false;

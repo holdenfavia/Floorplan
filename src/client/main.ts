@@ -16,6 +16,8 @@ import { drawKillFeed } from './modehud';
 import { drawKillcam } from './killcamhud';
 import type { KillcamFrame } from '../sim/killcam';
 import { MODE_LIST, MODES } from '../sim/modes';
+import { dailyMissions, dayKey, TIERS } from '../sim/missionplan';
+import { buildMissionBoard, missionCard, saveStars, starsFor } from './missionboard';
 import { ENV_LIST, ENVS, SIZE_LIST, SIZES } from '../sim/environments';
 import { TIME_LIST } from '../sim/night';
 import { buildSettings } from './home';
@@ -237,7 +239,7 @@ $('loadout-done').addEventListener('click', closeLoadout);
 
 // --- Home screen tabs: Play, Loadouts, Settings (keybinds are a section of Settings) -------------------------------
 
-type Tab = 'play' | 'loadouts' | 'settings';
+type Tab = 'play' | 'missions' | 'loadouts' | 'settings';
 const navButtons = [...menu.querySelectorAll<HTMLButtonElement>('.home-nav button[data-tab]')];
 function showTab(tab: Tab): void {
   for (const b of navButtons) {
@@ -249,6 +251,10 @@ function showTab(tab: Tab): void {
 }
 for (const b of navButtons) b.addEventListener('click', () => showTab(b.dataset.tab as Tab));
 buildSettings($('settings'));
+
+// Missions tab: today's three co-op missions. Play makes a lobby for that mission (public or private as set on Play).
+const renderBoard = buildMissionBoard($('mission-board'), (index) => void connectAndSend({ t: 'create', name: playerName(), public: newPublic, mission: index }));
+let savedResult = ''; // the mission result already saved to this browser's stars
 
 // Settings (with keybinds inside) can also be opened over a match from the Esc menu.
 const sheet = $<HTMLDivElement>('sheet');
@@ -328,6 +334,33 @@ audio.world = {
   },
 };
 let lastTime = performance.now();
+
+// --- Missions lobby: pick one of today's missions instead of map, size and time ----------------------
+
+const missionChips = $<HTMLDivElement>('mission-chips');
+let briefShown = '';
+function showMissionPick(lobby: LobbyInfo, iAmHost: boolean): void {
+  const on = lobby.mode === 'missions';
+  $('mission-pick').hidden = !on;
+  $('map-pick').hidden = on;
+  $('map-options').hidden = on;
+  if (!on) return;
+  const day = lobby.mission?.day ?? dayKey();
+  const index = lobby.mission?.index ?? 0;
+  const plans = dailyMissions(day);
+  missionChips.replaceChildren(...plans.map((p, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = `${TIERS[p.tier]}: ${p.name.replace('Operation ', '')}`;
+    b.classList.toggle('picked', i === index);
+    b.setAttribute('aria-pressed', String(i === index));
+    b.disabled = !iAmHost;
+    b.addEventListener('click', () => conn?.send({ t: 'mission', index: i }));
+    return b;
+  }));
+  const key = `${day}/${index}/${starsFor(plans[index].id)}`;
+  if (briefShown !== key) { briefShown = key; $('mission-brief').replaceChildren(missionCard(plans[index])); }
+}
 
 // --- Lobby browser (home screen) ---------------------------------------------------------
 // The server sends every public lobby whenever something changes; filters work right here.
@@ -470,7 +503,7 @@ function show(screen: Screen): void {
 nameInput.value = localStorage.getItem('floorplan-name') ?? '';
 {
   const tab = localStorage.getItem('floorplan-tab');
-  showTab(new URLSearchParams(location.search).has('code') ? 'play' : tab === 'loadouts' ? tab : tab === 'keybinds' || tab === 'settings' ? 'settings' : 'play');
+  showTab(new URLSearchParams(location.search).has('code') ? 'play' : tab === 'loadouts' || tab === 'missions' ? tab : tab === 'keybinds' || tab === 'settings' ? 'settings' : 'play');
 }
 // A link like floorplan.fly.dev/?code=47 fills in the code for you.
 codeInput.value = new URLSearchParams(location.search).get('code')?.replace(/\D/g, '').slice(0, 2) ?? '';
@@ -547,6 +580,7 @@ function wire(c: Connection): void {
     $<HTMLSpanElement>('pause-code').textContent = lobby.code;
     showMapThumbs(lobby);
     const iAmHost = lobby.host === lobby.you;
+    showMissionPick(lobby, iAmHost);
     const me = lobby.members.find((m) => m.id === lobby.you);
     const mode = MODES[lobby.mode];
     for (const b of modeButtons.querySelectorAll('button')) {
@@ -643,7 +677,7 @@ function wire(c: Connection): void {
     $('pause-note').textContent = c.training ? 'Loadout changes are yours right away. Grenades and gadgets refill each time you fill a building.' : 'Loadout changes take effect when you next spawn.';
     $('quit').textContent = c.training ? 'Leave training' : 'Leave match';
   };
-  c.onLeft = () => show('menu');
+  c.onLeft = () => { renderBoard(); show('menu'); };
   c.onEnded = () => { if (c.lobby) c.onLobby(c.lobby); show('lobby'); };
   c.onError = (message) => { menuStatus.textContent = message; if (!lobbyScreen.hidden) lobbyStatus.textContent = message; };
   c.onClosed = () => {
@@ -781,6 +815,8 @@ function applySnapshots(snaps: ReceivedSnapshot[], myId: number, now: number): v
   game.syncWood(s.wood ?? [], s.smashed ?? []); // chipped and broken tables and crates
   game.mode = s.mode;
   game.objective = s.objective;
+  const mr = s.objective.mission;
+  if (mr && mr.phase === 'done' && savedResult !== `${mr.id}@${mr.endedAt}`) { savedResult = `${mr.id}@${mr.endedAt}`; saveStars(mr.id, mr.stars); }
   game.kills.length = 0;
   game.kills.push(...s.kills);
   game.scores = s.scores;

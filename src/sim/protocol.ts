@@ -17,12 +17,13 @@ import type { LobbyListing } from './lobbylist';
 /** Messages between the browser and the game server (sent as JSON over a WebSocket). */
 
 export type ClientMessage =
-  | { t: 'create'; name: string; public?: boolean } // make a new lobby and get its code (public: listed in the lobby browser, the default)
+  | { t: 'create'; name: string; public?: boolean; mission?: number } // make a new lobby and get its code (public: listed in the lobby browser, the default; mission: a Missions lobby for today's mission 0-2)
   | { t: 'join'; name: string; code: string } // join a friend's lobby by its 2-digit code
   | { t: 'team'; team: number } // switch to the other team while in the lobby
   | { t: 'start' } // host only: start the match
   | { t: 'mode'; mode: ModeId } // host only, in the lobby: pick the game mode
   | { t: 'map'; pick: MapPick; code?: string } // host only, in the lobby: pick the kind of map (or random, or 'custom' with a map editor share code)
+  | { t: 'mission'; index: number } // host only, in a Missions lobby: which of today's three missions
   | { t: 'time'; pick: TimePick } // host only, in the lobby: day, night, or mixed
   | { t: 'mapsize'; size: MapSize } // host only, in the lobby: tiny, small, average, large or gigantic
   | { t: 'privacy'; public: boolean } // host only: show the lobby in the lobby browser, or keep it code-only
@@ -53,6 +54,7 @@ export interface LobbyInfo {
   timePick: TimePick; // day, night, or mixed
   mapSize: MapSize; // how big the generated maps are
   unlimited: boolean; // false: 2 vs 2, true: the host switched the lobby to Unlimited players
+  mission?: { day: string; index: number }; // Missions mode: today's date (as the server sees it) and which mission
 }
 
 export interface RosterEntry {

@@ -1,6 +1,8 @@
 import { key } from './keybinds';
 import type { Game, Player } from '../sim/game';
 import { BOMB, GUN_GAME_ORDER, MODES } from '../sim/modes';
+import { TIERS } from '../sim/missionplan';
+import { drawMissionFloor, drawMissionPanel, missionGoal } from './missionhud';
 import type { KillEvent } from '../sim/protocol';
 import { WEAPONS } from '../sim/weapons';
 import { GEAR, type GearId } from '../sim/gear';
@@ -54,8 +56,9 @@ export function drawObjectiveFloor(ctx: Ctx, game: Game): void {
     ctx.font = `700 16px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('WAY OUT', e.x, e.y - e.r - 14);
+    ctx.fillText(o.mission ? 'EXFIL' : 'WAY OUT', e.x, e.y - e.r - 14);
   }
+  if (o.mission) drawMissionFloor(ctx, game);
   ctx.textBaseline = 'alphabetic';
 }
 
@@ -131,6 +134,8 @@ function goalLine(game: Game, me: Player): string {
     case 'laststand':
       if (o.matchOver) return 'Overrun! Starting again...';
       return o.wave === 0 || o.roundEndsAt >= 0 ? `Get ready: wave ${o.wave + 1} is coming` : `Wave ${o.wave}  ·  ${o.enemiesLeft} enemies left`;
+    case 'missions':
+      return missionGoal(game, me);
     case 'snd':
       return `$${me.money}  ·  ${MODES.snd.goal}`;
     default:
@@ -170,6 +175,11 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
     const left = ends - game.time;
     ctx.fillStyle = o.bomb ? (Math.floor(game.time * 4) % 2 ? '#ff5a4f' : '#ffb0a8') : left < 20 ? '#ffb340' : 'rgba(255,255,255,0.9)';
     ctx.fillText((o.bomb ? 'BOMB ' : '') + clock(left), x + W - 12, y + 16);
+  } else if (o.mission) {
+    ctx.textAlign = 'right';
+    ctx.font = `600 12px ${FONT}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.fillText(TIERS[o.mission.tier]?.toUpperCase() ?? '', x + W - 12, y + 16);
   } else if (m.coop) {
     ctx.textAlign = 'right';
     ctx.font = `700 15px ${FONT}`;
@@ -196,10 +206,11 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
     ctx.beginPath(); ctx.roundRect(bx - 10, by - 26, bw + 20, 44, 8); ctx.fill();
     ctx.fillStyle = '#fff';
     ctx.font = `700 13px ${FONT}`;
-    ctx.fillText(me.action === 'plant' ? 'PLANTING... keep holding E' : 'DEFUSING... keep holding E', vw / 2, by - 10);
+    const doing = { plant: 'PLANTING', defuse: 'DEFUSING', download: 'DOWNLOADING', charge: 'SETTING CHARGE' }[me.action];
+    ctx.fillText(`${doing}... keep holding ${key('interact')}`, vw / 2, by - 10);
     ctx.fillStyle = 'rgba(255,255,255,0.15)';
     ctx.fillRect(bx, by + 2, bw, 6);
-    ctx.fillStyle = me.action === 'plant' ? '#ff5a4f' : '#5ad17a';
+    ctx.fillStyle = me.action === 'plant' || me.action === 'charge' ? '#ff5a4f' : me.action === 'download' ? '#6fb6ff' : '#5ad17a';
     ctx.fillRect(bx, by + 2, bw * f, 6);
   }
   // Down: when you're back, or that you're out for the round.
@@ -210,9 +221,11 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
     ctx.shadowBlur = 6;
     const text = me.respawnAt >= 0 ? `Back in ${Math.max(1, Math.ceil(me.respawnAt - game.time))}...`
       : m.rounds ? 'You\'re down. Watching until the next round'
+      : o.mission ? 'You\'re down for this mission. Watching your squad'
       : m.coop ? 'You\'re down. You get back up when your squad clears the wave' : '';
     if (text) ctx.fillText(text, vw / 2, vh * 0.72);
   }
+  if (o.mission) drawMissionPanel(ctx, game, vw, vh);
   ctx.restore();
 }
 

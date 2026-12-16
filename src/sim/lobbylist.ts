@@ -9,6 +9,7 @@ export interface LobbyListing {
   mode: ModeId;
   mapPick: MapPick;
   customName?: string; // mapPick 'custom': the map's name
+  missionName?: string; // Missions mode: "Operation Grey Lantern"
   mapSize: MapSize;
   timePick: TimePick;
   players: number;
@@ -41,12 +42,14 @@ export function filterListings(list: LobbyListing[], f: ListingFilter): LobbyLis
 }
 
 /** Words for the browser's columns. */
-export function mapLabel(l: Pick<LobbyListing, 'mapPick' | 'customName'>): string {
+export function mapLabel(l: Pick<LobbyListing, 'mapPick' | 'customName'> & { missionName?: string }): string {
+  if (l.missionName) return l.missionName;
   if (l.mapPick === 'random') return 'Random';
   if (l.mapPick === 'custom') return l.customName ? `Custom: "${l.customName}"` : 'Custom';
   return ENVS[l.mapPick]?.name ?? l.mapPick;
 }
 export function detailLabel(l: LobbyListing): string {
+  if (l.missionName) return "Today's mission";
   const time = TIME_LIST.find((t) => t.id === l.timePick)?.name ?? 'Day';
   return l.mapPick === 'custom' ? time : `${time} · ${SIZES[l.mapSize]?.name ?? 'Average'}`;
 }

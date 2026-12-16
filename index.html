@@ -20,6 +20,7 @@
         <h1>Floorplan</h1>
         <p class="tagline">Slow, tactical 2v2 room clearing.</p>
         <button type="button" data-tab="play" class="picked">Play</button>
+        <button type="button" data-tab="missions">Missions</button>
         <button type="button" data-tab="loadouts">Loadouts</button>
         <button type="button" data-tab="settings">Settings</button>
         <button type="button" id="open-editor">Map editor</button>
@@ -73,6 +74,11 @@
           <p class="kit">Taking: <span id="menu-kit"></span> <button type="button" class="link" id="menu-loadout">change</button></p>
           <p class="status" id="menu-status"></p>
         </form>
+        <!-- Missions: today's three co-op missions against bots -->
+        <section class="tab tab-wide" data-tab="missions" hidden>
+          <h2>Daily missions</h2>
+          <div id="mission-board"></div>
+        </section>
         <section class="tab" data-tab="loadouts" hidden>
           <h2>Preferred loadouts</h2>
           <p class="note">Keep three. The one you pick on the left is what you take into every lobby. Click a gun or gadget to swap it.</p>
@@ -106,7 +112,13 @@
           <div class="lr-chips" id="modes"></div>
           <p class="lr-blurb" id="mode-blurb"></p>
         </section>
-        <section>
+        <!-- Missions mode: which of today's missions, instead of map, size and time -->
+        <section id="mission-pick" hidden>
+          <p class="slot-label">Today's mission</p>
+          <div class="lr-chips" id="mission-chips"></div>
+          <div id="mission-brief"></div>
+        </section>
+        <section id="map-pick">
           <p class="slot-label">Map</p>
           <div class="lr-gallery" id="maps"></div>
           <p class="lr-blurb" id="map-blurb"></p>
@@ -123,7 +135,7 @@
           </div>
           <button type="button" class="link" id="custom-save" hidden>Save this map to My maps</button>
         </section>
-        <div class="lr-two">
+        <div class="lr-two" id="map-options">
           <section>
             <p class="slot-label">Map size</p>
             <div class="lr-sizes" id="mapsizes"></div>
