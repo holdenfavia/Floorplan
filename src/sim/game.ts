@@ -307,7 +307,8 @@ export interface Beam { x: number; y: number; aim: number }
 
 export interface Ping { team: number; x: number; y: number; time: number; until?: number; r?: number }
 
-interface Circle { x: number; y: number; r: number }
+/** A smoke cloud: its circle, and the walls near it (smoke doesn't get past them). */
+interface Circle { x: number; y: number; r: number; walls?: Rect[] }
 
 export interface Tracer {
   x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number;
@@ -849,7 +850,22 @@ export class Game {
 
   /** Smoke clouds that are out right now. */
   smokes(): Circle[] {
-    return this.thrown.filter((t) => t.kind === 'smoke' && t.active && t.radius > 0).map((t) => ({ x: t.x, y: t.y, r: t.radius }));
+    const key = `${this.time}:${this.sightStamp}:${this.thrown.length}`;
+    if (key === this.smokeKey) return this.smokeCache;
+    const all = this.sightBlockers();
+    this.smokeKey = key;
+    this.smokeCache = this.thrown.filter((t) => t.kind === 'smoke' && t.active && t.radius > 0)
+      .map((t) => ({ x: t.x, y: t.y, r: t.radius, walls: nearRects(all, t.x, t.y, t.radius + 2) }));
+    return this.smokeCache;
+  }
+  private smokeKey = '';
+  private smokeCache: Circle[] = [];
+
+  /** Is there smoke at (x, y) from cloud s? Inside its circle and not cut off from its middle by a wall. */
+  private smokeAt(s: Circle, x: number, y: number): boolean {
+    const d = Math.hypot(x - s.x, y - s.y);
+    if (d > s.r) return false;
+    return !s.walls || d < 1 || castRay(s.x, s.y, Math.atan2(y - s.y, x - s.x), d, s.walls) >= d - 0.01;
   }
 
   /** How far you can see along a ray: walls, closed doors and smoke all stop it.
@@ -858,9 +874,17 @@ export class Game {
     let d = castRay(ox, oy, angle, max, blockers);
     const dx = Math.cos(angle), dy = Math.sin(angle);
     for (const s of smokes) {
-      if ((ox - s.x) ** 2 + (oy - s.y) ** 2 < s.r * s.r) { d = Math.min(d, SMOKE.seeInside); continue; }
-      const t = rayCircle(ox, oy, dx, dy, s.x, s.y, s.r);
-      if (t < d) d = Math.min(d, t + 10);
+      if (this.smokeAt(s, ox, oy)) { d = Math.min(d, SMOKE.seeInside); continue; }
+      const inCircle = (ox - s.x) ** 2 + (oy - s.y) ** 2 < s.r * s.r; // e.g. next room over, behind a wall
+      const t0 = inCircle ? 0 : rayCircle(ox, oy, dx, dy, s.x, s.y, s.r);
+      if (t0 >= d) continue;
+      // Smoke fills only the room it's in: walk through the circle until the first spot the smoke reaches.
+      const along = (s.x - ox) * dx + (s.y - oy) * dy;
+      const half = Math.sqrt(Math.max(0, s.r * s.r - ((ox - s.x) ** 2 + (oy - s.y) ** 2 - along * along)));
+      const t1 = Math.min(d, along + half); // where the ray leaves the circle
+      for (let t = Math.max(0, t0); t <= t1; t += 8) {
+        if (this.smokeAt(s, ox + dx * t, oy + dy * t)) { d = Math.min(d, t + 10); break; }
+      }
     }
     return d;
   }

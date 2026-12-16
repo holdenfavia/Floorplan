@@ -139,3 +139,18 @@ function openRow(g: Game): { x: number; y: number } {
   g.step(new Map([[b.id, li]]), 1 / 60);
   ok(b.light && b.jammed === 0, 'it wears off: flashlight back');
 }
+
+// Smoke stays in its room: it blocks sight on its side of a wall, but not on the other side.
+{
+  const { g, a, b } = setup('smoke');
+  const wall = g.map.blocks.find((w) => (w.kind ?? 'wall') === 'wall' && w.h > 300 && w.w < 40 && w.x > 300)!;
+  const y = wall.y + wall.h / 2;
+  // A cloud right against the wall's left side.
+  g.thrown.push({ id: 999, kind: 'smoke', owner: a.id, team: a.team, x: wall.x - 30, y, vx: 0, vy: 0, timer: 0, active: true, life: 10, radius: 115, door: -1, next: 0, burst: 0, dir: 0 });
+  // Two players on the right side, inside the circle's reach but past the wall.
+  place(a, wall.x + wall.w + 20, y - 90, Math.PI / 2); place(b, wall.x + wall.w + 20, y + 60, -Math.PI / 2);
+  ok(g.canSee(a, b), 'smoke does not leak through the wall: the next room is clear');
+  // And on the smoke's side it still blocks.
+  place(a, wall.x - 160, y - 70, 0.35); place(b, wall.x - 20, y + 30, Math.PI);
+  ok(!g.canSee(a, b), 'on its own side the smoke still hides people');
+}

@@ -22,6 +22,7 @@ export const PATCHES: Patch[] = [
       { text: 'Gas grenade: a cloud that hurts anyone inside. Walls stop it.', big: true },
       { text: 'Sticky charge: sticks to walls and doors, press the grenade key again to blow it.', big: true },
       { text: 'EMP: one use, map-wide. Enemy gadgets and flashlights die for 8 seconds.', big: true },
+      { text: 'Smoke stays in its room: it no longer spills through walls.', big: true },
     ],
   },
   {

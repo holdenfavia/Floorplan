@@ -258,6 +258,7 @@ export function drawSmoke(ctx: Ctx, game: Game): void {
     const fade = Math.min(1, t.life / SMOKE.fadeTime);
     const [c0, c1, c2] = ['rgba(196,198,200,0.85)', 'rgba(170,173,176,0.6)', 'rgba(150,153,156,0)'];
     ctx.save();
+    clipToRoom(ctx, game, t.x, t.y, SMOKE.radius); // smoke fills the room it's in, not the next one
     ctx.globalAlpha = 0.9 * fade;
     for (let i = 0; i < 9; i++) {
       const a = (i / 9) * Math.PI * 2 + game.time * 0.08 * (i % 2 ? 1 : -1) + t.id;
@@ -275,11 +276,36 @@ export function drawSmoke(ctx: Ctx, game: Game): void {
   }
 }
 
+/** Clips drawing to what can be reached in a straight line from (x, y) within r: walls cut it off,
+ *  open doorways and breach holes let it through. Worked out again only when doors or walls change. */
+const roomClips = new Map<string, { x: number; y: number }[]>();
+function clipToRoom(ctx: Ctx, game: Game, x: number, y: number, r: number): void {
+  const rects = game.sightBlockers();
+  const key = `${Math.round(x)},${Math.round(y)},${r},${rects.length},${game.doors.map((d) => d.angle.toFixed(2)).join('')}`;
+  let pts = roomClips.get(key);
+  if (!pts) {
+    if (roomClips.size > 40) roomClips.clear();
+    pts = [];
+    const reach = r * 1.15; // a little past the edge so the soft puffs aren't cut off
+    for (let i = 0; i < 96; i++) {
+      const a = (i / 96) * Math.PI * 2;
+      const d = castRay(x, y, a, reach, rects);
+      pts.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d });
+    }
+    roomClips.set(key, pts);
+  }
+  ctx.beginPath();
+  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.clip();
+}
+
 /** Gas: a thin, see-through yellow-green haze, made of soft puffs that only fill the space walls don't cut off. */
 function drawGas(ctx: Ctx, game: Game, t: { x: number; y: number; radius: number; life: number; id: number }): void {
   const fade = Math.min(1, t.life / GAS.fadeTime);
   const spots = spotsFor(game, t.x, t.y, GAS.radius).filter((p) => p.d <= t.radius);
   ctx.save();
+  clipToRoom(ctx, game, t.x, t.y, GAS.radius);
   ctx.globalAlpha = 0.5 * fade;
   for (const p of spots) {
     const drift = 0.5 + 0.5 * Math.sin(game.time * (0.8 + p.s) + p.s * 30);
