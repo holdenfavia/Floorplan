@@ -34,11 +34,18 @@ export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
       ctx.beginPath(); ctx.arc(t.x, t.y, SENSOR.radius * sweep, 0, Math.PI * 2); ctx.stroke();
     }
     if (t.kind === 'claymore' && t.wire) {
-      // Trip wire across a doorway or hole: plain to your team, a faint glint to an enemy who has spotted the claymore.
+      // Trip wire across a doorway or hole: red to your team, a bright shimmering line to an enemy who can see it.
       const [x1, y1, x2, y2] = t.wire;
       const mine = t.team === viewer.team;
-      ctx.strokeStyle = mine ? (t.active ? 'rgba(255,70,50,0.75)' : 'rgba(255,200,120,0.4)') : 'rgba(225,225,215,0.3)';
-      ctx.lineWidth = mine ? 1.2 : 0.7;
+      if (!mine) {
+        // Enemy wire: a bright, slowly shimmering line with a soft glow so it reads at a glance.
+        const shimmer = 0.75 + 0.25 * Math.sin(game.time * 5 + t.id);
+        ctx.strokeStyle = `rgba(255,240,200,${0.25 * shimmer})`;
+        ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      }
+      ctx.strokeStyle = mine ? (t.active ? 'rgba(255,70,50,0.75)' : 'rgba(255,200,120,0.4)') : 'rgba(255,250,230,0.95)';
+      ctx.lineWidth = mine ? 1.2 : 1.8;
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       // The wire runs back to the claymore along the floor.
       const near = Math.hypot(x1 - t.x, y1 - t.y) < Math.hypot(x2 - t.x, y2 - t.y) ? [x1, y1] : [x2, y2];

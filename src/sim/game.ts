@@ -2196,10 +2196,12 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
   const players = game.players.filter((p) =>
     !eyes || p === viewer || p.team === team || eyes.some((e) => e === p || game.canSee(e, p)));
   // Smoke clouds are seen by everyone. Other grenades and gadgets only if they're yours or your
-  // team's, you can see them, or they landed close enough to hear (a claymore is set down quietly: only seen).
+  // team's, you can see them, or they landed close enough to hear (a claymore is set down quietly: only seen, or its trip wire seen).
   const thrown = game.thrown.filter((t) =>
     !eyes || t.team === team || (t.kind === 'smoke' && t.active)
-    || eyes.some((e) => (t.kind !== 'claymore' && Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius) || game.canSeePoint(e, t.x, t.y)));
+    || eyes.some((e) => (t.kind !== 'claymore' && Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius) || game.canSeePoint(e, t.x, t.y)
+      || (t.wire && (game.canSeePoint(e, (t.wire[0] + t.wire[2]) / 2, (t.wire[1] + t.wire[3]) / 2)
+        || game.canSeePoint(e, t.wire[0], t.wire[1]) || game.canSeePoint(e, t.wire[2], t.wire[3])))));
   // Only noises close enough to hear: near you (or near whoever you're watching). Your own are always sent.
   const sounds = game.sounds.filter((e) => game.time - e.time < 0.5 && (!eyes || e.src === viewerId
     || eyes.some((v) => Math.hypot(e.x - v.x, e.y - v.y) < (e.sup ? SUPPRESSED_RANGE : HEAR_RANGE[e.k] * (e.k === 'step' ? 0.35 + 0.65 * (e.q ?? 1) : 1)))));

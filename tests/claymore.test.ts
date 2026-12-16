@@ -107,3 +107,22 @@ import { generateHouse } from '../src/sim/housegen';
   run(g, 0.02, plant(a));
   ok(!g.thrown[0].wire, 'out in the open: no trip wire');
 }
+// The enemy sees a doorway trip wire from the far side even when the claymore itself is out of view.
+{
+  const g = new Game(generateHouse(12345), 'elimination');
+  const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['frag', 'claymore', 'alarm'])!;
+  const b = g.addPlayer('B', 2, 1)!;
+  const d = g.doors.find((q) => !q.broken)!;
+  d.broken = true; d.open = true;
+  const v = d.h >= d.w, cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+  place(a, v ? cx - 34 : cx, v ? cy : cy - 34, v ? 0 : Math.PI / 2);
+  place(b, 3000, 3000, 0);
+  run(g, 0.02, plant(a));
+  const c = g.thrown.find((t) => t.kind === 'claymore')!;
+  if (c?.wire) {
+    // Stand straight out from the doorway on the far side, looking through it.
+    place(b, v ? cx + 160 : cx, v ? cy : cy + 160, v ? Math.PI : -Math.PI / 2);
+    const sees = snapshotFor(g, b.id).thrown.some((t) => t.kind === 'claymore');
+    ok(sees, 'enemy looking through the doorway sees the wire');
+  } else ok(false, 'rigged for the visibility check');
+}
