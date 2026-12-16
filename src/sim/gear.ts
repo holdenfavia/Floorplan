@@ -2,7 +2,7 @@
  *  Every number here is tuning. Change them to make a grenade stronger, longer or rarer. */
 
 export type GrenadeId = 'frag' | 'flash' | 'smoke' | 'molotov' | 'stinger' | 'gas' | 'sticky' | 'emp';
-export type GadgetId = 'breach' | 'shaped' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm' | 'punch';
+export type GadgetId = 'breach' | 'shaped' | 'sensor' | 'decoy' | 'doorcam' | 'barricade' | 'alarm' | 'punch' | 'morphine' | 'saline';
 export type GearId = GrenadeId | GadgetId;
 
 /** What you carry in the three throwable slots: [grenade, gadget 1, gadget 2]. The two gadgets are different. */
@@ -15,7 +15,7 @@ export interface GearInfo {
   slot: 'grenade' | 'gadget';
   count: number; // how many you get each round
   unlimited?: boolean; // never runs out (count is just what the HUD would show)
-  role?: 'attack' | 'defend'; // gadgets: which side gets it in attack/defend modes (Bomb Defuse, Hostage Rescue)
+  role?: 'attack' | 'defend' | 'both'; // gadgets: which side gets it in attack/defend modes (Bomb Defuse, Hostage Rescue)
   blurb: string; // one line shown in the loadout picker
 }
 
@@ -35,14 +35,16 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'decoy', name: 'Decoy', slot: 'gadget', count: 2, role: 'attack', blurb: 'Throw it down. It fakes bursts of gunfire for 8s so enemies look the wrong way.' },
   { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 4, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s, look at it to see a narrow, fixed slice straight through to the other side.' },
   { id: 'barricade', name: 'Barricade', slot: 'gadget', count: 4, role: 'defend', blurb: 'Board up a door (stand next to one). Nobody can open it; only a breaching charge gets through.' },
+  { id: 'morphine', name: 'Morphine syringe', slot: 'gadget', count: 2, role: 'both', blurb: 'Heals 50 health. Face a hurt teammate next to you to inject them, or press it with nobody there to inject yourself. Takes 1.5s standing still; move to stop.' },
+  { id: 'saline', name: 'Saline bag', slot: 'gadget', count: 1, role: 'both', blurb: 'Only one. Stand over a teammate who went down and press it to bring them back up with 40 health. Takes 4s standing still; move to stop.' },
   { id: 'alarm', name: 'Trip alarm', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. When an enemy walks past it, it marks them for your team for 3s. Enemies can shoot it.' },
 ];
 
 export const GEAR = Object.fromEntries(GEAR_LIST.map((g) => [g.id, g])) as Record<GearId, GearInfo>;
 export const GRENADES = GEAR_LIST.filter((g) => g.slot === 'grenade');
 export const GADGETS = GEAR_LIST.filter((g) => g.slot === 'gadget');
-export const ATTACK_GADGETS = GADGETS.filter((g) => g.role === 'attack');
-export const DEFEND_GADGETS = GADGETS.filter((g) => g.role === 'defend');
+export const ATTACK_GADGETS = GADGETS.filter((g) => g.role === 'attack' || g.role === 'both');
+export const DEFEND_GADGETS = GADGETS.filter((g) => g.role === 'defend' || g.role === 'both');
 
 /** In attack/defend modes you pick two gadgets for each side: [attacking 1, attacking 2, defending 1, defending 2]. */
 export type RoleGadgets = [GadgetId, GadgetId, GadgetId, GadgetId];
@@ -117,6 +119,11 @@ export const DOORCAM = { plantTime: 0.5, armTime: 0.4, duration: 8, range: 520, 
 export const BARRICADE = { plantTime: 1.0 };
 /** Window punch: reach = how close (from your edge) the glass must be; cut = damage from climbing through broken glass. */
 export const PUNCH = { reach: 24, busyTime: 0.5, cut: 8 };
+/** Morphine: heal amount, how long the injection takes, and how close a teammate must be (from your edge to theirs).
+ *  faceDeg: you inject a teammate only if you're facing them, within this many degrees; otherwise yourself. */
+export const MORPHINE = { heal: 50, time: 1.5, reach: 30, faceDeg: 70 };
+/** Saline: stand within reach of a downed teammate's body; after `time` they get back up with `health`. */
+export const SALINE = { time: 4, reach: 34, health: 40 };
 export const ALARM = { armTime: 1, radius: 75, alertTime: 3, scanEvery: 0.3, duration: 90, hitRadius: 7 };
 
 /** Blindness above this (seconds left) means you see nothing past arm's reach. */
