@@ -9,7 +9,7 @@ import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, MELEE, PLAYER, RO
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, PUNCH, SENSOR, SMOKE, THROW,
+  ALARM, BARRICADE, CLAYMORE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, PUNCH, SENSOR, SMOKE, THROW,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -285,8 +285,8 @@ export interface Thrown {
 }
 
 /** An explosion or flash going off, shown for a moment to everyone (they're loud). */
-/** doorblow: a door blown off its hinges by a shotgun; `a` is the way it flew. */
-export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped' | 'doorblow'; x: number; y: number; time: number; a?: number }
+/** doorblow: a door blown off its hinges by a shotgun; `a` is the way it flew. claymore: `a` is the way it faced. */
+export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped' | 'claymore' | 'doorblow'; x: number; y: number; time: number; a?: number }
 
 /** What one viewer last saw of things that change where they may not be looking. */
 export interface SightMemory { epoch: number; doors: number[]; broken: boolean[]; holes: Hole[]; blasts: Set<Blast> }
@@ -1291,8 +1291,10 @@ export class Game {
     // Sensors and decoys on the ground can be shot to pieces.
     let gadget: Thrown | null = null;
     for (const g of this.thrown) {
-      if (g.kind !== 'sensor' && g.kind !== 'decoy' && g.kind !== 'alarm') continue;
-      const t = rayCircle(shooter.x, shooter.y, dx, dy, g.x, g.y, g.kind === 'sensor' ? SENSOR.hitRadius : g.kind === 'alarm' ? ALARM.hitRadius : DECOY.hitRadius);
+      if (g.kind !== 'sensor' && g.kind !== 'decoy' && g.kind !== 'alarm' && g.kind !== 'claymore') continue;
+      if (g.kind === 'claymore' && g.team === shooter.team) continue; // your team's own claymores: bullets pass over them
+      const t = rayCircle(shooter.x, shooter.y, dx, dy, g.x, g.y, g.kind === 'sensor' ? SENSOR.hitRadius : g.kind === 'alarm' ? ALARM.hitRadius
+        : g.kind === 'claymore' ? CLAYMORE.hitRadius : DECOY.hitRadius);
       if (t < dist) { dist = t; victim = null; gadget = g; }
     }
     const muzzle = Math.min(PLAYER.radius + (w.barrelLength ?? 16), dist);
@@ -1861,6 +1863,14 @@ export class Game {
       this.thrown.push({ ...base, x, y, timer: charge.fuse, door: di });
       p.throwLeft = charge.plantTime;
       this.sound('plant', x, y, p.id);
+    } else if (kind === 'claymore') {
+      // Set down just in front of your feet (closer if a wall is in the way), facing where you aim.
+      const room = castRay(p.x, p.y, p.aim, CLAYMORE.setDown + 8, this.sightBlockers());
+      const off = Math.max(0, Math.min(CLAYMORE.setDown, room - 8));
+      const x = p.x + Math.cos(p.aim) * off, y = p.y + Math.sin(p.aim) * off;
+      this.thrown.push({ ...base, x, y, timer: CLAYMORE.armTime });
+      p.throwLeft = CLAYMORE.plantTime;
+      this.sound('plant', x, y, p.id);
     } else if (kind === 'barricade') {
       const di = pickDoor(this.doors, p, this.map.blocks, DOOR.reach + 10);
       if (di < 0 || this.doors[di].locked) return;
@@ -1926,9 +1936,9 @@ export class Game {
         t.vx = t.vy = 0;
         t.active = true;
         t.life = t.kind === 'smoke' ? SMOKE.duration : t.kind === 'sensor' ? SENSOR.duration : t.kind === 'doorcam' ? DOORCAM.duration
-          : t.kind === 'alarm' ? ALARM.duration : DECOY.duration;
+          : t.kind === 'alarm' ? ALARM.duration : t.kind === 'claymore' ? Infinity : DECOY.duration;
         t.next = 0;
-        this.sound(t.kind === 'smoke' ? 'smoke' : 'gadget', t.x, t.y, t.owner);
+        if (t.kind !== 'claymore') this.sound(t.kind === 'smoke' ? 'smoke' : 'gadget', t.x, t.y, t.owner); // claymores arm silently
       }
       t.life -= dt;
       if (t.life <= 0) { this.thrown.splice(this.thrown.indexOf(t), 1); continue; }
@@ -1952,6 +1962,18 @@ export class Game {
         }
       } else if (t.kind === 'decoy') {
         this.stepDecoy(t, dt);
+      } else if (t.kind === 'claymore') {
+        // Armed and waiting. radius > 0 means it's been tripped: next counts down the short click before the bang.
+        if (t.radius > 0) {
+          t.next -= dt;
+          if (t.next <= 0) this.detonate(t);
+          continue;
+        }
+        if (this.claymoreTripped(t)) {
+          t.radius = 1;
+          t.next = CLAYMORE.delay;
+          this.sound('gadget', t.x, t.y, t.owner); // click
+        }
       } else if (t.kind === 'alarm') {
         // Trips when an enemy walks close, then marks every enemy nearby for a few seconds. One use.
         if (t.radius > 0) { // radius doubles as "alert seconds left"
@@ -1993,6 +2015,25 @@ export class Game {
     this.sound('shot', t.x, t.y, -1, 'rifle');
   }
 
+  /** An enemy has walked into the front of this claymore (walls block it, smoke doesn't). */
+  private claymoreTripped(t: Thrown): boolean {
+    return this.players.some((o) => {
+      if (!o.alive || o.team === t.team || o.bot === 'target') return false;
+      const d = Math.hypot(o.x - t.x, o.y - t.y);
+      if (d > CLAYMORE.triggerRange + PLAYER.radius) return false;
+      if (d > PLAYER.radius && Math.abs(angleDiff(t.dir, Math.atan2(o.y - t.y, o.x - t.x))) > deg(CLAYMORE.triggerHalfDeg)) return false;
+      return this.clearLine(t.x, t.y, o.x, o.y, false);
+    });
+  }
+
+  /** How hard a claymore's blast hits a spot this far away in this direction: 0 (safe) to 1 (full). */
+  private claymoreFactor(t: Thrown, x: number, y: number, dist: number): number {
+    const front = dist < 1 || Math.abs(angleDiff(t.dir, Math.atan2(y - t.y, x - t.x))) <= deg(CLAYMORE.halfDeg);
+    if (!front) return dist <= CLAYMORE.backRadius ? 1 - 0.6 * (dist / CLAYMORE.backRadius) : 0;
+    if (dist > CLAYMORE.radius) return 0;
+    return dist <= CLAYMORE.killRadius ? 1 : 1 - (dist - CLAYMORE.killRadius) / (CLAYMORE.radius - CLAYMORE.killRadius);
+  }
+
   private detonate(t: Thrown): void {
     this.thrown.splice(this.thrown.indexOf(t), 1);
     if (t.kind === 'breach' || t.kind === 'shaped') {
@@ -2000,9 +2041,27 @@ export class Game {
       if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = d.target = 0; }
       if (t.hole) this.breach(t.hole);
     }
+    const owner = this.players.find((o) => o.id === t.owner) ?? null;
+    if (t.kind === 'claymore') {
+      this.blasts.push({ kind: 'claymore', x: t.x, y: t.y, time: this.time, a: t.dir });
+      this.sound('frag', t.x, t.y, t.owner);
+      for (const b of [...this.map.blocks]) {
+        if (b.id === undefined || !(this.woodHp[b.id] > 0)) continue;
+        const cx = Math.max(b.x, Math.min(t.x, b.x + b.w)), cy = Math.max(b.y, Math.min(t.y, b.y + b.h));
+        const f = this.claymoreFactor(t, cx, cy, distToRect(t.x, t.y, b));
+        if (f > 0) this.damageWood(b.id, CLAYMORE.maxDamage * f * WOOD.blastFactor);
+      }
+      for (const o of this.players) {
+        if (!o.alive) continue;
+        const dist = Math.hypot(o.x - t.x, o.y - t.y);
+        const f = this.claymoreFactor(t, o.x, o.y, dist);
+        if (f <= 0 || !this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
+        this.damage(o, CLAYMORE.maxDamage * f, owner, 'claymore', t);
+      }
+      return;
+    }
     this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
     this.sound(t.kind === 'shaped' ? 'breach' : t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
-    const owner = this.players.find((o) => o.id === t.owner) ?? null;
     if (t.kind !== 'flash') {
       // Wooden cover nearby splinters.
       const spec = t.kind === 'frag' ? FRAG : { ...BREACH, killRadius: 20 };
@@ -2090,10 +2149,10 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
   const players = game.players.filter((p) =>
     !eyes || p === viewer || p.team === team || eyes.some((e) => e === p || game.canSee(e, p)));
   // Smoke clouds are seen by everyone. Other grenades and gadgets only if they're yours or your
-  // team's, you can see them, or they landed close enough to hear.
+  // team's, you can see them, or they landed close enough to hear (a claymore is set down quietly: only seen).
   const thrown = game.thrown.filter((t) =>
     !eyes || t.team === team || (t.kind === 'smoke' && t.active)
-    || eyes.some((e) => Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius || game.canSeePoint(e, t.x, t.y)));
+    || eyes.some((e) => (t.kind !== 'claymore' && Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius) || game.canSeePoint(e, t.x, t.y)));
   // Only noises close enough to hear: near you (or near whoever you're watching). Your own are always sent.
   const sounds = game.sounds.filter((e) => game.time - e.time < 0.5 && (!eyes || e.src === viewerId
     || eyes.some((v) => Math.hypot(e.x - v.x, e.y - v.y) < (e.sup ? SUPPRESSED_RANGE : HEAR_RANGE[e.k] * (e.k === 'step' ? 0.35 + 0.65 * (e.q ?? 1) : 1)))));

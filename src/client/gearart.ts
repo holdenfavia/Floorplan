@@ -1,6 +1,6 @@
 import type { Blast, Game, Ping, Player } from '../sim/game';
 import { DOOR_BLOW } from '../sim/tuning';
-import { ALARM, BREACH, DOORCAM, SHAPED, FLASH, FRAG, SENSOR, SMOKE, type GearId } from '../sim/gear';
+import { ALARM, BREACH, CLAYMORE, DOORCAM, SHAPED, FLASH, FRAG, SENSOR, SMOKE, type GearId } from '../sim/gear';
 
 /** Drawing for grenades and gadgets: the things on the ground, smoke clouds, explosions,
  *  motion-sensor pings, and the white-out when you're flashed. */
@@ -17,7 +17,7 @@ export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
     ctx.translate(t.x, t.y);
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     ctx.beginPath(); ctx.ellipse(2, 3, 6, 5, 0, 0, Math.PI * 2); ctx.fill();
-    drawItemShape(ctx, t.kind, game.time * 6 * Math.min(1, Math.hypot(t.vx, t.vy) / 200));
+    drawItemShape(ctx, t.kind, t.kind === 'claymore' ? t.dir : game.time * 6 * Math.min(1, Math.hypot(t.vx, t.vy) / 200));
     // Little status light in the team's colour (red for enemies) so you can tell whose it is.
     const light = t.team === viewer.team ? TEAM_ACCENT[t.team % 2] : '#ff3b30';
     if (blink && t.kind !== 'smoke') { ctx.fillStyle = light; ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, Math.PI * 2); ctx.fill(); }
@@ -32,6 +32,22 @@ export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
       const sweep = 1 - (t.next / SENSOR.scanEvery);
       ctx.strokeStyle = `rgba(120,255,170,${0.35 * (1 - sweep)})`;
       ctx.beginPath(); ctx.arc(t.x, t.y, SENSOR.radius * sweep, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (t.kind === 'claymore' && t.team === viewer.team) {
+      // Your team's claymore: the wedge that sets it off, faint while arming, then two thin red sight lines.
+      const half = CLAYMORE.triggerHalfDeg * Math.PI / 180;
+      ctx.fillStyle = t.active ? 'rgba(255,70,50,0.07)' : 'rgba(255,200,120,0.05)';
+      ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.arc(t.x, t.y, CLAYMORE.triggerRange, t.dir - half, t.dir + half); ctx.closePath(); ctx.fill();
+      if (t.active) {
+        ctx.strokeStyle = 'rgba(255,60,40,0.35)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        for (const s of [-half, half]) {
+          ctx.moveTo(t.x, t.y);
+          ctx.lineTo(t.x + Math.cos(t.dir + s) * CLAYMORE.triggerRange, t.y + Math.sin(t.dir + s) * CLAYMORE.triggerRange);
+        }
+        ctx.stroke();
+      }
     }
     if (t.kind === 'alarm' && t.team === viewer.team) {
       // Your own trip alarm: its trigger range, red while it's going off.
@@ -96,6 +112,16 @@ function drawItemShape(ctx: Ctx, kind: GearId, spin: number): void {
     ctx.fillRect(-4, -4, 8, 8);
     ctx.fillStyle = '#7fb2ff';
     ctx.beginPath(); ctx.arc(0, 0, 2.2, 0, Math.PI * 2); ctx.fill(); // lens
+  } else if (kind === 'claymore') {
+    // Seen from above: a curved olive slab, convex side facing out (+x), on two pairs of little legs.
+    ctx.fillStyle = '#2a2c22';
+    ctx.fillRect(-5, -8, 2, 2.5); ctx.fillRect(-5, 5.5, 2, 2.5);
+    ctx.fillStyle = '#5a5f3e';
+    ctx.beginPath();
+    ctx.moveTo(-3, -9); ctx.quadraticCurveTo(4, 0, -3, 9); ctx.lineTo(-6, 9); ctx.quadraticCurveTo(1, 0, -6, -9); ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#2b2d22';
+    ctx.fillRect(-4.5, -1, 2, 2); // detonator plug
   } else if (kind === 'alarm') {
     ctx.fillStyle = '#3a3330';
     ctx.fillRect(-5, -3, 10, 6);
@@ -201,6 +227,7 @@ export function drawBlasts(ctx: Ctx, blasts: Blast[], now: number): void {
       continue;
     }
     if (b.kind === 'doorblow') { drawDoorBlow(ctx, b, age); continue; }
+    if (b.kind === 'claymore') { drawClaymoreBlast(ctx, b, age); continue; }
     const R = b.kind === 'frag' ? FRAG.radius : b.kind === 'shaped' ? SHAPED.radius : BREACH.radius;
     // Scorch that lingers.
     ctx.fillStyle = `rgba(20,16,12,${0.45 * Math.min(1, (2 - age) / 0.6)})`;
@@ -229,6 +256,50 @@ export function drawBlasts(ctx: Ctx, blasts: Blast[], now: number): void {
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(b.x, b.y, R * 0.7, 0, Math.PI * 2); ctx.fill();
     }
+  }
+}
+
+/** A claymore going off: a fan of fire and steel streaks out the front, a small puff behind, dust after. */
+function drawClaymoreBlast(ctx: Ctx, b: Blast, age: number): void {
+  const a = b.a ?? 0, half = CLAYMORE.halfDeg * Math.PI / 180, R = CLAYMORE.radius;
+  // Scorch fan on the floor.
+  ctx.fillStyle = `rgba(20,16,12,${0.35 * Math.min(1, (2 - age) / 0.6)})`;
+  ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.arc(b.x, b.y, R * 0.35, a - half * 0.8, a + half * 0.8); ctx.closePath(); ctx.fill();
+  const fire = Math.max(0, 1 - age / 0.3);
+  if (fire > 0) {
+    const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, R * 0.6);
+    g.addColorStop(0, `rgba(255,245,210,${fire})`);
+    g.addColorStop(0.4, `rgba(255,170,60,${fire * 0.8})`);
+    g.addColorStop(1, 'rgba(120,60,20,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.arc(b.x, b.y, R * 0.6, a - half, a + half); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.arc(b.x, b.y, CLAYMORE.backRadius * 0.6, 0, Math.PI * 2); ctx.fill();
+  }
+  // Steel balls: streaks flying out across the fan.
+  const fly = Math.min(1, age / 0.18);
+  const streak = Math.max(0, 1 - age / 0.35);
+  if (streak > 0) {
+    let s = (Math.round(b.time * 1000) * 31 + Math.round(b.x) * 7 + Math.round(b.y)) >>> 0;
+    const r = () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296);
+    ctx.strokeStyle = `rgba(255,230,180,${0.8 * streak})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < 28; i++) {
+      const d = a + (r() * 2 - 1) * half, far = R * (0.6 + 0.4 * r()) * fly;
+      const near = Math.max(0, far - 26);
+      ctx.moveTo(b.x + Math.cos(d) * near, b.y + Math.sin(d) * near);
+      ctx.lineTo(b.x + Math.cos(d) * far, b.y + Math.sin(d) * far);
+    }
+    ctx.stroke();
+  }
+  const dust = Math.max(0, 1 - age / 1.6);
+  if (dust > 0) {
+    const x = b.x + Math.cos(a) * R * 0.3, y = b.y + Math.sin(a) * R * 0.3;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, R * 0.5);
+    g.addColorStop(0, `rgba(120,112,100,${0.35 * dust})`);
+    g.addColorStop(1, 'rgba(120,112,100,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, R * 0.5, 0, Math.PI * 2); ctx.fill();
   }
 }
 
