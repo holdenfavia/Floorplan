@@ -16,11 +16,32 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 16, date: 'Dec 16', title: 'Battle royale',
+    id: 19, date: 'Dec 16', title: 'Battle royale',
     notes: [
       { text: 'New mode: Battle Royale, Duos or Solo. 16 players in a big random town, bots fill in.', big: true },
       { text: 'Bring your loadout. A police cordon closes in. Last squad standing wins.', big: true },
       { text: 'Town map in the corner, hold M for a big one. A red arrow points back inside.' },
+    ],
+  },
+  {
+    id: 18, date: 'Dec 16', title: 'New death screen',
+    notes: [
+      { text: 'When you go down the screen goes black, then the killcam plays in a framed replay.', big: true },
+    ],
+  },
+  {
+    id: 17, date: 'Dec 16', title: 'Kills feel instant',
+    notes: [
+      { text: 'Hits and kills show the moment you fire, with a hit tick and a kill sound.', big: true },
+      { text: 'Hit markers: yellow while waiting on the server, then white for a hit or red for a kill.' },
+      { text: 'Fairer shots on a laggy connection: the server checks what was on your screen.' },
+    ],
+  },
+  {
+    id: 16, date: 'Dec 16', title: 'Medical gear',
+    notes: [
+      { text: 'Morphine syringe (gadget): heals 50. Use it on a teammate or yourself.', big: true },
+      { text: 'Saline bag (gadget): revive a downed teammate. Only one per round.', big: true },
     ],
   },
   {

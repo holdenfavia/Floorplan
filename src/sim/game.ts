@@ -9,7 +9,7 @@ import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, KNIFE_PICKUP, MEL
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, EMP, GAS, SHAPED, STICKY, STINGER, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, PUNCH, SENSOR, SMOKE, THROW,
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, EMP, GAS, SHAPED, STICKY, STINGER, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, MORPHINE, PUNCH, SALINE, SENSOR, SMOKE, THROW,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -80,7 +80,8 @@ export interface Player {
   owned: WeaponId[]; // Search and Destroy: guns you survived the last round with (free to keep)
   respawnAt: number; // game time you come back at, or -1
   protectedUntil: number; // can't be hurt until this game time (just respawned)
-  action: '' | 'plant' | 'defuse' | 'download' | 'charge'; // holding E on an objective (download, charge: Missions)
+  action: '' | 'plant' | 'defuse' | 'download' | 'charge' | 'heal' | 'revive'; // holding E on an objective (download, charge: Missions); heal/revive: morphine and saline
+  actionTarget: number; // heal/revive: the player being treated (yourself for self-injected morphine)
   actionLeft: number;
   actionTotal: number;
   knifeAt: number; // game time of your last melee strike (V, or the One in the Chamber knife), for drawing it
@@ -344,7 +345,7 @@ export interface GroundKnife { id: number; x: number; y: number; a: number; owne
 /** Lag compensation: the server checks your shot against where enemies were on YOUR screen. */
 export const LAG_COMP = {
   /** Never rewinds further back than this (seconds), so a very laggy player can't shoot into the past. */
-  maxRewind: 0.25,
+  maxRewind: 0.4,
   /** Someone who moved further than this since then teleported (respawned): use where they are now. */
   maxShift: 120,
 };
@@ -1305,9 +1306,13 @@ export class Game {
     p.aimDistance = inp.aimDistance;
 
     // Planting or defusing: keep holding E and stand still until it's done.
-    if (p.action && this.predicting) { p.vx = p.vy = 0; return; } // the server decides when it ends
-    if (p.action) {
-      if (!inp.interactHeld || !this.roundActive || !this.canKeepActing(p)) {
+    // Morphine and saline: they keep going on their own while you stand still; moving stops them.
+    const medic = p.action === 'heal' || p.action === 'revive';
+    const moving = Math.hypot(inp.moveX, inp.moveY) > 0.25;
+    if (p.action && this.predicting && !(medic && moving)) { p.vx = p.vy = 0; return; } // the server decides when it ends
+    if (p.action && !this.predicting) {
+      const keep = medic ? !moving && this.canKeepTreating(p) : inp.interactHeld && this.roundActive && this.canKeepActing(p);
+      if (!keep) {
         p.action = '';
       } else {
         p.actionLeft -= dt;
@@ -1664,6 +1669,7 @@ export class Game {
     }
     p.health -= amount;
     p.hitFlash = 0.12;
+    if (p.action === 'heal' || p.action === 'revive') p.action = ''; // getting hit knocks the needle out
     this.director?.hurt(this, p, attacker);
     this.botDriver?.hurt(this, p, attacker);
     if (p.health > 0) return;
@@ -2102,6 +2108,7 @@ export class Game {
   }
 
   private finishAction(p: Player): void {
+    if (p.action === 'heal' || p.action === 'revive') { this.finishTreatment(p); return; }
     if (this.director?.finishAction) { this.director.finishAction(this, p); p.action = ''; return; }
     const o = this.objective;
     if (p.action === 'plant') {
@@ -2145,6 +2152,78 @@ export class Game {
     this.hostageTrail = [];
   }
 
+  // --- Morphine and saline --------------------------------------------------------
+
+  /** Who a morphine press would treat: a hurt living teammate right next to you that you're facing, else
+   *  yourself if you're hurt. null: nobody needs it (so it isn't wasted). */
+  private morphineTarget(p: Player): Player | null {
+    let best: Player | null = null, bestTurn = Infinity;
+    for (const q of this.players) {
+      if (q === p || !q.alive || q.team !== p.team || this.rules.ffa || q.health >= PLAYER.maxHealth) continue;
+      if (Math.hypot(q.x - p.x, q.y - p.y) - PLAYER.radius * 2 > MORPHINE.reach) continue;
+      const turn = Math.abs(angleDiff(p.aim, Math.atan2(q.y - p.y, q.x - p.x)));
+      if (turn <= deg(MORPHINE.faceDeg) && turn < bestTurn) { best = q; bestTurn = turn; }
+    }
+    return best ?? (p.health < PLAYER.maxHealth ? p : null);
+  }
+
+  /** The closest teammate who went down (and hasn't come back yet) whose body is within saline reach. */
+  private salineTarget(p: Player): Player | null {
+    if (this.rules.ffa) return null;
+    let best: Player | null = null, bestDist = Infinity;
+    for (const q of this.players) {
+      if (q === p || q.alive || q.team !== p.team) continue;
+      const d = Math.hypot(q.x - p.x, q.y - p.y);
+      if (d - PLAYER.radius * 2 <= SALINE.reach && d < bestDist) { best = q; bestDist = d; }
+    }
+    return best;
+  }
+
+  /** Morphine or saline pressed: start treating someone (the item is used up only if you finish). */
+  private startTreatment(p: Player, kind: 'morphine' | 'saline'): void {
+    const target = kind === 'morphine' ? this.morphineTarget(p) : this.salineTarget(p);
+    if (!target) return;
+    p.action = kind === 'morphine' ? 'heal' : 'revive';
+    p.actionTarget = target.id;
+    p.actionLeft = p.actionTotal = kind === 'morphine' ? MORPHINE.time : SALINE.time;
+    p.reloadLeft = 0;
+    p.burstLeft = 0;
+    this.sound('plant', p.x, p.y, p.id);
+  }
+
+  private canKeepTreating(p: Player): boolean {
+    const t = this.players.find((q) => q.id === p.actionTarget);
+    if (!t) return false;
+    if (t === p) return p.action === 'heal';
+    const d = Math.hypot(t.x - p.x, t.y - p.y) - PLAYER.radius * 2;
+    if (p.action === 'heal') return t.alive && d <= MORPHINE.reach + 15; // a little slack if they shuffle
+    return !t.alive && d <= SALINE.reach + 15;
+  }
+
+  private finishTreatment(p: Player): void {
+    const kind = p.action === 'heal' ? 'morphine' : 'saline';
+    const t = this.players.find((q) => q.id === p.actionTarget);
+    p.action = '';
+    p.actionTarget = -1;
+    const slot = p.gear.indexOf(kind);
+    if (!t || slot < 0 || p.gearLeft[slot] <= 0) return;
+    p.gearLeft[slot]--;
+    if (kind === 'morphine') {
+      if (t.alive) t.health = Math.min(PLAYER.maxHealth, t.health + MORPHINE.heal);
+    } else if (!t.alive) {
+      // Back on their feet where they fell, with what they were carrying.
+      t.alive = true;
+      t.health = SALINE.health;
+      t.respawnAt = -1;
+      t.blind = 0;
+      t.daze = 0;
+      t.killedBy = -1;
+      t.action = '';
+      t.vx = t.vy = 0;
+    }
+    this.sound('plant', p.x, p.y, p.id);
+  }
+
   // --- Grenades and gadgets -------------------------------------------------------
 
   /** Climbing through a punched-out window: the broken glass cuts you a little, once each time you
@@ -2179,6 +2258,10 @@ export class Game {
       this.blasts.push({ kind: 'emp', x: p.x, y: p.y, time: this.time });
       this.sound('emp', p.x, p.y, p.id);
       this.emp(p.team, p.id);
+      return;
+    }
+    if (kind === 'morphine' || kind === 'saline') {
+      this.startTreatment(p, kind);
       return;
     }
     if (kind === 'punch') {
@@ -2506,7 +2589,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9, killedBy: -1, killedWith: '',
     gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0, daze: 0, jammed: 0,
     nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, wins: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
-    respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false, inGlass: false,
+    respawnAt: -1, protectedUntil: 0, action: '', actionTarget: -1, actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false, inGlass: false,
   };
 }
 

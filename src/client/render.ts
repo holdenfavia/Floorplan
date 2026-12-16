@@ -1,4 +1,4 @@
-import type { Door, Game, Player } from '../sim/game';
+import type { Door, Game, Player, Tracer } from '../sim/game';
 import type { RosterEntry } from '../sim/protocol';
 import type { TrainingView } from '../sim/training';
 import { DOOR, PLAYER, TEAM_NAMES } from '../sim/tuning';
@@ -26,7 +26,7 @@ export function screenToWorld(v: View, sx: number, sy: number) {
 }
 
 /** Draws what one player sees into their part of the screen. */
-export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, training?: TrainingView, lockedId = -1): void {
+export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, training?: TrainingView, lockedId = -1, hud = true): void {
   ctx.save();
   ctx.beginPath();
   ctx.rect(v.x, v.y, v.w, v.h);
@@ -74,7 +74,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   drawDaze(ctx, viewer, game.time);
   drawBlindness(ctx, viewer, v.w, v.h);
   drawJammedNotice(ctx, viewer, v.w);
-  drawHud(ctx, game, viewer, v, hint, training);
+  if (hud) drawHud(ctx, game, viewer, v, hint, training);
   if (training?.instructor && viewer.alive) drawLessonPanel(ctx, training.instructor, viewer, v);
   ctx.restore();
 }
@@ -251,26 +251,30 @@ const HIT_MARKER_TIME = 0.25;
 const KILL_MARKER_TIME = 0.6;
 
 /** A small X at the crosshair the moment one of your bullets hits someone. It shows straight away
- *  (your browser's guess); if the server says the shot missed after all, it disappears. A kill turns it red. */
+ *  in yellow (your browser's guess), then turns white once the server confirms the hit, or red for a kill.
+ *  If the server says the shot missed after all, it disappears. */
 function drawHitMarker(ctx: CanvasRenderingContext2D, game: Game, p: Player, cx: number, cy: number): void {
-  let newest = -1, kill = -1;
+  let hit: Tracer | null = null, kill: Tracer | null = null;
   for (const t of game.tracers) {
     if (t.shooter !== p.id || !t.hitPlayer) continue;
-    newest = Math.max(newest, t.time);
-    if (t.kill) kill = Math.max(kill, t.time);
+    if (!hit || t.time > hit.time) hit = t;
+    if (t.kill && (!kill || t.time > kill.time)) kill = t;
   }
-  // A kill: a bigger red X that stays up longer.
-  const killed = kill >= 0 && game.time - kill <= KILL_MARKER_TIME;
+  // A kill: a bigger X that stays up longer.
+  const killed = !!kill && game.time - kill.time <= KILL_MARKER_TIME;
+  const shown = killed ? kill : hit;
   const life = killed ? KILL_MARKER_TIME : HIT_MARKER_TIME;
-  const age = game.time - (killed ? kill : newest);
-  if (newest < 0 || age > life) return;
+  if (!shown) return;
+  const age = game.time - shown.time;
+  if (age > life) return;
   const a = 1 - Math.max(0, age) / life;
   const inner = killed ? 6 : 5, outer = (killed ? 16 : 11) + (1 - a) * 3;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.shadowColor = 'rgba(0,0,0,0.8)';
   ctx.shadowBlur = 3;
-  ctx.strokeStyle = killed ? `rgba(235,40,35,${a})` : `rgba(255,255,255,${a})`;
+  // Yellow: your browser's guess, waiting on the server. Then white for a hit, red for a kill.
+  ctx.strokeStyle = shown.local ? `rgba(255,214,40,${a})` : killed ? `rgba(235,40,35,${a})` : `rgba(255,255,255,${a})`;
   ctx.lineWidth = killed ? 3 : 2;
   ctx.beginPath();
   for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
