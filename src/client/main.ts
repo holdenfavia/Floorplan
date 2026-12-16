@@ -19,6 +19,7 @@ import { MODE_LIST, MODES } from '../sim/modes';
 import { ENV_LIST, ENVS, SIZE_LIST, SIZES } from '../sim/environments';
 import { TIME_LIST } from '../sim/night';
 import { buildSettings } from './home';
+import { closePatchNotes, initPatchNotes } from './patchnotes';
 import { binds, controlsHint, isMenuKey, key } from './keybinds';
 import { drawScoreboard } from './scoreboard';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
@@ -252,6 +253,7 @@ function showTab(tab: Tab): void {
 }
 for (const b of navButtons) b.addEventListener('click', () => showTab(b.dataset.tab as Tab));
 buildSettings($('settings'));
+initPatchNotes($('open-news'));
 
 // Settings (with keybinds inside) can also be opened over a match from the Esc menu.
 const sheet = $<HTMLDivElement>('sheet');
@@ -751,6 +753,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const t = e.target as HTMLElement | null;
   if (e.code !== 'Escape' && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; // typing a ` in a text box
+  if (closePatchNotes()) return;
   if (pickerBox.isConnected && pickerBox.offsetParent !== null && picker.back()) return; // close the gun grid first
   if (!loadoutScreen.hidden) { closeLoadout(); return; }
   if (!sheet.hidden) { closeSheet(); return; }
