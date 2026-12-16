@@ -26,7 +26,21 @@ import { buildTrainingRange, INSTRUCTOR, TRAINING_SPAWN, type Post, type Trainin
  */
 
 export type EnemyMix = 'still' | 'mixed' | 'moving';
-export type Group = 'range' | 'armory' | 'house';
+export type Group = 'range' | 'armory' | 'house' | 'tools';
+
+/** Range tools (Esc menu): bots you spawn around yourself, and how they act.
+ *   still  - paper target that stands still. Pops back up 2 seconds after you drop it.
+ *   strafe - paper target that walks side to side. Pops back up too.
+ *   popup  - reaction drill: targets appear one at a time at random spots on your screen, after a
+ *            random wait. Drop one and it vanishes, and another appears somewhere else.
+ *   shoot  - a soldier who holds its spot and shoots back.
+ *   rush   - a soldier who runs straight at you, shooting. */
+export type RangeBehavior = 'still' | 'strafe' | 'popup' | 'shoot' | 'rush';
+export const RANGE_BEHAVIORS: RangeBehavior[] = ['still', 'strafe', 'popup', 'shoot', 'rush'];
+export const RANGE_MAX = 12; // most range-tool bots at once
+const POPUP_WAIT = [0.8, 2.5]; // seconds before the next pop-up target appears (random in between)
+const TOOL_REACH = 560; // range-tool bots appear at most this far in front of you
+const TOOL_BODY_TIME = 3; // seconds a downed soldier stays on the floor before it's cleared away
 
 const MIXES: EnemyMix[] = ['still', 'mixed', 'moving'];
 const MIX_NAMES: Record<EnemyMix, string> = { still: 'Still only', mixed: 'Mixed', moving: 'Moving only' };
@@ -51,7 +65,10 @@ const GUNS: Record<Exclude<BotKind, 'target'>, WeaponId[]> = {
 export interface StationView { x: number; y: number; title: string; sub: string }
 /** The instructor: where he stands and which lesson he's on (-1 = hasn't started). See lessons.ts. */
 export interface InstructorView { x: number; y: number; lesson: number }
-export interface TrainingView { info: string; stations: StationView[]; instructor?: InstructorView }
+export interface TrainingView {
+  info: string; stations: StationView[]; instructor?: InstructorView;
+  tools?: number[]; // ids of the range-tool bots, so your screen can time your reactions to them
+}
 
 export class Training implements Director {
   layout: TrainingLayout;
@@ -62,6 +79,8 @@ export class Training implements Director {
   /** The instructor's current lesson (an index into LESSONS), -1 before you first talk to him. */
   lesson = -1;
   private readonly downAt = new Map<number, number>(); // human player id -> when they went down
+  /** Reaction drill: when each waiting pop-up target appears (game time). */
+  private popups: number[] = [];
 
   constructor(private readonly game: Game) {
     this.layout = buildTrainingRange(randomSeed());
@@ -89,6 +108,7 @@ export class Training implements Director {
       case 'clear':
         this.removeGroup('armory');
         this.removeGroup('house');
+        this.clearTools();
         g.showBanner('Enemies cleared', 1.5);
         break;
       case 'newhouse': {
@@ -116,6 +136,107 @@ export class Training implements Director {
   setSettings(mix: unknown, difficulty: unknown): void {
     if (MIXES.includes(mix as EnemyMix)) this.mix = mix as EnemyMix;
     if (DIFFICULTIES.includes(difficulty as Difficulty)) this.difficulty = difficulty as Difficulty;
+  }
+
+  // --- Range tools ---------------------------------------------------------------------
+
+  /** Spawns `count` bots of one behavior in front of you, on your screen and in plain sight. */
+  spawnTools(behavior: RangeBehavior, count: number): void {
+    const g = this.game;
+    const me = this.humans().find((h) => h.alive);
+    if (!me || !RANGE_BEHAVIORS.includes(behavior)) return;
+    const room = RANGE_MAX - this.toolCount() - this.popups.length;
+    const n = Math.max(0, Math.min(Math.floor(count) || 1, room));
+    if (n === 0) { g.showBanner(`That's the most at once (${RANGE_MAX}). Clear some first.`, 2); return; }
+    if (behavior === 'popup') {
+      // The first one shows up quickly, the rest are staggered.
+      for (let i = 0; i < n; i++) this.popups.push(g.time + 0.6 + i * 0.7 + Math.random() * 0.6);
+      g.showBanner(`Reaction drill: shoot each target as soon as it appears`, 2.5);
+      return;
+    }
+    let made = 0;
+    for (let i = 0; i < n; i++) if (this.spawnTool(behavior, me)) made++;
+    if (!made) g.showBanner('No open space around you. Step somewhere clearer.', 2);
+  }
+
+  /** Removes every range-tool bot and stops the reaction drill. */
+  clearTools(): void {
+    this.removeGroup('tools');
+    this.popups = [];
+  }
+
+  private toolCount(): number {
+    let n = 0;
+    for (const b of this.brains.values()) if (b.group === 'tools') n++;
+    return n;
+  }
+
+  private spawnTool(behavior: RangeBehavior, me: Player): boolean {
+    const spot = this.toolSpot(me, behavior === 'rush' ? 320 : 200);
+    if (!spot) return false;
+    const face = Math.atan2(me.y - spot.y, me.x - spot.x);
+    const post: Post = { ...spot, angle: face };
+    if (behavior === 'strafe') {
+      // Walk side to side, across your line of fire, as far as there's room (up to 150 each way).
+      const side = face + Math.PI / 2;
+      const blockers = this.game.moveBlockers();
+      const reach = (dir: number) => {
+        let d = 150;
+        while (d > 30 && !(this.game.clearLine(spot.x, spot.y, spot.x + Math.cos(dir) * d, spot.y + Math.sin(dir) * d, false)
+          && free({ x: spot.x + Math.cos(dir) * d, y: spot.y + Math.sin(dir) * d }, blockers))) d -= 20;
+        return d;
+      };
+      const a = reach(side), b = reach(side + Math.PI);
+      post.x = spot.x + Math.cos(side) * a; post.y = spot.y + Math.sin(side) * a;
+      post.patrol = [{ x: spot.x - Math.cos(side) * b, y: spot.y - Math.sin(side) * b }];
+    }
+    let bot: Player;
+    if (behavior === 'still' || behavior === 'strafe' || behavior === 'popup') {
+      bot = this.squad.spawn('target', 'tools', post, ['pistol', 'pistol']);
+    } else {
+      const kind = behavior === 'shoot' ? 'guard' : 'hunter';
+      const guns = GUNS[kind];
+      bot = this.squad.spawn(kind, 'tools', post, [guns[Math.floor(Math.random() * guns.length)], 'pistol'], behavior === 'rush');
+    }
+    const brain = this.brains.get(bot.id);
+    if (brain) brain.tool = behavior;
+    return true;
+  }
+
+  /** A random free spot in front of you (inside your vision cone, on your screen) that you can see, at least `min` away. */
+  private toolSpot(me: Player, min: number): Point | null {
+    const g = this.game;
+    const blockers = g.moveBlockers();
+    const taken = g.players.filter((p) => p.alive && p !== me);
+    for (let i = 0; i < 120; i++) {
+      // Wide misses first, then closer to straight ahead if the room is tight.
+      const spread = (i < 60 ? 0.75 : 0.45) * (Math.random() * 2 - 1);
+      const d = min + Math.random() * (TOOL_REACH - min);
+      const p = { x: me.x + Math.cos(me.aim + spread) * d, y: me.y + Math.sin(me.aim + spread) * d };
+      if (Math.abs(p.y - me.y) > 380 || p.x < 60 || p.y < 60 || p.x > g.map.width - 60 || p.y > g.map.height - 60) continue;
+      if (!free(p, blockers) || taken.some((o) => Math.hypot(o.x - p.x, o.y - p.y) < 60)) continue;
+      if (!g.clearLine(me.x, me.y, p.x, p.y, false) || !g.canSeePoint(me, p.x, p.y)) continue;
+      return p;
+    }
+    return null;
+  }
+
+  /** Range tools each tick: pop-up targets appear on time, downed ones go away. */
+  private updateTools(game: Game): void {
+    const me = this.humans().find((h) => h.alive);
+    for (const [id, b] of [...this.brains]) {
+      if (b.group !== 'tools' || b.diedAt < 0) continue;
+      const gone = b.tool === 'popup' ? 0.35 : b.tool === 'shoot' || b.tool === 'rush' ? TOOL_BODY_TIME : Infinity;
+      if (game.time - b.diedAt < gone) continue;
+      this.squad.remove(id);
+      if (b.tool === 'popup') this.popups.push(game.time + POPUP_WAIT[0] + Math.random() * (POPUP_WAIT[1] - POPUP_WAIT[0]));
+    }
+    if (!me) return; // wait for you to get back up
+    const due = this.popups.filter((t) => t <= game.time);
+    if (!due.length) return;
+    this.popups = this.popups.filter((t) => t > game.time);
+    // No room right now (say you're in a closet): try again shortly.
+    for (let i = 0; i < due.length; i++) if (!this.spawnTool('popup', me)) this.popups.push(game.time + 0.3);
   }
 
   private fill(group: 'armory' | 'house'): void {
@@ -234,7 +355,7 @@ export class Training implements Director {
       if (p.alive) { if (b) b.diedAt = -1; this.downAt.delete(p.id); continue; }
       if (b) {
         if (b.diedAt < 0) b.diedAt = game.time;
-        if (b.kind === 'target' && game.time - b.diedAt >= TARGET_RESPAWN) {
+        if (b.kind === 'target' && b.tool !== 'popup' && game.time - b.diedAt >= TARGET_RESPAWN) {
           respawn(p, b.home.x, b.home.y, b.facing);
           b.routeIndex = 1;
         }
@@ -245,6 +366,7 @@ export class Training implements Director {
         if (game.time - at >= PLAYER_RESPAWN) respawn(p, TRAINING_SPAWN.x, TRAINING_SPAWN.y, TRAINING_SPAWN.angle);
       }
     }
+    this.updateTools(game);
     // Building cleared?
     for (const group of ['armory', 'house'] as const) {
       const run = this.runs[group];
@@ -293,6 +415,7 @@ export class Training implements Director {
       info,
       stations: this.layout.stations.map((s) => { const [title, sub] = label(s.action); return { x: s.x, y: s.y, title, sub }; }),
       instructor: { x: INSTRUCTOR.x, y: INSTRUCTOR.y, lesson: this.lesson },
+      tools: [...this.brains].filter(([, b]) => b.group === 'tools').map(([id]) => id),
     };
   }
 

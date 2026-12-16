@@ -7,7 +7,7 @@ import type { Door, GroundKnife, Player, Tracer } from '../sim/game';
 import type { Attach } from '../sim/attachments';
 import type { Rect } from '../sim/types';
 import type { Hole } from '../sim/breach';
-import type { Block, Ground, Label, MapDef, Sign } from '../sim/map';
+import type { Block, Ground, Label, MapDef } from '../sim/map';
 import type { StationView } from '../sim/training';
 import { PLAYER } from '../sim/tuning';
 import { WEAPONS, type WeaponId } from '../sim/weapons';
@@ -247,7 +247,6 @@ function paintMap(ctx: Ctx, map: MapDef, holes: Hole[] = [], debris: Debris = []
   // Trees last: their leaves hang over everything around them.
   blocks.forEach((b) => { const i = b.id ?? map.blocks.indexOf(b); if (b.name === 'tree') drawTree(ctx, b, i); else if (b.name === 'palm') drawPalm(ctx, b, i); });
   for (const l of map.labels ?? []) drawGroundLabel(ctx, l);
-  for (const s of map.signs ?? []) drawSign(ctx, s);
 }
 
 /** True if a block's middle is inside a shoot house. */
@@ -346,56 +345,6 @@ function drawPlywoodBlock(ctx: Ctx, b: Block, seed: number) {
   ctx.fillStyle = 'rgba(40,24,8,0.45)';
   ctx.fillRect(b.x, b.y + b.h - 1.5, b.w, 1.5);
   ctx.fillRect(b.x + b.w - 1.5, b.y, 1.5, b.h);
-}
-
-const SIGN_ARROWS: Record<Sign['boards'][number]['dir'], string> = { n: '↑', ne: '↗', e: '→', se: '↘', s: '↓', sw: '↙', w: '←', nw: '↖' };
-
-/** A wooden signpost: a post with a board per place, each board pointed the way you go. */
-function drawSign(ctx: Ctx, s: Sign) {
-  ctx.save();
-  ctx.font = '700 13px system-ui, sans-serif';
-  ctx.textBaseline = 'middle';
-  const bh = 20, gap = 3;
-  const w = Math.max(...s.boards.map((b) => ctx.measureText(b.text).width)) + 44;
-  const top = s.y - 16 - s.boards.length * (bh + gap);
-  // Post (seen from above at an angle: a short pole up to the boards).
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.beginPath(); ctx.ellipse(s.x + 3, s.y + 3, 7, 4, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#5a3d22';
-  ctx.fillRect(s.x - 3, top, 6, s.y - top);
-  s.boards.forEach((b, i) => {
-    const y = top + i * (bh + gap);
-    const left = b.dir === 'w' || b.dir === 'nw' || b.dir === 'sw';
-    const right = b.dir === 'e' || b.dir === 'ne' || b.dir === 'se';
-    // Boards that point left hang off the left of the post, the rest off the right; straight up or
-    // down sit centred.
-    const x0 = left ? s.x - w + 8 : right ? s.x - 8 : s.x - w / 2;
-    const tip = 9;
-    ctx.beginPath();
-    if (left) { ctx.moveTo(x0, y + bh / 2); ctx.lineTo(x0 + tip, y); ctx.lineTo(x0 + w, y); ctx.lineTo(x0 + w, y + bh); ctx.lineTo(x0 + tip, y + bh); }
-    else if (right) { ctx.moveTo(x0, y); ctx.lineTo(x0 + w - tip, y); ctx.lineTo(x0 + w, y + bh / 2); ctx.lineTo(x0 + w - tip, y + bh); ctx.lineTo(x0, y + bh); }
-    else ctx.roundRect(x0, y, w, bh, 3);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.save(); ctx.translate(2, 2); ctx.fill(); ctx.restore();
-    ctx.fillStyle = '#8a6238';
-    ctx.fill();
-    ctx.strokeStyle = '#4a311a';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(255,230,190,0.18)';
-    ctx.fillRect(x0 + (left ? tip : 2), y + 2, w - tip - 4, 2);
-    // Painted words with the arrow on the side it points.
-    ctx.fillStyle = '#f4ead6';
-    const arrow = SIGN_ARROWS[b.dir];
-    const label = left ? `${arrow} ${b.text}` : `${b.text} ${arrow}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(label, x0 + w / 2 + (left ? 3 : right ? -3 : 0), y + bh / 2 + 1);
-  });
-  // Nail head where the boards meet the post.
-  ctx.fillStyle = '#2b2b2b';
-  ctx.beginPath(); ctx.arc(s.x, top + 4, 2, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
 }
 
 /** Outdoors: a worn concrete yard with slab joints, cracks, oil stains and a pavement apron
@@ -605,7 +554,6 @@ function drawNamedBlock(ctx: Ctx, b: Block, seed: number): boolean {
   switch (b.name) {
     case 'tree': return true; // drawn later, on top
     case 'instructor': return true; // drawn live, facing you (instructor.ts)
-    case 'signpost': return true; // drawn with the sign, after everything else
     case 'whiteboard': {
       // A whiteboard on legs, seen from above: a thin white edge in an aluminium frame.
       ctx.fillStyle = '#9ea3a8';
@@ -1078,7 +1026,7 @@ function drawWoodFloor(ctx: Ctx, x: number, y: number, w: number, h: number, see
 }
 
 function drawBlockShadow(ctx: Ctx, b: Block) {
-  if (b.name === 'tree' || b.name === 'bush' || b.name === 'palm' || b.name === 'instructor' || b.name === 'signpost') return; // drawn with their own soft shadows
+  if (b.name === 'tree' || b.name === 'bush' || b.name === 'palm' || b.name === 'instructor') return; // drawn with their own soft shadows
   // A soft shadow from a few stacked, growing rectangles (canvas blur filters are slow and patchy).
   const off = b.kind === 'low' ? 0.5 : 1;
   const strength = b.kind === 'low' ? 0.1 : 0.14;
