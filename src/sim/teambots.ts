@@ -1,4 +1,4 @@
-import { BotSquad, type Difficulty } from './bots';
+import { BotSquad, openSlabs, type Difficulty } from './bots';
 import type { BotDriver, Game, Player } from './game';
 import { FFA_TEAM_BASE, ROYALE } from './modes';
 import { outsideZone } from './royale';
@@ -130,7 +130,7 @@ export class TeamBots implements BotDriver {
       const a = Math.random() * Math.PI * 2, r = 120 + Math.random() * 200;
       const spot = { x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r };
       if (!this.squad.nav.open(spot)) continue;
-      const path = this.squad.nav.path(p, spot);
+      const path = this.squad.nav.path(p, spot, openSlabs(game, p));
       if (!path.length) continue;
       b.goal = spot; b.path = path; b.nextWander = game.time + 3 + Math.random() * 2;
       return;

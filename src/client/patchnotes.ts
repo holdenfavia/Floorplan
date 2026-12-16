@@ -16,7 +16,7 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 19, date: 'Dec 16', title: 'Battle royale',
+    id: 20, date: 'Dec 16', title: 'Battle royale',
     notes: [
       { text: 'New mode: Battle Royale, Duos or Solo. 16 players in a big random town, bots fill in.', big: true },
       { text: 'Bring your loadout. A police cordon closes in. Last squad standing wins.', big: true },
@@ -24,9 +24,19 @@ export const PATCHES: Patch[] = [
     ],
   },
   {
+    id: 19, date: 'Dec 16', title: 'Smarter bots',
+    notes: [
+      { text: "Bots no longer shoot their own teammates. They step aside for a clear shot instead.", big: true },
+      { text: 'Bots no longer get stuck on doors or behind open ones.', big: true },
+      { text: 'One in the Chamber: bots out of bullets now charge in with the knife instead of freezing.' },
+      { text: "Bots move round corners for a clear shot instead of hitting the wall." },
+      { text: 'Bots can now squeeze through narrow gaps between desks and walls.' },
+    ],
+  },
+  {
     id: 18, date: 'Dec 16', title: 'New death screen',
     notes: [
-      { text: 'When you go down the screen goes black, then the killcam plays in a framed replay.', big: true },
+      { text: 'When you go down the screen cuts to black, then the killcam plays in a new frame.', big: true },
     ],
   },
   {

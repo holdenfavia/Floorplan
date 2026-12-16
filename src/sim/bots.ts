@@ -1,8 +1,9 @@
-import { type BotKind, type Game, type Player } from './game';
+import { doorHinge, doorShape, touchingDoor, type BotKind, type Door, type Game, type Player } from './game';
 import { angleDiff, castRay, clamp, TAU } from './geometry';
 import type { MapDef } from './map';
 import { MELEE, PLAYER } from './tuning';
-import { emptyInput, type InputState, type Rect } from './types';
+import { CHAMBER } from './modes';
+import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { type Loadout } from './weapons';
 import type { Post } from './trainingmap';
 
@@ -85,6 +86,10 @@ export interface Brain {
   coverPath: Point[];
   nextCover: number; // when to look for better cover again
   hideUntil: number; // got hurt: stay hidden until then
+  stuckRef?: { x: number; y: number; at: number; togo: number }; // the path point it's heading for, and how far off it was a second ago
+  backOff?: { door: Door; until: number; to?: Point };
+  doorTries?: { door: Door; n: number; since: number }; // how often it had to step back from this door lately
+  avoid?: { door: Door; until: number }; // a door it gave up on: route round it for now // a door is swinging into where it stands: get out of the way
 }
 
 /** A set of bots and their brains, on one map. */
@@ -203,18 +208,40 @@ export class BotSquad {
       b.seenFor += dt;
       b.lastSeen = { x: target.x, y: target.y };
       b.lastSeenAt = game.time;
-      b.goal = null;
-      b.path = [];
+      if (!dryGun(game, p) && game.clearLine(p.x, p.y, target.x, target.y, false)) { b.goal = null; b.path = []; }
       const exact = Math.atan2(target.y - p.y, target.x - p.x);
       // Early shots are a bit off; they get sharper the longer they watch you.
       const error = lvl.aimError * b.errorSign * Math.max(0, 1 - b.seenFor / 1.5);
       want = exact + error;
       b.aim = turnToward(b.aim, want, lvl.turnSpeed * dt);
       const w = this.game.weapon(p);
+      let blocker: Player | null = null;
+      let lane = true;
+      // One in the Chamber with no bullet left: run at them and knife them.
+      if (dryGun(game, p)) {
+        if (this.nav.straight(p, target)) walkToward(inp, p, target, 1);
+        else {
+          // Seen through a window or past a corner: take the way round.
+          if (!b.path.length || !b.goal || Math.hypot(b.goal.x - target.x, b.goal.y - target.y) > 60) {
+            b.goal = { x: target.x, y: target.y };
+            b.path = this.nav.path(p, b.goal, openSlabs(game, p));
+          }
+          while (b.path.length && Math.hypot(b.path[0].x - p.x, b.path[0].y - p.y) < 14) b.path.shift();
+          if (b.path.length) { walkToward(inp, p, b.path[0], 1); this.openDoorsAhead(game, p, b, inp); }
+        }
+        if (best < CHAMBER.knifeRange + PLAYER.radius - 6 && Math.abs(angleDiff(b.aim, exact)) < 0.6 && p.cooldown <= 0) inp.firePressed = true;
+        b.cover = null; b.coverMode = null; b.coverPath = [];
+        b.lastPos = { x: p.x, y: p.y };
+        inp.aimAngle = b.aim;
+        inp.aimDistance = best;
+        return inp;
+      }
       // Right up close: hit you with the gun instead (as long as it's facing you).
       if (best < PLAYER.radius * 2 + MELEE.reach - 4 && b.seenFor >= lvl.reaction && Math.abs(angleDiff(b.aim, exact)) < 0.6 && p.meleeLeft <= 0) {
         inp.meleePressed = true;
-      } else if (b.seenFor >= lvl.reaction && Math.abs(angleDiff(b.aim, want)) < 0.1 && b.trigger <= 0) {
+      } else if (!(lane = game.clearLine(p.x, p.y, target.x, target.y, false))) {
+        // It can see a sliver of them round a corner, but the gun can't: don't empty the mag into the wall.
+      } else if (b.seenFor >= lvl.reaction && Math.abs(angleDiff(b.aim, want)) < 0.1 && b.trigger <= 0 && !(blocker = teammateInLine(game, p, b.aim, best))) {
         inp.firePressed = true;
         inp.fireHeld = true;
         b.trigger = (w.burstCount ?? 1) > 1 ? w.fireInterval + lvl.pause : Math.max(w.fireInterval, 0.12) + lvl.pause;
@@ -224,6 +251,21 @@ export class BotSquad {
         this.takeCover(game, p, b, target);
         this.follow(game, p, b, b.coverPath, inp, dt, 0.6);
       }
+      // No clear shot past the corner: close in round it.
+      if (!lane && !inp.moveX && !inp.moveY) {
+        if (!b.path.length || !b.goal || Math.hypot(b.goal.x - target.x, b.goal.y - target.y) > 60) {
+          b.goal = { x: target.x, y: target.y };
+          b.path = this.nav.path(p, b.goal, openSlabs(game, p));
+        }
+        while (b.path.length && Math.hypot(b.path[0].x - p.x, b.path[0].y - p.y) < 14) b.path.shift();
+        if (b.path.length) walkToward(inp, p, b.path[0], 0.6);
+      }
+      // A teammate is in the way: step sideways to get a clear shot instead of standing there.
+      if (blocker && !inp.moveX && !inp.moveY) {
+        const side = Math.sign((blocker.x - p.x) * Math.sin(b.aim) - (blocker.y - p.y) * Math.cos(b.aim)) || 1;
+        inp.moveX = -Math.sin(b.aim) * side * 0.6;
+        inp.moveY = Math.cos(b.aim) * side * 0.6;
+      }
       b.lastPos = { x: p.x, y: p.y };
       inp.aimAngle = b.aim;
       inp.aimDistance = best;
@@ -232,14 +274,14 @@ export class BotSquad {
     b.seenFor = Math.max(0, b.seenFor - dt * 2);
 
     const w = this.game.weapon(p);
-    if (p.ammo[p.weaponIndex] < w.magazineSize / 2 && p.reloadLeft <= 0) inp.reloadPressed = true;
+    if (p.ammo[p.weaponIndex] < w.magazineSize / 2 && p.reloadLeft <= 0 && game.mode !== 'chamber') inp.reloadPressed = true;
     const reloading = p.reloadLeft > 0 || inp.reloadPressed;
 
     // Just lost sight of you: keep the gun on where you were for a moment.
     let coverMove = false;
     if (b.lastSeen && game.time - b.lastSeenAt < 2.5) {
       want = Math.atan2(b.lastSeen.y - p.y, b.lastSeen.x - p.x);
-      if (b.careful) {
+      if (b.careful && !dryGun(game, p)) {
         // Reload out of sight, then go back to the edge of cover to peek where you were.
         this.takeCover(game, p, b, b.lastSeen, reloading);
         coverMove = b.coverPath.length > 0;
@@ -279,6 +321,46 @@ export class BotSquad {
       want = b.facing + Math.sin(game.time * 0.6 + b.scanPhase) * 0.35;
     }
 
+    // Stepping out of the way of a door that's swinging (or being shut) into where it stands.
+    if (b.backOff && game.time < b.backOff.until) {
+      const d = b.backOff.door;
+      if (d.angle === d.target || d.broken || !inSweep(d, p)) { b.backOff.until = game.time; } else {
+        // Somewhere close by and open that's out of the door's way (straight back may be a wall,
+        // and the way out can be past the hinge, through the doorway).
+        const slabs = openSlabs(game, p);
+        let best: Point | null = null;
+        for (const r of [30, 60]) {
+          for (let k = 0; k < 8 && !best; k++) {
+            const a = (k * TAU) / 8, q = { x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r };
+            if (inSweep(d, q) || !this.nav.open(q) || !this.nav.straight(p, q)) continue;
+            // ...and not through another open door's slab on the way (the grid doesn't know about those).
+            if (slabs.some((sl) => [0.25, 0.5, 0.75, 1].some((t) => segmentDistance(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, sl) < PLAYER.radius + sl.r - 1))) continue;
+            best = q;
+          }
+          if (best) break;
+        }
+        if (best) b.backOff.to = best;
+        else best = b.backOff.to ?? null; // keep going the way it picked a moment ago
+        if (!best && b.doorWait > 0) {
+          // Already sent the door back and still in its way: just back off from the hinge as far as it can.
+          const h = doorHinge(d);
+          best = { x: p.x + (p.x - h.x), y: p.y + (p.y - h.y) };
+        }
+        if (best) walkToward(inp, p, { x: p.x + (best.x - p.x) * 4, y: p.y + (best.y - p.y) * 4 }, 0.7);
+        else if (b.doorWait <= 0) {
+          // Pinned with nowhere to step to: send the door back the other way instead.
+          inp.interactPressed = true;
+          b.doorWait = 1.5;
+          b.backOff.until = game.time;
+        }
+        b.lastPos = { x: p.x, y: p.y };
+        b.aim = turnToward(b.aim, want, lvl.turnSpeed * 0.6 * dt);
+        inp.aimAngle = b.aim;
+        return inp;
+      }
+    }
+    b.backOff = undefined;
+
     // Walk along the path, facing where it's going.
     if (b.goal && !coverMove) {
       while (b.path.length && Math.hypot(b.path[0].x - p.x, b.path[0].y - p.y) < 14) b.path.shift();
@@ -292,8 +374,34 @@ export class BotSquad {
         this.openDoorsAhead(game, p, b, inp);
         // Stuck on something (a closed door, another bot)? Try a fresh path soon.
         const moved = Math.hypot(p.x - b.lastPos.x, p.y - b.lastPos.y);
-        b.stuck = moved < 0.3 ? b.stuck + dt : 0;
-        if (b.stuck > 1.2) { b.stuck = 0; b.path = this.nav.path(p, b.goal); if (b.path.length === 0) b.goal = null; }
+        // Pushed back and forth against a door or another bot, it can jiggle without getting anywhere,
+        // so it also counts as stuck if it got no closer to where it's heading over the last second.
+        const togo = Math.hypot(next.x - p.x, next.y - p.y);
+        const ref = b.stuckRef;
+        if (!ref || ref.x !== next.x || ref.y !== next.y) b.stuckRef = { x: next.x, y: next.y, at: game.time, togo };
+        else if (game.time - ref.at >= 1) {
+          if (ref.togo - togo < 10) b.stuck = Math.max(b.stuck, 1.25);
+          b.stuckRef = { x: next.x, y: next.y, at: game.time, togo };
+        }
+        b.stuck = moved < 0.3 ? b.stuck + dt : b.stuck > 1.2 ? b.stuck : 0;
+        // The fresh path goes round any door standing open in the way (the grid alone thinks doors aren't there).
+        if (b.stuck > 1.2) {
+          b.stuck = 0;
+          const slabs = openSlabs(game, p);
+          b.path = this.nav.path(p, b.goal, slabs);
+          if (b.path.length === 0) {
+            // Boxed in by a door standing open (against a crate or wall): swing it shut, then go.
+            const d = slabs.length ? nearestOpenDoor(game, p) : null;
+            if (d && b.doorWait <= 0) {
+              inp.interactPressed = true;
+              b.doorWait = 2;
+              // Then step out of its way so it can swing shut.
+              b.backOff = { door: d, until: game.time + 2 };
+            }
+            b.path = this.nav.path(p, b.goal);
+          }
+          if (b.path.length === 0) b.goal = null;
+        }
       }
     }
     b.lastPos = { x: p.x, y: p.y };
@@ -387,12 +495,37 @@ export class BotSquad {
 
   /** Bots open closed doors in their way (tapping E like a player). */
   private openDoorsAhead(game: Game, p: Player, b: Brain, inp: InputState, path = b.path): void {
+    for (const d of game.doors) {
+      if (d.locked || d.broken) continue;
+      // A door swinging into where this bot stands (it opens toward it): step back out of its way
+      // and let it finish swinging, like a person would.
+      if (b.avoid && b.avoid.door === d && game.time < b.avoid.until) continue;
+      if (d.angle !== d.target && touchingDoor(d, p) && inSweep(d, p)) {
+        // The third time in a few seconds (someone on the far side keeps it from swinging, or keeps
+        // pushing it back): give up on this door for a while and go another way.
+        const tries = b.doorTries && b.doorTries.door === d && game.time - b.doorTries.since < 10 ? b.doorTries : (b.doorTries = { door: d, n: 0, since: game.time });
+        if (++tries.n >= 3) {
+          b.doorTries = undefined;
+          b.avoid = { door: d, until: game.time + 8 };
+          if (b.goal) b.path = this.nav.path(p, b.goal, [...openSlabs(game, p), doorLine(d)]);
+          if (!b.path.length) b.goal = null;
+          return;
+        }
+        b.backOff = { door: d, until: game.time + 1.5 };
+        b.stuck = 0;
+        return;
+      }
+    }
     if (b.doorWait > 0) return;
     for (const d of game.doors) {
-      if (d.open || d.target !== 0 || d.locked) continue;
+      if (d.locked || d.broken) continue;
+      if (b.avoid && b.avoid.door === d && game.time < b.avoid.until) continue;
+      if (d.open || d.target !== 0) continue;
       const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
       if (Math.hypot(cx - p.x, cy - p.y) > 55) continue;
-      const toward = path.slice(0, 4).some((q) => Math.hypot(q.x - cx, q.y - cy) < 50);
+      // Paths are straightened, so the next point can be far past the door: check the legs, not just the points.
+      const legs = [p, ...path.slice(0, 4)];
+      const toward = legs.some((q, i) => i > 0 && segmentDistance(cx, cy, { x1: legs[i - 1].x, y1: legs[i - 1].y, x2: q.x, y2: q.y, r: 0 }) < 40);
       if (!toward) continue;
       inp.interactPressed = true;
       b.doorWait = 1;
@@ -402,6 +535,75 @@ export class BotSquad {
 }
 
 // --- Small helpers -------------------------------------------------------------------
+
+/** Doors standing open near a bot: their slabs are solid, so a bot that got stuck on one paths round it. */
+export function openSlabs(game: Game, p: Point): Slab[] {
+  const out: Slab[] = [];
+  for (const d of game.doors) {
+    if (d.angle === 0 || d.broken) continue;
+    if (Math.hypot(d.x + d.w / 2 - p.x, d.y + d.h / 2 - p.y) > 300) continue;
+    const slab = doorShape(d).slab;
+    if (slab) out.push(slab);
+  }
+  return out;
+}
+
+/** A door as a wall along its gap, for routing round it. */
+function doorLine(d: Door): Slab {
+  const h = doorHinge(d);
+  return { x1: h.x, y1: h.y, x2: h.x + Math.cos(h.base) * h.len, y2: h.y + Math.sin(h.base) * h.len, r: Math.min(d.w, d.h) / 2 };
+}
+
+/** Is p (a bot, with its body) in the way of where this door is swinging, from its angle now to its target? */
+function inSweep(d: Door, p: Point): boolean {
+  const h = doorHinge(d);
+  const r = Math.hypot(p.x - h.x, p.y - h.y);
+  if (r > h.len + PLAYER.radius + 4) return false;
+  if (r < 1) return true;
+  const margin = Math.asin(Math.min(1, (PLAYER.radius + 4) / r));
+  const lo = Math.min(d.angle, d.target) - margin, hi = Math.max(d.angle, d.target) + margin;
+  const rel = angleDiff(h.base, Math.atan2(p.y - h.y, p.x - h.x));
+  return rel >= lo && rel <= hi;
+}
+
+/** The open door whose slab is closest to p. */
+function nearestOpenDoor(game: Game, p: Point): Door | null {
+  let best: Door | null = null, bestD = Infinity;
+  for (const d of game.doors) {
+    if (d.angle === 0 || d.broken || d.locked) continue;
+    const s = doorShape(d).slab;
+    if (!s) continue;
+    const dist = segmentDistance(p.x, p.y, s);
+    if (dist < bestD) { bestD = dist; best = d; }
+  }
+  return bestD < PLAYER.radius + 40 ? best : null;
+}
+
+function segmentDistance(x: number, y: number, s: Slab): number {
+  const dx = s.x2 - s.x1, dy = s.y2 - s.y1, l2 = dx * dx + dy * dy || 1;
+  const t = clamp(((x - s.x1) * dx + (y - s.y1) * dy) / l2, 0, 1);
+  return Math.hypot(x - (s.x1 + dx * t), y - (s.y1 + dy * t));
+}
+
+/** One in the Chamber: out of bullets, and the only way to get one back is a kill (so the knife it is). */
+function dryGun(game: Game, p: Player): boolean {
+  return game.mode === 'chamber' && p.ammo[p.weaponIndex] <= 0;
+}
+
+/** Would a shot along `aim` (out to `range`) go through a teammate first? Bots hold fire rather than
+ *  shoot their own side in the back. The lane widens a little with distance for spread and pellets. */
+export function teammateInLine(game: Game, p: Player, aim: number, range: number): Player | null {
+  const cx = Math.cos(aim), cy = Math.sin(aim);
+  const spread = (game.weapon(p).pellets ?? 1) > 1 ? 0.06 : 0.025;
+  for (const o of game.players) {
+    if (o === p || !o.alive || o.team !== p.team) continue;
+    const dx = o.x - p.x, dy = o.y - p.y;
+    const along = dx * cx + dy * cy;
+    if (along <= 0 || along > range) continue;
+    if (Math.abs(dx * cy - dy * cx) < PLAYER.radius + 4 + along * spread) return o;
+  }
+  return null;
+}
 
 function walkToward(inp: InputState, p: Point, goal: Point, speed: number): void {
   const dx = goal.x - p.x, dy = goal.y - p.y, d = Math.hypot(dx, dy);
@@ -426,10 +628,10 @@ function turnToward(from: number, to: number, maxStep: number): number {
 /** A grid over the map that says where a bot can stand (doors count as open, since bots open them).
  *  path() finds the shortest way with a breadth-first search, then straightens it out. */
 export class NavGrid {
-  private readonly cell = 20;
+  private readonly cell = 10;
   private readonly cols: number;
   private readonly rows: number;
-  private readonly blocked: Uint8Array;
+  private blocked: Uint8Array;
 
   constructor(map: MapDef) {
     this.cols = Math.ceil(map.width / this.cell);
@@ -475,7 +677,7 @@ export class NavGrid {
   private nearestOpen(i: number): number {
     if (!this.blocked[i]) return i;
     const cx = i % this.cols, cy = Math.floor(i / this.cols);
-    for (let r = 1; r < 4; r++) {
+    for (let r = 1; r < 8; r++) {
       for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
         const x = cx + dx, y = cy + dy;
         if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) continue;
@@ -485,7 +687,30 @@ export class NavGrid {
     return -1;
   }
 
-  path(from: Point, to: Point): Point[] {
+  /** The shortest way from one point to another. `avoid`: door slabs standing open, treated as walls for this one search. */
+  path(from: Point, to: Point, avoid: Slab[] = []): Point[] {
+    if (!avoid.length) return this.search(from, to);
+    const base = this.blocked;
+    const grid = base.slice();
+    const r = PLAYER.radius + 2;
+    for (const s of avoid) {
+      const x0 = Math.min(s.x1, s.x2) - s.r - r, x1 = Math.max(s.x1, s.x2) + s.r + r;
+      const y0 = Math.min(s.y1, s.y2) - s.r - r, y1 = Math.max(s.y1, s.y2) + s.r + r;
+      for (let cy = Math.max(0, Math.floor(y0 / this.cell)); cy <= Math.min(this.rows - 1, Math.floor(y1 / this.cell)); cy++) {
+        for (let cx = Math.max(0, Math.floor(x0 / this.cell)); cx <= Math.min(this.cols - 1, Math.floor(x1 / this.cell)); cx++) {
+          const px = (cx + 0.5) * this.cell, py = (cy + 0.5) * this.cell;
+          if (segmentDistance(px, py, s) < s.r + r) grid[cy * this.cols + cx] = 1;
+        }
+      }
+    }
+    // The bot is usually right up against the slab: keep its own cell (and the goal's) as they were,
+    // or the search would start from a cell on the far side of the door.
+    for (const q of [from, to]) grid[this.index(q)] = base[this.index(q)];
+    this.blocked = grid;
+    try { return this.search(from, to); } finally { this.blocked = base; }
+  }
+
+  private search(from: Point, to: Point): Point[] {
     const start = this.nearestOpen(this.index(from)), goal = this.nearestOpen(this.index(to));
     if (start < 0 || goal < 0) return [];
     const came = new Int32Array(this.cols * this.rows).fill(-1);
