@@ -30,6 +30,8 @@ import { soundViz } from './soundviz';
 import { pointInRect } from '../sim/geometry';
 import { TouchControls } from './touch';
 import { ChatBox } from './chat';
+import { ReactionTimer, seconds } from './rangetools';
+import type { RangeBehavior } from '../sim/training';
 import { MapEditor, savedMaps, saveSharedMap } from './editor';
 import { clearThumb, showThumb } from './mapthumbs';
 import type { LobbyInfo } from '../sim/protocol';
@@ -53,7 +55,7 @@ const WORLD_HEIGHT_ON_SCREEN = 900;
 /** The line of controls at the top left, built from your keybinds (empty if turned off in Settings). */
 function hint(training: boolean): string {
   if (!settings.showHint) return '';
-  if (training) return `Training range · ${key('interact')} at a green terminal: spawn enemies, change enemy mix or difficulty · Esc or \`: menu & loadout\n${controlsHint()}`;
+  if (training) return `Training range · ${key('interact')} at a green terminal: fill a building, change enemy mix or difficulty · Esc or \`: range tools, menu & loadout\n${controlsHint()}`;
   return `Esc or \`: menu & loadout · ${controlsHint()}   (gamepad works too)`;
 }
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -300,6 +302,7 @@ const controller = new LocalController(raw, 0, touch);
 /** The II button on the touch controls: same as pressing Esc in a match. */
 function togglePause(): void {
   pauseScreen.hidden = !pauseScreen.hidden;
+  if (!pauseScreen.hidden) showRangeTools();
   if (pauseScreen.hidden) canvas.focus();
 }
 touch.onMenu = () => { if (conn?.inMatch && sheet.hidden && loadoutScreen.hidden) togglePause(); };
@@ -334,6 +337,8 @@ canvas.addEventListener('pointerup', (e) => {
 });
 // Your own player, run ahead of the server so keys and the trigger respond right away.
 const predictor = new Predictor();
+const reaction = new ReactionTimer(); // training range: how fast you hit range-tool bots
+let rangeToolsOn = false;
 let accumulator = 0;
 let lastBlind = 0;
 
@@ -717,6 +722,7 @@ function wire(c: Connection): void {
     if (c.training) chat.hide(); else chat.showInGame(settings.touchControls);
     // The Esc menu is a little different on the training range.
     trainingPanel.hidden = !c.training;
+    if (c.training) { reaction.reset(); showRangeTools(); }
     $('pause-title').replaceChildren(...(c.training ? ['Training range'] : ['Lobby ', $('pause-code')]));
     $('pause-note').textContent = c.training ? 'Loadout changes are yours right away. Grenades and gadgets refill each time you fill a building.' : 'Loadout changes take effect when you next spawn.';
     $('quit').textContent = c.training ? 'Leave training' : 'Leave match';
@@ -746,6 +752,43 @@ for (const b of trainingPanel.querySelectorAll<HTMLButtonElement>('button[data-a
     if (b.dataset.action !== 'mix' && b.dataset.action !== 'difficulty') { pauseScreen.hidden = true; canvas.focus(); }
   });
 }
+
+// Range tools (training Esc menu): pick a behavior and a count, spawn them in front of you.
+const RANGE_BLURBS: Record<RangeBehavior, string> = {
+  still: 'Paper targets that stand still. They pop back up 2 seconds after you drop them.',
+  strafe: 'Paper targets that walk side to side across your aim. They pop back up too.',
+  popup: 'Reaction drill: targets appear one at a time at random spots in front of you. Drop one and the next appears.',
+  shoot: 'Soldiers that hold their spot and shoot back. Difficulty sets how fast and accurate they are.',
+  rush: 'Soldiers that run straight at you, shooting. Difficulty sets how fast and accurate they are.',
+};
+let rangeBehavior: RangeBehavior = 'still';
+let rangeCount = 1;
+const pickIn = (box: HTMLElement, picked: HTMLButtonElement) => {
+  for (const o of box.querySelectorAll('button')) o.classList.toggle('picked', o === picked);
+};
+const rangeBehaviorBox = $<HTMLDivElement>('range-behavior');
+const rangeCountBox = $<HTMLDivElement>('range-count');
+for (const b of rangeBehaviorBox.querySelectorAll<HTMLButtonElement>('button')) {
+  b.addEventListener('click', () => { rangeBehavior = b.dataset.behavior as RangeBehavior; pickIn(rangeBehaviorBox, b); showRangeTools(); });
+}
+for (const b of rangeCountBox.querySelectorAll<HTMLButtonElement>('button')) {
+  b.addEventListener('click', () => { rangeCount = Number(b.dataset.count); pickIn(rangeCountBox, b); });
+}
+$('range-spawn').addEventListener('click', () => {
+  conn?.send({ t: 'range-spawn', behavior: rangeBehavior, count: rangeCount });
+  pauseScreen.hidden = true; canvas.focus();
+});
+$('range-clear').addEventListener('click', () => { conn?.send({ t: 'range-clear' }); showRangeTools(); });
+$('range-reset').addEventListener('click', () => { reaction.reset(); showRangeTools(); });
+/** The blurb for the picked behavior and your reaction times so far. */
+function showRangeTools(): void {
+  $('range-blurb').textContent = RANGE_BLURBS[rangeBehavior];
+  $('range-stats').textContent = reaction.hits
+    ? `Reaction times: last ${seconds(reaction.last)} · average ${seconds(reaction.average)} · best ${seconds(reaction.best)} · ${reaction.hits} hits`
+      + `${reaction.bestEver ? ` · best ever ${seconds(reaction.bestEver)}` : ''}\nRecent: ${reaction.times.slice().reverse().map((t) => (t / 1000).toFixed(2)).join(', ')}`
+    : `No reaction times yet. Spawn some bots and shoot them as soon as they appear.${reaction.bestEver ? ` Best ever: ${seconds(reaction.bestEver)}.` : ''}`;
+}
+showRangeTools();
 
 createButton.addEventListener('click', () => {
   void connectAndSend({ t: 'create', name: playerName(), public: newPublic });
@@ -971,6 +1014,7 @@ function frame(now: number): void {
       // Tapped E on a door: start drawing it swinging now (training's terminals use E too, so not there).
       if (game.predictedDoor && !snaps[snaps.length - 1]?.s.training) guessDoor(game.predictedDoor.index, game.predictedDoor.target);
       game.predictedDoor = null;
+      if (rangeToolsOn) reaction.fire(now, predictor.shots);
       accumulator -= TICK;
     }
     me = shownMe()!;
@@ -1049,6 +1093,8 @@ function frame(now: number): void {
     view.camY = camera.y;
 
     const training = snaps[snaps.length - 1].s.training;
+    rangeToolsOn = !!training;
+    if (training) reaction.frame(now, game.players, training.tools ?? [], view, predictor.shots);
     if (training) {
       const [mix, difficulty] = [training.stations.find((s) => s.title.startsWith('Enemy mix')), training.stations.find((s) => s.title.startsWith('Difficulty'))];
       if (mix) $('training-mix').textContent = mix.title;
@@ -1057,6 +1103,7 @@ function frame(now: number): void {
     const spectating = !!watched || !!ghost || !!killer;
     const touchOn = settings.touchControls;
     drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
+    if (training && !spectating) reaction.draw(ctx, view, now, training.info ? 88 : 52, !!training.tools?.length);
     if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
     if (!kc) marks.draw(ctx, (x, y) => worldToScreen(view, x, y), conn.myId, view.w, view.h, view.scale);
     if (wheel?.open) drawWheel(ctx, wheel.cx, wheel.cy, wheel.cx + wheel.dx, wheel.cy + wheel.dy);

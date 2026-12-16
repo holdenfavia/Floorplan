@@ -16,10 +16,18 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 14, date: 'Dec 16', title: 'Custom games',
+    id: 15, date: 'Dec 16', title: 'Custom games',
     notes: [
       { text: 'Custom rules: round time, friendly fire, allowed guns and more.', big: true },
       { text: 'Add bots to any match, so you can play when nobody else is on.', big: true },
+    ],
+  },
+  {
+    id: 14, date: 'Dec 16', title: 'Range tools',
+    notes: [
+      { text: 'Range tools in training (Esc menu): spawn targets or bots and pick how they act.', big: true },
+      { text: 'Pop-up reaction drill. Your reaction time shows after every hit.', big: true },
+      { text: 'Signposts removed from the training range.' },
     ],
   },
   {

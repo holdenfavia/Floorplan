@@ -297,6 +297,10 @@ wss.on('connection', (ws) => {
       client.lobby.training.action(msg.action);
     } else if (msg.t === 'chat' && client.lobby && !client.lobby.training) {
       sendChat(client, msg.text, !!msg.team);
+    } else if (msg.t === 'range-spawn' && client.lobby?.training && typeof msg.count === 'number') {
+      client.lobby.training.spawnTools(msg.behavior, msg.count);
+    } else if (msg.t === 'range-clear' && client.lobby?.training) {
+      client.lobby.training.clearTools();
     } else if (msg.t === 'mark' && client.lobby?.game && client.playerId !== null) {
       sendMark(client, msg);
     } else if (msg.t === 'leave' && client.lobby) {

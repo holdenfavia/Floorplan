@@ -5,7 +5,7 @@ import type { MapPick, MapSize } from './environments';
 import type { ModeId } from './modes';
 import type { MapDef } from './map';
 import type { TimePick } from './night';
-import type { TrainingView } from './training';
+import type { RangeBehavior, TrainingView } from './training';
 import type { TrainingAction } from './trainingmap';
 import type { SoundEvent } from './sound';
 import type { InputState } from './types';
@@ -37,6 +37,8 @@ export type ClientMessage =
   | { t: 'cushion'; cushion: number } // your movement cushion setting, 0 snappy .. 100 fluid
   | { t: 'training'; name: string } // play the training range alone
   | { t: 'training-action'; action: TrainingAction } // training: same as pressing E at a terminal
+  | { t: 'range-spawn'; behavior: RangeBehavior; count: number } // training: spawn range-tool bots around you
+  | { t: 'range-clear' } // training: remove the range-tool bots and stop the reaction drill
   | { t: 'leave' } // go back to the menu
   | { t: 'chat'; text: string; team?: boolean } // a chat message to your lobby (team: your teammates only)
   | { t: 'mark'; x: number; y: number; kind: MarkKind; call?: number } // in a match: ping a spot, door or enemy for your team (call: a quick callout from the wheel)
