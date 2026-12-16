@@ -16,6 +16,12 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 8, date: 'Dec 15', title: 'Molotovs',
+    notes: [
+      { text: 'Molotov grenade: smashes on impact and burns for 8 seconds.', big: true },
+    ],
+  },
+  {
     id: 7, date: 'Dec 15', title: 'Lobbies, chat and loud shotguns',
     notes: [
       { text: 'Text chat in lobbies and matches: . for everyone, , for your team.', big: true },
@@ -104,7 +110,7 @@ export type Popup =
   | { kind: 'combined'; since: number; notes: Note[]; more: number; patches: number };
 
 /** Players from before patch notes existed have no "seen" mark: treat them as up to date until this id. */
-const OLD_PLAYER_SEEN = 5;
+const OLD_PLAYER_SEEN = 5; // keep: old players see patches 6+ combined
 
 export function popupFor(seen: number | null, returning: boolean, patches = PATCHES): Popup {
   const from = seen ?? (returning ? OLD_PLAYER_SEEN : Infinity);

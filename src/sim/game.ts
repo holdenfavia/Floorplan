@@ -9,7 +9,7 @@ import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, MELEE, PLAYER, RO
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, PUNCH, SENSOR, SMOKE, THROW,
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, PUNCH, SENSOR, SMOKE, THROW,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -899,6 +899,7 @@ export class Game {
   /** Night: is there light at (x, y)? Moonlight outside, window light, or someone's flashlight beam. */
   litAt(x: number, y: number, skip?: Player): boolean {
     if (outdoorsAt(this.map, x, y)) return true;
+    if (this.fireLit(x, y)) return true;
     const blockers = this.sightBlockers();
     for (const l of windowLights(this.map)) {
       if (!inConvex(windowPool(l), x, y)) continue;
@@ -1888,7 +1889,7 @@ export class Game {
     } else {
       const dist = clamp(p.aimDistance, THROW.minRange, THROW.maxRange);
       const speed = Math.sqrt(2 * THROW.friction * dist); // slides to a stop right at the crosshair
-      const timer = kind === 'frag' ? FRAG.fuse : kind === 'flash' ? FLASH.fuse : kind === 'smoke' ? SMOKE.fuse
+      const timer = kind === 'frag' ? FRAG.fuse : kind === 'flash' ? FLASH.fuse : kind === 'smoke' ? SMOKE.fuse : kind === 'molotov' ? MOLOTOV.maxFlight
         : kind === 'sensor' ? SENSOR.armTime : kind === 'alarm' ? ALARM.armTime : DECOY.armTime;
       this.thrown.push({ ...base, x: p.x, y: p.y, vx: Math.cos(p.aim) * speed, vy: Math.sin(p.aim) * speed, timer });
       p.throwLeft = THROW.busyTime;
@@ -1915,11 +1916,13 @@ export class Game {
         if (solid(nx, t.y)) { t.vx *= -THROW.bounce; t.vy *= 0.8; bounced = true; } else t.x = nx;
         const ny = t.y + t.vy * dt;
         if (solid(t.x, ny)) { t.vy *= -THROW.bounce; t.vx *= 0.8; bounced = true; } else t.y = ny;
+        if (bounced && t.kind === 'molotov' && !t.active) { this.ignite(t); continue; } // the bottle smashes on the wall
         if (bounced && speed > 60) this.sound('bounce', t.x, t.y, t.owner, undefined, Math.min(1, speed / 500));
       }
       const stopped = Math.hypot(t.vx, t.vy) < 1;
       if (!t.active) {
         t.timer -= dt;
+        if (t.kind === 'molotov' && (stopped || t.timer <= 0)) { this.ignite(t); continue; } // smashes where it lands
         if (t.timer > 0) continue;
         if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach' || t.kind === 'shaped') { this.detonate(t); continue; }
         if (!stopped) continue; // smoke, sensor and decoy switch on once they come to rest
@@ -1932,7 +1935,9 @@ export class Game {
       }
       t.life -= dt;
       if (t.life <= 0) { this.thrown.splice(this.thrown.indexOf(t), 1); continue; }
-      if (t.kind === 'smoke') {
+      if (t.kind === 'molotov') {
+        this.stepFire(t, dt);
+      } else if (t.kind === 'smoke') {
         const age = SMOKE.duration - t.life;
         t.radius = SMOKE.radius * Math.min(1, age / SMOKE.growTime, (t.life + 0.3) / SMOKE.fadeTime);
       } else if (t.kind === 'sensor') {
@@ -1991,6 +1996,39 @@ export class Game {
       shooter: -1, shot: ++this.decoyShots, pellet: 0, // decoys aren't players
     });
     this.sound('shot', t.x, t.y, -1, 'rifle');
+  }
+
+  /** A molotov smashing: glass, a whoosh, and a pool of fire that stays where it broke. */
+  private ignite(t: Thrown): void {
+    t.vx = t.vy = 0;
+    t.active = true;
+    t.life = MOLOTOV.duration;
+    t.radius = 0;
+    this.sound('fire', t.x, t.y, t.owner);
+  }
+
+  /** Burning: the pool grows, then hurts anyone (teammates too) and any wooden cover in it. Walls stop the flames. */
+  private stepFire(t: Thrown, dt: number): void {
+    const age = MOLOTOV.duration - t.life;
+    t.radius = MOLOTOV.radius * Math.min(1, 0.35 + age / MOLOTOV.growTime);
+    const owner = this.players.find((o) => o.id === t.owner) ?? null;
+    for (const o of this.players) {
+      if (!o.alive) continue;
+      if (Math.hypot(o.x - t.x, o.y - t.y) > t.radius + PLAYER.radius * 0.4) continue;
+      if (!this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
+      this.damage(o, MOLOTOV.dps * dt, owner, 'molotov', t);
+    }
+    for (const b of [...this.map.blocks]) {
+      if (b.id === undefined || !(this.woodHp[b.id] > 0)) continue;
+      if (distToRect(t.x, t.y, b) > t.radius) continue;
+      this.damageWood(b.id, MOLOTOV.woodDps * dt);
+    }
+  }
+
+  /** Night: a burning molotov lights up the floor around it (not through walls). */
+  private fireLit(x: number, y: number): boolean {
+    return this.thrown.some((t) => t.kind === 'molotov' && t.active
+      && Math.hypot(x - t.x, y - t.y) < MOLOTOV.lightRadius && this.clearLine(t.x, t.y, x, y, false));
   }
 
   private detonate(t: Thrown): void {
@@ -2092,7 +2130,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
   // Smoke clouds are seen by everyone. Other grenades and gadgets only if they're yours or your
   // team's, you can see them, or they landed close enough to hear.
   const thrown = game.thrown.filter((t) =>
-    !eyes || t.team === team || (t.kind === 'smoke' && t.active)
+    !eyes || t.team === team || ((t.kind === 'smoke' || t.kind === 'molotov') && t.active)
     || eyes.some((e) => Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius || game.canSeePoint(e, t.x, t.y)));
   // Only noises close enough to hear: near you (or near whoever you're watching). Your own are always sent.
   const sounds = game.sounds.filter((e) => game.time - e.time < 0.5 && (!eyes || e.src === viewerId
