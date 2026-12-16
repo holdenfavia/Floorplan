@@ -7,11 +7,10 @@ import { SUPPRESSED_RANGE } from '../sim/attachments';
  * which are exactly the ones you could hear (sim/sound.ts HEAR_RANGE, suppressed shots only up close),
  * so it never gives away more than your ears would.
  *
- * Three looks (style): 'halo' = a ring around you that lights up, 'edge' = markers on the screen edge,
- * 'ripple' = sonar-like arcs spreading out from you.
+ * The look: a faint ring around you; the part facing a sound lights up, with a small icon just outside.
+ * Red = gunfire and explosions, white = footsteps and doors, amber = reloads and gear. Dashed = behind a wall.
+ * Everything is kept see-through so it never hides the map. Turned on in Settings > Audio.
  */
-
-export type SoundVizStyle = 'off' | 'halo' | 'edge' | 'ripple';
 
 type Group = 'gun' | 'blast' | 'step' | 'door' | 'gear' | 'break' | 'alarm';
 const GROUP: Record<SoundKind, Group> = {
@@ -46,30 +45,35 @@ class SoundViz {
       if (e.id <= this.seen) continue;
       this.seen = Math.max(this.seen, e.id);
       if (e.src >= 0 && ignore(e.src)) continue;
-      const group = GROUP[e.k];
-      const range = e.sup ? SUPPRESSED_RANGE : HEAR_RANGE[e.k] === Infinity ? 2400 : HEAR_RANGE[e.k];
-      const d = Math.hypot(e.x - ears.x, e.y - ears.y);
-      const loud = Math.max(0.15, Math.min(1, 1 - d / range)) * (e.k === 'step' ? 0.5 + 0.5 * (e.q ?? 1) : 1);
-      // One marker per noisy thing: a new footstep from the same person moves their marker instead of adding one.
-      const key = `${e.src}:${group}`;
-      const old = e.src >= 0 ? this.heard.find((h) => h.key === key) : undefined;
-      const entry: Heard = { key, group, x: e.x, y: e.y, born: now, loud, muffled: occluded(e.x, e.y) };
-      if (old) Object.assign(old, entry); else this.heard.push(entry);
+      this.add(e, ears, occluded, now);
     }
     this.heard = this.heard.filter((h) => now - h.born < LIFE[h.group]);
     if (this.heard.length > 24) this.heard.splice(0, this.heard.length - 24);
   }
 
+  /** One sound you heard. */
+  add(e: SoundEvent, ears: Listener, occluded: (x: number, y: number) => boolean, now = performance.now() / 1000): void {
+    const group = GROUP[e.k];
+    const range = e.sup ? SUPPRESSED_RANGE : HEAR_RANGE[e.k] === Infinity ? 2400 : HEAR_RANGE[e.k];
+    const d = Math.hypot(e.x - ears.x, e.y - ears.y);
+    const loud = Math.max(0.15, Math.min(1, 1 - d / range)) * (e.k === 'step' ? 0.5 + 0.5 * (e.q ?? 1) : 1);
+    // One marker per noisy thing: a new footstep from the same person moves their marker instead of adding one.
+    const key = `${e.src}:${group}`;
+    const old = e.src >= 0 ? this.heard.find((h) => h.key === key) : undefined;
+    const entry: Heard = { key, group, x: e.x, y: e.y, born: now, loud, muffled: occluded(e.x, e.y) };
+    if (old) Object.assign(old, entry); else this.heard.push(entry);
+  }
+
   /** Draw in screen space. me = where you are on screen; ears = where you are in the world. */
-  draw(ctx: CanvasRenderingContext2D, style: SoundVizStyle, me: { x: number; y: number }, ears: Listener, w: number, h: number, scale: number): void {
-    if (style === 'off' || !this.heard.length) return;
-    const now = performance.now() / 1000;
+  draw(ctx: CanvasRenderingContext2D, me: { x: number; y: number }, ears: Listener, scale: number): void {
+    if (!this.heard.length) return;
     ctx.save();
-    if (style === 'halo') drawHalo(ctx, this.heard, me, ears, now, scale);
-    else if (style === 'edge') drawEdge(ctx, this.heard, me, ears, now, w, h);
-    else drawRipple(ctx, this.heard, me, ears, now, scale);
+    drawHalo(ctx, this.heard, me, ears, performance.now() / 1000, scale);
     ctx.restore();
   }
+
+  /** For tests. */
+  active(): readonly Heard[] { return this.heard; }
 }
 
 export const soundViz = new SoundViz();
@@ -80,103 +84,35 @@ function fade(h: Heard, now: number): number {
 }
 function angleTo(h: Heard, ears: Listener): number { return Math.atan2(h.y - ears.y, h.x - ears.x); }
 
-/** A: a thin ring around your character; the part facing a sound lights up, with an icon just outside. */
+/** A thin ring around your character; the part facing a sound lights up, with an icon just outside. */
 function drawHalo(ctx: CanvasRenderingContext2D, heard: Heard[], me: { x: number; y: number }, ears: Listener, now: number, scale: number): void {
   const R = Math.max(84, 62 * scale);
   ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(244, 241, 232, 0.16)';
+  ctx.strokeStyle = 'rgba(244, 241, 232, 0.08)';
   ctx.lineWidth = 2;
   ctx.setLineDash([3, 9]);
   ctx.beginPath(); ctx.arc(me.x, me.y, R, 0, Math.PI * 2); ctx.stroke();
   ctx.setLineDash([]);
   for (const h of heard) {
     const a = angleTo(h, ears), f = fade(h, now), spread = (10 + 26 * h.loud) * Math.PI / 180;
-    ctx.globalAlpha = f * (h.muffled ? 0.65 : 1);
+    ctx.globalAlpha = f * (h.muffled ? 0.35 : 0.55); // see-through: never blocks the view
     ctx.strokeStyle = COLOR[h.group];
-    ctx.shadowColor = COLOR[h.group]; ctx.shadowBlur = 8;
-    ctx.lineWidth = 2.5 + 4.5 * h.loud;
+        ctx.lineWidth = 2 + 3.5 * h.loud;
     if (h.muffled) ctx.setLineDash([5, 4]);
     ctx.beginPath(); ctx.arc(me.x, me.y, R, a - spread / 2, a + spread / 2); ctx.stroke();
-    ctx.setLineDash([]); ctx.shadowBlur = 0;
+    ctx.setLineDash([]);
     const ix = me.x + Math.cos(a) * (R + 22), iy = me.y + Math.sin(a) * (R + 22);
     chip(ctx, ix, iy, 12, h);
   }
 }
 
-/** B: markers pinned to the edge of the screen in the sound's direction, with an icon, an arrow
- *  pointing out, and 1-3 bars for how close it is. */
-function drawEdge(ctx: CanvasRenderingContext2D, heard: Heard[], me: { x: number; y: number }, ears: Listener, now: number, w: number, h: number): void {
-  const pad = 46, top = 120, bottom = 110; // stay clear of the mode banner and the HUD strip
-  for (const s of heard) {
-    const a = angleTo(s, ears), dx = Math.cos(a), dy = Math.sin(a);
-    // Where the ray from you toward the sound leaves the (inset) screen.
-    const tx = dx > 0 ? (w - pad - me.x) / dx : dx < 0 ? (pad - me.x) / dx : Infinity;
-    const ty = dy > 0 ? (h - bottom - me.y) / dy : dy < 0 ? (top - me.y) / dy : Infinity;
-    const t = Math.min(tx, ty), x = me.x + dx * t, y = me.y + dy * t;
-    const f = fade(s, now);
-    ctx.globalAlpha = f * (s.muffled ? 0.7 : 1);
-    // Plate.
-    ctx.fillStyle = 'rgba(14, 16, 20, 0.78)';
-    ctx.strokeStyle = COLOR[s.group]; ctx.lineWidth = 2;
-    roundRect(ctx, x - 22, y - 22, 44, 44, 9); ctx.fill();
-    if (s.muffled) ctx.setLineDash([4, 3]);
-    ctx.stroke(); ctx.setLineDash([]);
-    icon(ctx, s.group, x, y - 4, 11, COLOR[s.group]);
-    // Closeness bars under the icon.
-    const bars = s.loud > 0.66 ? 3 : s.loud > 0.33 ? 2 : 1;
-    for (let i = 0; i < 3; i++) {
-      ctx.fillStyle = i < bars ? COLOR[s.group] : 'rgba(255,255,255,0.18)';
-      ctx.fillRect(x - 10 + i * 7.5, y + 12, 5, 3);
-    }
-    // Arrow out toward the sound.
-    const ax = x + dx * 31, ay = y + dy * 31;
-    ctx.fillStyle = COLOR[s.group];
-    ctx.beginPath();
-    ctx.moveTo(ax + dx * 8, ay + dy * 8);
-    ctx.lineTo(ax - dy * 7, ay + dx * 7);
-    ctx.lineTo(ax + dy * 7, ay - dx * 7);
-    ctx.closePath(); ctx.fill();
-  }
-}
-
-/** C: sonar arcs spreading out from you toward each sound: closer sounds start nearer to you and are
- *  wider and bolder. Gunfire and blasts ring three times, everything else twice. */
-function drawRipple(ctx: CanvasRenderingContext2D, heard: Heard[], me: { x: number; y: number }, ears: Listener, now: number, scale: number): void {
-  const base = Math.max(70, 55 * scale);
-  ctx.lineCap = 'round';
-  for (const h of heard) {
-    const a = angleTo(h, ears), age = now - h.born, f = fade(h, now);
-    const r0 = base + 120 * (1 - h.loud) + 40 * Math.min(1, age / 0.6);
-    const spread = (24 + 34 * h.loud) * Math.PI / 180;
-    const rings = h.group === 'gun' || h.group === 'blast' ? 3 : 2;
-    ctx.strokeStyle = COLOR[h.group];
-    for (let i = 0; i < rings; i++) {
-      ctx.globalAlpha = f * (1 - i * 0.3) * (h.muffled ? 0.6 : 0.95);
-      ctx.lineWidth = (1.5 + 3.5 * h.loud) * (1 - i * 0.2);
-      if (h.muffled) ctx.setLineDash([2, 6]);
-      const r = r0 + i * 11, s = spread * (1 + i * 0.15);
-      ctx.beginPath(); ctx.arc(me.x, me.y, r, a - s / 2, a + s / 2); ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    ctx.globalAlpha = f * (h.muffled ? 0.7 : 1);
-    const ir = r0 + rings * 11 + 14;
-    icon(ctx, h.group, me.x + Math.cos(a) * ir, me.y + Math.sin(a) * ir, 8, COLOR[h.group]);
-  }
-}
-
 function chip(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, h: Heard): void {
-  ctx.fillStyle = 'rgba(14, 16, 20, 0.8)';
+  ctx.fillStyle = 'rgba(14, 16, 20, 0.35)';
   ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = COLOR[h.group]; ctx.lineWidth = 1.5;
   if (h.muffled) ctx.setLineDash([3, 3]);
   ctx.stroke(); ctx.setLineDash([]);
   icon(ctx, h.group, x, y, r * 0.62, COLOR[h.group]);
-}
-
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
 /** Tiny glyphs, s = half size. */
