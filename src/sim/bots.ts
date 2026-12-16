@@ -106,8 +106,8 @@ export class BotSquad {
     this.navVersion = this.game.mapVersion;
   }
 
-  spawn(kind: BotKind, group: string, post: Post, loadout: Loadout, seek = false): Player {
-    const p = this.game.addBot(NAMES[kind], 1, loadout, post.x, post.y, post.angle, kind);
+  spawn(kind: BotKind, group: string, post: Post, loadout: Loadout, seek = false, team = 1): Player {
+    const p = this.game.addBot(NAMES[kind], team, loadout, post.x, post.y, post.angle, kind);
     this.brains.set(p.id, {
       kind, group, home: { x: post.x, y: post.y }, facing: post.angle,
       route: post.patrol ? [{ x: post.x, y: post.y }, ...post.patrol] : [], routeIndex: 1,
@@ -118,6 +118,17 @@ export class BotSquad {
       careful: Math.random() < CAREFUL, cover: null, coverMode: null, coverPath: [], nextCover: 0, hideUntil: 0,
     });
     return p;
+  }
+
+  /** A new round put this bot somewhere else: forget the last fight and any walk it was on. */
+  forget(id: number, p: Player): void {
+    const b = this.brains.get(id);
+    if (!b) return;
+    Object.assign(b, {
+      home: { x: p.x, y: p.y }, facing: p.aim, aim: p.aim, seenFor: 0, lastSeen: null, lastSeenAt: -99, alertAngle: null, alertUntil: 0,
+      goal: null, path: [], nextWander: this.game.time + 1 + Math.random() * 2, trigger: 0, stuck: 0, lastPos: { x: p.x, y: p.y },
+      doorWait: 0, cover: null, coverMode: null, coverPath: [], nextCover: 0, hideUntil: 0,
+    });
   }
 
   /** Takes a bot out of the game. */

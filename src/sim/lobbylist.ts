@@ -16,6 +16,7 @@ export interface LobbyListing {
   cap: number; // most players it takes (4 for 2 vs 2)
   playing: boolean; // a match is running (you jump straight in)
   round: number; // the round being played, 0 in the lobby
+  rules?: string[]; // custom rules in a few words, e.g. ["No friendly fire", "4 bots"] (empty: the plain mode)
 }
 
 /** The name a lobby goes by in the browser: its host's. */
@@ -51,7 +52,8 @@ export function mapLabel(l: Pick<LobbyListing, 'mapPick' | 'customName'> & { mis
 export function detailLabel(l: LobbyListing): string {
   if (l.missionName) return "Today's mission";
   const time = TIME_LIST.find((t) => t.id === l.timePick)?.name ?? 'Day';
-  return l.mapPick === 'custom' ? time : `${time} · ${SIZES[l.mapSize]?.name ?? 'Average'}`;
+  const base = l.mapPick === 'custom' ? time : `${time} · ${SIZES[l.mapSize]?.name ?? 'Average'}`;
+  return l.rules?.length ? `${base} · Custom rules` : base;
 }
 export function statusLabel(l: LobbyListing): string {
   if (!hasRoom(l)) return 'Full';

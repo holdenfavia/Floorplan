@@ -35,6 +35,7 @@ import type { RangeBehavior } from '../sim/training';
 import { MapEditor, savedMaps, saveSharedMap } from './editor';
 import { clearThumb, showThumb } from './mapthumbs';
 import type { LobbyInfo } from '../sim/protocol';
+import { RulesPanel } from './rulespanel';
 import { marks, drawWheel, WHEEL_RADIUS, WHEEL_DEAD_ZONE } from './marks';
 import { CALLOUTS, pickTarget, wheelSlot } from '../sim/marks';
 import type { EnvId } from '../sim/map';
@@ -191,6 +192,8 @@ for (const t of TIME_LIST) {
   b.addEventListener('click', () => conn?.send({ t: 'time', pick: t.id }));
   timeButtons.append(b);
 }
+// Custom rules: round time, friendly fire, guns, bots. Only the host can change them.
+const rulesPanel = new RulesPanel($('rules'), (rules) => conn?.send({ t: 'rules', rules }));
 // Lobby size: 2 vs 2 (the default) or Unlimited. Only the host can switch it.
 const sizeButtons = $<HTMLDivElement>('sizes');
 const sizeBlurb = $<HTMLParagraphElement>('size-blurb');
@@ -410,6 +413,7 @@ function renderLobbyList(): void {
     const row = document.createElement('div');
     row.className = 'lb-row';
     row.setAttribute('role', 'listitem');
+    if (l.rules?.length) row.title = `Custom rules: ${l.rules.join(', ')}`;
     const cell = (cls: string, ...kids: (string | Node)[]) => { const d = document.createElement('div'); d.className = cls; d.append(...kids); return d; };
     const name = document.createElement('span'); name.className = 'lb-name'; name.textContent = l.name;
     const sub = document.createElement('span'); sub.className = 'lb-sub'; sub.textContent = detailLabel(l);
@@ -645,6 +649,8 @@ function wire(c: Connection): void {
     }
     timeBlurb.textContent = (TIME_LIST.find((t) => t.id === lobby.timePick)?.blurb ?? '') + (iAmHost ? '' : '  (the host picks the time of day)');
     picker.setMode(lobby.mode);
+    picker.setBanned(lobby.rules?.banned ?? [], lobby.rules?.gear !== false);
+    rulesPanel.update(lobby);
     endMatchButton.hidden = !iAmHost;
     for (const b of sizeButtons.querySelectorAll('button')) {
       const on = (b.dataset.size === 'unlimited') === lobby.unlimited;
@@ -673,7 +679,22 @@ function wire(c: Connection): void {
         li.append(guns);
         list.append(li);
       }
-      for (let i = members.length; i < (oneList ? perTeam * 2 : perTeam); i++) {
+      // Custom rules: the bots that will join (each goes to the smaller team), shown in place of open slots.
+      const bots = mode.coop ? 0 : (lobby.rules?.bots ?? 0);
+      const sizes = [0, 1].map((t) => lobby.members.filter((m) => m.team === t).length);
+      let botsHere = 0;
+      for (let i = 0; i < bots; i++) {
+        const t = oneList ? 0 : sizes[0] <= sizes[1] ? 0 : 1;
+        sizes[t]++;
+        if (t === team) botsHere++;
+      }
+      for (let i = 0; i < botsHere; i++) {
+        const li = document.createElement('li');
+        li.className = 'bot';
+        li.textContent = `Bot (${lobby.rules.botLevel})`;
+        list.append(li);
+      }
+      for (let i = members.length + botsHere; i < (oneList ? perTeam * 2 : perTeam); i++) {
         const li = document.createElement('li');
         li.className = 'empty';
         li.textContent = 'open slot';
