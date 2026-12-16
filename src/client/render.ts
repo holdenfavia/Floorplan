@@ -6,7 +6,7 @@ import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawGunSmokePuffs, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage, visibleWorld } from './art';
 import { drawBeams, drawNight } from './nightart';
 import { drawInstructor, drawLessonPanel } from './instructor';
-import { drawBlasts, drawBlindness, drawPings, drawSmoke, drawThrownItems } from './gearart';
+import { drawBlasts, drawBlindness, drawFire, drawPings, drawSmoke, drawThrownItems } from './gearart';
 import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
 import { GUN_GAME_ORDER, MODES, shownTeam } from '../sim/modes';
 
@@ -56,7 +56,8 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
     drawGunSmokePuffs(ctx, game.tracers.filter((t) => t.shooter !== viewer.id && !insidePolygon(sight, t.x1, t.y1)
       && !(camSight && insidePolygon(camSight, t.x1, t.y1))), game.time);
   }
-  // Smoke, explosions and sensor pings show through the fog.
+  // Fire, smoke, explosions and sensor pings show through the fog.
+  drawFire(ctx, game);
   drawSmoke(ctx, game);
   drawObjectiveOverFog(ctx, game);
   drawBlasts(ctx, game.blasts, game.time);

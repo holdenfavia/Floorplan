@@ -4,14 +4,14 @@
 
 export type SampleName =
   | 'shot-pistol' | 'shot-revolver' | 'shot-smg' | 'shot-rifle' | 'shot-carbine' | 'shot-lmg' | 'shot-sniper' | 'shot-shotgun'
-  | 'frag' | 'breach' | 'flash' | 'ring'
+  | 'frag' | 'breach' | 'flash' | 'ring' | 'fire'
   | 'dry' | 'mag-out' | 'mag-in' | 'shell-ready' | 'shell' | 'pump' | 'bolt' | 'swap' | 'knife'
   | 'step-wood' | 'step-tile' | 'step-concrete' | 'step-grass' | 'step-gravel'
   | 'dooropen' | 'doorclose' | 'doorshut' | 'barricade' | 'plant' | 'throw' | 'bounce' | 'smoke' | 'gadget' | 'alarm'
   | 'impact' | 'hit' | 'hurt' | 'death' | 'glass'
   | 'ui-click' | 'ui-toggle';
 
-/** 'ring' (flashbang ringing) and 'glass' (a window shattering) have no file: they're made in audio.ts. */
+/** 'ring' (flashbang ringing), 'glass' (a window shattering) and 'fire' (a molotov going up) have no file: they're made in audio.ts. */
 export const SAMPLES: Partial<Record<SampleName, string[]>> = {
   'alarm': ['alarm-1.mp3'],
   'barricade': ['barricade-1.mp3'],
