@@ -231,6 +231,26 @@ export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: numb
     ctx.fill();
     ctx.fillStyle = cut;
     for (const xx of [9.2, 11.4, 13.6]) ctx.fillRect(xx, 7, 0.9, 4);
+  } else if (id === 'morphine') {
+    // A syringe on a slant: plunger, barrel with marks, needle.
+    ctx.translate(11, 10); ctx.rotate(-Math.PI / 4); ctx.translate(-11, -10);
+    ctx.rect(5, 7, 11, 6); // barrel
+    ctx.rect(1, 9, 4, 2); // plunger rod
+    ctx.rect(0, 6.5, 1.6, 7); // thumb rest
+    ctx.fill();
+    ctx.fillStyle = cut;
+    for (const xx of [8, 10.5, 13]) ctx.fillRect(xx, 7, 0.8, 3);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(16, 10); ctx.lineTo(22, 10); ctx.stroke(); // needle
+  } else if (id === 'saline') {
+    // An IV bag with a cross on it and a drip line.
+    ctx.roundRect(4, 1, 13, 13, 2.5);
+    ctx.fill();
+    ctx.fillStyle = cut;
+    ctx.fillRect(9.5, 3.5, 2, 8);
+    ctx.fillRect(6.5, 6.5, 8, 2);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(10.5, 14); ctx.lineTo(10.5, 17); ctx.quadraticCurveTo(10.5, 20, 15, 20); ctx.lineTo(20, 20); ctx.stroke();
   } else if (id === 'sensor') {
     ctx.arc(11, 11, 7, 0, Math.PI * 2);
     ctx.fill();
