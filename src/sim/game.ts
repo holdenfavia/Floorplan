@@ -179,7 +179,7 @@ function slabsTouch(a: Slab, b: Slab): boolean {
 }
 
 /** Where the door's hinge is, and which way the door points when shut. */
-function doorHinge(d: Rect): { x: number; y: number; base: number; len: number } {
+export function doorHinge(d: Rect): { x: number; y: number; base: number; len: number } {
   return d.h >= d.w ? { x: d.x + d.w / 2, y: d.y, base: Math.PI / 2, len: d.h } : { x: d.x, y: d.y + d.h / 2, base: 0, len: d.w };
 }
 
@@ -189,6 +189,75 @@ export function doorShape(d: Door, angle = d.angle): Rect {
   const h = doorHinge(d);
   const a = h.base + angle, cx = Math.cos(a), cy = Math.sin(a);
   return slabRect({ x1: h.x + cx * 2, y1: h.y + cy * 2, x2: h.x + cx * (h.len - 3), y2: h.y + cy * (h.len - 3), r: DOOR.thickness / 2 });
+}
+
+/** The nearest point of a door to (x, y): along its shut gap, or along the slab when it's swung open. */
+export function doorNearestPoint(d: Door, x: number, y: number): { x: number; y: number; dist: number } {
+  const h = doorHinge(d);
+  const a = h.base + d.angle, ex = Math.cos(a) * h.len, ey = Math.sin(a) * h.len;
+  const t = clamp(((x - h.x) * ex + (y - h.y) * ey) / (h.len * h.len), 0, 1);
+  const qx = h.x + ex * t, qy = h.y + ey * t;
+  return { x: qx, y: qy, dist: Math.hypot(x - qx, y - qy) };
+}
+
+/** The door tapping E would use: any door within reach of the edge of your body, preferring the one
+ *  you're facing. -1 if there's none. Shared by the server and your browser (for the highlight). */
+export function pickDoor(doors: readonly Door[], p: { x: number; y: number; aim: number }, walls: readonly Block[], reach = DOOR.reach): number {
+  let best = -1, bestScore = Infinity;
+  doors.forEach((d, i) => {
+    if (d.broken) return;
+    const q = doorNearestPoint(d, p.x, p.y);
+    const gap = q.dist - PLAYER.radius;
+    if (gap > reach) return;
+    // No reaching through a wall (or a window) for a door on the other side of it.
+    for (let t = 0.1; t < 0.86; t += 0.15) {
+      const x = p.x + (q.x - p.x) * t, y = p.y + (q.y - p.y) * t;
+      if (walls.some((b) => (b.kind === 'wall' || b.kind === 'window' || b.kind === 'crate') && pointInRect(x, y, b))) return;
+    }
+    const off = q.dist < 1 ? 0 : angleDiff(p.aim, Math.atan2(q.y - p.y, q.x - p.x));
+    const score = Math.max(0, gap) + DOOR.facingBias * (1 - Math.cos(off));
+    if (score < bestScore) { best = i; bestScore = score; }
+  });
+  return best;
+}
+
+/** True if you're facing this door squarely (or standing in it): then E is for the door before anything else. */
+export function doorFirst(d: Door, p: { x: number; y: number; aim: number }): boolean {
+  const q = doorNearestPoint(d, p.x, p.y);
+  if (q.dist < PLAYER.radius + 4) return true;
+  return Math.abs(angleDiff(p.aim, Math.atan2(q.y - p.y, q.x - p.x))) < deg(DOOR.facingDeg);
+}
+
+/** True if you're pushing the move keys toward this door (not just standing near it). */
+export function walkingInto(d: Door, p: { x: number; y: number }, inp: { moveX: number; moveY: number }): boolean {
+  const ml = Math.hypot(inp.moveX, inp.moveY);
+  if (ml < 0.5) return false;
+  const q = doorNearestPoint(d, p.x, p.y);
+  if (q.dist < 1) return true;
+  return Math.abs(angleDiff(Math.atan2(inp.moveY, inp.moveX), Math.atan2(q.y - p.y, q.x - p.x))) < deg(60);
+}
+
+/** True if you're right up against this door (its shut gap or its open slab). */
+export function touchingDoor(d: Door, p: { x: number; y: number }): boolean {
+  const half = d.angle === 0 ? Math.min(d.w, d.h) / 2 : DOOR.thickness / 2;
+  return doorNearestPoint(d, p.x, p.y).dist <= PLAYER.radius + half + 4;
+}
+
+/** Where a door will swing to when someone at `p` taps E on it: shut if it's open or opening,
+ *  otherwise open away from them (or the other way if that side is cramped). */
+export function doorSwingTarget(d: Door, p: { x: number; y: number; aim: number }): number {
+  if (d.target !== 0) return 0;
+  // Which side of the wall are you on? The door swings to the other side.
+  const h = doorHinge(d);
+  let side = -Math.sin(h.base) * (p.x - h.x) + Math.cos(h.base) * (p.y - h.y);
+  if (Math.abs(side) < 2) side = -(-Math.sin(h.base) * Math.cos(p.aim) + Math.cos(h.base) * Math.sin(p.aim)); // in the doorway: the way you face
+  let sign = side > 0 ? -1 : 1;
+  // Something right behind it on that side (a wardrobe, a corner)? Swing it the other way instead.
+  const roomOf = (s: number) => d.room[s > 0 ? 0 : 1];
+  if (roomOf(sign) < deg(45) && roomOf(-sign) > roomOf(sign)) sign = -sign;
+  // Already part way open on one side: keep that side.
+  if (d.angle !== 0) sign = Math.sign(d.angle);
+  return sign * roomOf(sign);
 }
 
 /** A grenade or gadget in the world: flying, sliding, waiting to go off, or running (smoke, sensor, decoy). */
@@ -281,6 +350,8 @@ export class Game {
   /** Noises your own predicted player made in the browser ('live' prediction only), to play right away. */
   readonly predictedSounds: SoundEvent[] = [];
   private nextSoundId = 1;
+  private eHeld = new Map<number, number>(); // player id -> seconds E has been held
+  private pendingDoor = new Map<number, number>(); // player id -> door they pressed E at while walking into it (tap or kick?)
   private strideLeft = new Map<number, number>(); // player id -> distance to walk before the next footstep
   readonly pings: Ping[] = [];
   /** Browsers, night maps: flashlight beams from enemies you can't see, but whose light reaches into your view. */
@@ -997,6 +1068,8 @@ export class Game {
   private predicting: '' | 'replay' | 'live' = '';
   /** Shots your browser fired during prediction ('live' only), to draw right away. */
   readonly predictedShots: Tracer[] = [];
+  /** The door your browser guessed you just tapped E on ('live' only); the client takes it and clears it. */
+  predictedDoor: { index: number; target: number } | null = null;
   private decoyShots = 0;
 
   /** Moves and fires `p` for one tick using only things that are safe to guess (no damage, no doors,
@@ -1063,9 +1136,10 @@ export class Game {
     if (dt > 0) { p.vx = (p.x - ox) / dt; p.vy = (p.y - oy) / dt; }
     this.footsteps(p, Math.hypot(p.x - ox, p.y - oy), dt);
     if (!this.predicting) this.glassCuts(p);
+    if (this.predicting === 'live' && inp.interactPressed) this.predictDoor(p, inp);
 
     if (!this.predicting) {
-      if (inp.interactPressed && !this.startObjectiveAction(p)) this.interact(p);
+      this.doorKeys(p, inp, dt);
       if (inp.grenadePressed) this.useGear(p, 0);
       else if (inp.gadgetPressed) this.useGear(p, 1);
       else if (inp.gadget2Pressed) this.useGear(p, 2);
@@ -1411,23 +1485,84 @@ export class Game {
    *  Tapping again while it's still swinging sends it back the other way. */
   private interact(p: Player): void {
     if (this.director?.interact(this, p)) return;
-    const i = this.nearestDoor(p, PLAYER.doorReach);
+    const i = pickDoor(this.doors, p, this.map.blocks);
+    if (i >= 0) this.useDoor(this.doors[i], p);
+  }
+
+  /** E for doors, each tick (server only). A tap opens or closes the door in front of you. Pressing E
+   *  while walking at a door waits to see if you keep holding it: let go and the door opens as usual,
+   *  keep holding and walk into it and you kick it off its hinges. */
+  private doorKeys(p: Player, inp: InputState, dt: number): void {
+    const held = inp.interactHeld ? (this.eHeld.get(p.id) ?? 0) + dt : 0;
+    this.eHeld.set(p.id, held);
+    if (inp.interactPressed) {
+      // Facing a door right in front of you, E is for the door, even on a bomb site or next to the hostage.
+      const di = this.director ? -1 : pickDoor(this.doors, p, this.map.blocks);
+      const door = di >= 0 && doorFirst(this.doors[di], p) ? this.doors[di] : null;
+      if (door && inp.interactHeld && walkingInto(door, p, inp)) this.pendingDoor.set(p.id, di);
+      else if (door) this.useDoor(door, p);
+      else if (!this.startObjectiveAction(p)) this.interact(p);
+    }
+    const pending = this.pendingDoor.get(p.id);
+    if (pending !== undefined && !inp.interactHeld) {
+      // Let go without kicking: an ordinary tap, if the door is still in reach.
+      this.pendingDoor.delete(p.id);
+      const d = this.doors[pending];
+      if (d && !d.broken && pickDoor([d], p, this.map.blocks) === 0) this.useDoor(d, p);
+    }
+    if (inp.interactHeld && held >= DOOR.kickHold && !p.action && p.throwLeft <= 0) {
+      const k = this.doors.findIndex((d) => !d.broken && touchingDoor(d, p) && walkingInto(d, p, inp));
+      if (k >= 0) { this.pendingDoor.delete(p.id); this.kickDoor(this.doors[k], p); }
+    }
+  }
+
+  /** A door kicked off its hinges: it falls flat on the far side (angle remembers which side), breaks
+   *  wooden things pressed against it and knocks down whoever is right behind it. Loud. */
+  private kickDoor(d: Door, p: Player): void {
+    const h = doorHinge(d);
+    const side = -Math.sin(h.base) * (p.x - h.x) + Math.cos(h.base) * (p.y - h.y);
+    const fall = side > 0 ? -1 : 1; // the same sign a door opening away from you swings to
+    const na = h.base + fall * Math.PI / 2, nx = Math.cos(na), ny = Math.sin(na); // points to the far side
+    const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+    d.broken = true; d.open = true; d.locked = false; d.target = 0;
+    d.angle = fall * deg(DOOR.maxSwingDeg);
+    for (const b of [...this.map.blocks]) {
+      if (b.id === undefined || !(this.woodHp[b.id] > 0)) continue;
+      const dist = distToRect(cx, cy, b);
+      const beyond = (b.x + b.w / 2 - cx) * nx + (b.y + b.h / 2 - cy) * ny > 0;
+      if (dist <= 8 || (beyond && dist <= h.len * 0.9)) this.damageWood(b.id, this.woodHp[b.id] + 1);
+    }
+    for (const o of this.players) {
+      if (!o.alive || o === p) continue;
+      const ahead = (o.x - cx) * nx + (o.y - cy) * ny;
+      if (ahead <= 0 || Math.hypot(o.x - cx, o.y - cy) > h.len * 0.9 + PLAYER.radius) continue;
+      o.blind = Math.max(o.blind, DOOR.kickStun);
+      o.x += nx * 26; o.y += ny * 26; // knocked back by the door
+      this.damage(o, DOOR.kickDamage, p, 'melee', p);
+    }
+    p.throwLeft = Math.max(p.throwLeft, DOOR.kickBusy);
+    this.sound('kick', cx, cy, p.id);
+  }
+
+  /** Taps E on a door: opens it (away from you) or closes it. */
+  private useDoor(d: Door, p: Player): void {
+    if (d.locked) return; // barricaded: only a breaching charge gets through
+    const target = doorSwingTarget(d, p);
+    d.target = target;
+    this.sound(target === 0 ? 'doorclose' : 'dooropen', d.x + d.w / 2, d.y + d.h / 2, p.id);
+  }
+
+  /** Your browser guessing what tapping E does, so the door starts swinging the moment you press
+   *  (the server still moves the real door). Mirrors the order the server uses. */
+  private predictDoor(p: Player, inp: InputState): void {
+    const i = pickDoor(this.doors, p, this.map.blocks);
     if (i < 0) return;
     const d = this.doors[i];
-    if (d.locked) return; // barricaded: only a breaching charge gets through
-    if (d.target !== 0) { d.target = 0; this.sound('doorclose', d.x + d.w / 2, d.y + d.h / 2, p.id); return; }
-    // Which side of the wall are you on? The door swings to the other side.
-    const h = doorHinge(d);
-    let side = -Math.sin(h.base) * (p.x - h.x) + Math.cos(h.base) * (p.y - h.y);
-    if (Math.abs(side) < 2) side = -(-Math.sin(h.base) * Math.cos(p.aim) + Math.cos(h.base) * Math.sin(p.aim)); // in the doorway: the way you face
-    let sign = side > 0 ? -1 : 1;
-    // Something right behind it on that side (a wardrobe, a corner)? Swing it the other way instead.
-    const roomOf = (s: number) => d.room[s > 0 ? 0 : 1];
-    if (roomOf(sign) < deg(45) && roomOf(-sign) > roomOf(sign)) sign = -sign;
-    // Already part way open on one side: keep that side.
-    if (d.angle !== 0) sign = Math.sign(d.angle);
-    d.target = sign * roomOf(sign);
-    this.sound('dooropen', d.x + d.w / 2, d.y + d.h / 2, p.id);
+    if (!doorFirst(d, p) && this.objectiveActionPossible(p)) return;
+    if (doorFirst(d, p) && inp.interactHeld && walkingInto(d, p, inp)) return; // might be a kick: the server decides on release
+    if (d.locked) return;
+    const target = doorSwingTarget(d, p);
+    this.predictedDoor = { index: i, target };
   }
 
   /** Doors swing toward their target. A door won't swing through someone or another door: it waits
@@ -1563,6 +1698,19 @@ export class Game {
   }
 
   /** E pressed: start planting or defusing, or pick up / let go of the hostage. True if something happened. */
+  /** Would tapping E start something for the objective (plant, defuse, pick up or drop the hostage)? */
+  private objectiveActionPossible(p: Player): boolean {
+    const o = this.objective;
+    if (!this.roundActive || o.attackers < 0) return false;
+    const attacking = p.team === o.attackers;
+    if (this.mode === 'bomb') {
+      if (attacking && !o.bomb && this.siteAt(p)) return true;
+      if (!attacking && o.bomb && Math.hypot(p.x - o.bomb.x, p.y - o.bomb.y) < BOMB.reach) return true;
+    }
+    const h = o.hostage;
+    return this.mode === 'hostage' && !!h && attacking && (h.escort === p.id || (h.escort < 0 && Math.hypot(p.x - h.x, p.y - h.y) < HOSTAGE.reach));
+  }
+
   private startObjectiveAction(p: Player): boolean {
     const o = this.objective;
     if (!this.roundActive || o.attackers < 0) return false;
@@ -1665,7 +1813,7 @@ export class Game {
       p.throwLeft = charge.plantTime;
       this.sound('plant', wall.cx, wall.cy, p.id);
     } else if (charge) {
-      const di = this.nearestDoor(p, PLAYER.doorReach + 10);
+      const di = pickDoor(this.doors, p, this.map.blocks, DOOR.reach + 10);
       if (di < 0) return; // nothing to stick it to
       const d = this.doors[di];
       const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
@@ -1677,7 +1825,7 @@ export class Game {
       p.throwLeft = charge.plantTime;
       this.sound('plant', x, y, p.id);
     } else if (kind === 'barricade') {
-      const di = this.nearestDoor(p, PLAYER.doorReach + 10);
+      const di = pickDoor(this.doors, p, this.map.blocks, DOOR.reach + 10);
       if (di < 0 || this.doors[di].locked) return;
       const d = this.doors[di];
       // Close it (unless someone is standing in the doorway) and board it up.
@@ -1688,7 +1836,7 @@ export class Game {
       p.throwLeft = BARRICADE.plantTime;
       this.sound('barricade', d.x + d.w / 2, d.y + d.h / 2, p.id);
     } else if (kind === 'doorcam') {
-      const di = this.nearestDoor(p, PLAYER.doorReach + 10);
+      const di = pickDoor(this.doors, p, this.map.blocks, DOOR.reach + 10);
       if (di < 0) return;
       const d = this.doors[di];
       const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
@@ -1715,16 +1863,6 @@ export class Game {
   }
 
   /** Index of the closest door that isn't blown off, within reach, or -1. */
-  private nearestDoor(p: Player, reach: number): number {
-    let best = -1, bestDist = reach;
-    this.doors.forEach((d, i) => {
-      if (d.broken) return;
-      const dist = Math.hypot(d.x + d.w / 2 - p.x, d.y + d.h / 2 - p.y);
-      if (dist < bestDist) { best = i; bestDist = dist; }
-    });
-    return best;
-  }
-
   private stepThrown(dt: number): void {
     const rects = this.sightBlockers(); // grenades bounce off walls, crates and closed doors, and fly over low cover and windows
     const solid = (x: number, y: number) => rects.some((r) => pointInRect(x, y, r, 3));

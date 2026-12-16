@@ -89,8 +89,8 @@ function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
   const now = performance.now(), dt = Math.min((now - lastDoorFrame) / 1000, 0.1);
   lastDoorFrame = now;
   const plywood = game.map.plywood ?? [];
-  for (const d of game.doors) {
-    const a = shownDoorAngle(d, dt);
+  for (const [i, d] of game.doors.entries()) {
+    const a = shownDoorAngle(d, dt, i, now);
     const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
     const ply = plywood.some((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h);
     drawDoorArt(ctx, a === d.angle ? d : { ...d, angle: a, open: a !== 0 }, ply);
@@ -99,14 +99,27 @@ function drawMap(ctx: CanvasRenderingContext2D, game: Game): void {
 }
 
 /** Doors arrive from the server in steps (30 updates a second). Draw them swinging smoothly
- *  toward where the server says they are, a little faster than they really swing so they keep up. */
+ *  toward where the server says they are, a little faster than they really swing so they keep up.
+ *  The door you just tapped E on starts swinging right away, toward where your browser guessed. */
 const shownDoors = new WeakMap<Door, number>();
 let lastDoorFrame = 0;
-function shownDoorAngle(d: Door, dt: number): number {
+let doorGuess: { index: number; target: number; until: number } | null = null;
+/** Your browser guessed you tapped E on this door: swing it now instead of waiting for the server. */
+export function guessDoor(index: number, target: number): void {
+  doorGuess = { index, target, until: performance.now() + 800 };
+}
+function shownDoorAngle(d: Door, dt: number, i: number, now: number): number {
+  let goal = d.angle;
+  const g = doorGuess;
+  if (g && g.index === i) {
+    // Until the server's door gets there (or it never does: someone was in the way), show the guess.
+    if (now > g.until || d.broken || d.angle === g.target) doorGuess = null;
+    else goal = g.target;
+  }
   const prev = shownDoors.get(d);
   const step = ((DOOR.swingDegPerSec * 1.3) * Math.PI / 180) * dt;
-  const diff = prev === undefined || d.broken ? 0 : d.angle - prev;
-  const a = Math.abs(diff) <= step ? d.angle : prev! + Math.sign(diff) * step;
+  const diff = prev === undefined || d.broken ? 0 : goal - prev;
+  const a = Math.abs(diff) <= step ? goal : prev! + Math.sign(diff) * step;
   shownDoors.set(d, a);
   return a;
 }

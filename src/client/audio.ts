@@ -33,7 +33,7 @@ const CARRY: Record<SoundKind, { ref: number; far: number; gain: number }> = {
   dry: { ref: 80, far: 260, gain: 0.6 }, reload: { ref: 120, far: 420, gain: 0.55 }, magin: { ref: 120, far: 420, gain: 0.6 },
   shell: { ref: 110, far: 380, gain: 0.5 }, pump: { ref: 150, far: 520, gain: 0.65 }, swap: { ref: 90, far: 320, gain: 0.45 },
   step: { ref: 130, far: 560, gain: 0.8 }, knife: { ref: 90, far: 320, gain: 0.6 },
-  dooropen: { ref: 180, far: 650, gain: 0.55 }, doorclose: { ref: 180, far: 650, gain: 0.5 }, doorshut: { ref: 220, far: 750, gain: 0.6 },
+  dooropen: { ref: 180, far: 650, gain: 0.55 }, doorclose: { ref: 180, far: 650, gain: 0.5 }, doorshut: { ref: 220, far: 750, gain: 0.6 }, kick: { ref: 420, far: 1600, gain: 1 },
   barricade: { ref: 250, far: 800, gain: 0.7 }, plant: { ref: 140, far: 500, gain: 0.6 },
   throw: { ref: 110, far: 420, gain: 0.45 }, bounce: { ref: 200, far: 650, gain: 0.55 },
   smoke: { ref: 220, far: 700, gain: 0.5 }, gadget: { ref: 90, far: 300, gain: 0.4 }, alarm: { ref: 400, far: 1200, gain: 0.6 },
@@ -200,6 +200,11 @@ class GameAudio {
       case 'frag': case 'flash': this.at(e, e.k, { echo: true }); return;
       case 'death': this.at(e, 'death', { near: mine, rate: 0.8 }); return;
       case 'doorclose': this.at(e, 'doorclose', { near: mine, rate: 0.92 }); return;
+      case 'kick': // a heavy boot, the frame cracking, then the door slamming down
+        this.at(e, 'doorshut', { near: mine, rate: 0.7, gain: 1.6 });
+        this.at(e, 'barricade', { near: mine, rate: 0.85, gain: 1.2 });
+        this.at(e, 'impact', { near: mine, rate: 0.6, gain: 1.2, delay: 0.12 });
+        return;
       default: this.at(e, e.k as SampleName, { near: mine });
     }
   }

@@ -13,6 +13,7 @@ export type SoundKind =
   | 'step' // a footstep (q = how loud, 0..1: walking slowly while steadying is quiet)
   | 'dooropen' | 'doorclose' // started swinging a door
   | 'doorshut' // a door clicked shut
+  | 'kick' // a door kicked off its hinges: loud
   | 'barricade' // a door got boarded up
   | 'plant' // breaching charge or door camera stuck on
   | 'throw' // grenade or gadget thrown
@@ -46,7 +47,7 @@ export const HEAR_RANGE: Record<SoundKind, number> = {
   shot: Infinity, frag: Infinity, flash: Infinity, breach: Infinity, bomb: Infinity,
   dry: 260, reload: 420, magin: 420, shell: 380, pump: 520, swap: 320,
   step: 560, knife: 320,
-  dooropen: 650, doorclose: 650, doorshut: 750, barricade: 800, plant: 500,
+  dooropen: 650, doorclose: 650, doorshut: 750, kick: 1600, barricade: 800, plant: 500,
   throw: 420, bounce: 650, smoke: 700, gadget: 300, alarm: 1200,
   impact: 900, hit: 900, death: 900, splinter: 900, glass: 900,
 };

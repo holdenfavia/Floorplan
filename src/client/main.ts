@@ -10,7 +10,7 @@ import { LocalController, RawInput } from './input';
 import { kitAttach, kitLabel, LoadoutPicker, savedKit, type Kit } from './loadout';
 import { Connection, type ReceivedSnapshot } from './net';
 import { Predictor } from './predict';
-import { drawGhost, drawRoster, drawSpectating, drawView, screenToWorld, worldToScreen, type View } from './render';
+import { drawGhost, drawRoster, drawSpectating, drawView, guessDoor, screenToWorld, worldToScreen, type View } from './render';
 import { GHOST, GHOST_SEES_ALL, GHOST_SPEED } from '../sim/spectate';
 import { drawKillFeed } from './modehud';
 import { drawKillcam } from './killcamhud';
@@ -810,6 +810,9 @@ function frame(now: number): void {
         ghost.y = Math.min(Math.max(ghost.y + input.moveY * GHOST_SPEED * TICK, 0), game.map.height);
       }
       conn.sendInput(predictor.step(game, input, TICK));
+      // Tapped E on a door: start drawing it swinging now (training's terminals use E too, so not there).
+      if (game.predictedDoor && !snaps[snaps.length - 1]?.s.training) guessDoor(game.predictedDoor.index, game.predictedDoor.target);
+      game.predictedDoor = null;
       accumulator -= TICK;
     }
     me = shownMe()!;
