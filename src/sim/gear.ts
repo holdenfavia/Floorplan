@@ -91,15 +91,17 @@ export const THROW = {
 
 export const FRAG = { fuse: 2.5, radius: 175, killRadius: 50, maxDamage: 120 };
 export const FLASH = { fuse: 1.5, radius: 560, maxBlind: 3.2, lookingAwayBlind: 0.8, closeRange: 90 };
-export const SMOKE = { fuse: 1.2, radius: 115, growTime: 1.2, duration: 14, fadeTime: 1.5, seeInside: 45 };
+/** Smoke flows over the floor (see smokefill.ts): `cells` is how much floor it covers, about a circle of `radius`
+ *  in the open. It spreads out over growTime and pulls back in over fadeTime at the end. */
+export const SMOKE = { fuse: 1.2, radius: 115, cells: 290, growTime: 1.6, duration: 14, fadeTime: 1.5, seeInside: 45 };
 /** Molotov: breaks on a wall or when it stops (or after maxFlight). The fire pool grows to `radius` over growTime,
  *  burns for `duration`, and hurts `dps` per second (a full health bar in about 3s) to anyone standing in it.
  *  At night it lights up lightRadius around it. */
 export const MOLOTOV = { maxFlight: 1.6, radius: 100, growTime: 0.5, duration: 8, fadeTime: 1, dps: 35, woodDps: 30, lightRadius: 190 };
 /** Stinger: rubber pellets. daze = seconds slowed (moveMultiplier), shaky aim (instability) and blurred vision. */
 export const STINGER = { fuse: 1.5, radius: 230, maxDamage: 12, daze: 4, minDaze: 1.5, moveMultiplier: 0.55, instability: 0.7 };
-/** Gas: a see-through cloud, cut off by walls, that hurts dps to anyone inside it. */
-export const GAS = { fuse: 1.2, radius: 105, growTime: 1.5, duration: 10, fadeTime: 1.5, dps: 9 };
+/** Gas: a see-through cloud that flows over the floor like smoke (walls stop it) and hurts dps to anyone inside it. */
+export const GAS = { fuse: 1.2, radius: 105, cells: 240, growTime: 1.8, duration: 10, fadeTime: 1.5, dps: 9 };
 /** Sticky charge: sticks on the first thing it hits and goes off when its thrower presses the grenade key again.
  *  armTime = how soon after it stops you can set it off. */
 export const STICKY = { armTime: 0.4, radius: 150, killRadius: 40, maxDamage: 110 };

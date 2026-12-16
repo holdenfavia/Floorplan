@@ -1,7 +1,8 @@
 /** Stinger, gas, sticky charge and EMP checks, run with: npm test */
 import { Game, snapshotFor } from '../src/sim/game';
 import { emptyInput } from '../src/sim/types';
-import { EMP, GAS, GEAR, STINGER, type Gear } from '../src/sim/gear';
+import { EMP, GAS, GEAR, SMOKE, STINGER, type Gear } from '../src/sim/gear';
+import { smokeFill } from '../src/sim/smokefill';
 const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 function run(g: Game, secs: number, inputs = new Map()) { for (let i = 0; i < secs * 60; i++) { g.step(inputs, 1 / 60); inputs = new Map(); } }
 function place(p: any, x: number, y: number, aim: number) { p.x = x; p.y = y; p.aim = aim; p.vx = p.vy = 0; }
@@ -153,4 +154,22 @@ function openRow(g: Game): { x: number; y: number } {
   // And on the smoke's side it still blocks.
   place(a, wall.x - 160, y - 70, 0.35); place(b, wall.x - 20, y + 30, Math.PI);
   ok(!g.canSee(a, b), 'on its own side the smoke still hides people');
+}
+
+// Flowing smoke: same amount everywhere, spreads round in the open, flattens against walls without crossing them.
+{
+  const { g } = setup('smoke');
+  const o = openRow(g);
+  const f = smokeFill(g.sightBlockers(), o.x + 160, o.y + 15, SMOKE.cells);
+  ok(f.pts.length / 2 === SMOKE.cells, `in the open it covers all ${SMOKE.cells} cells`);
+  const wall = g.map.blocks.find((w) => (w.kind ?? 'wall') === 'wall' && w.h > 300 && w.w < 40 && w.x > 300)!;
+  const y = wall.y + wall.h / 2;
+  const w = smokeFill(g.sightBlockers(), wall.x - 10, y, SMOKE.cells);
+  let crossed = 0;
+  for (let i = 0; i < w.pts.length; i += 2) {
+    const px = w.pts[i], py = w.pts[i + 1];
+    if (px > wall.x && py > wall.y + 60 && py < wall.y + wall.h - 60) crossed++; // the far side, away from the wall's ends
+  }
+  ok(crossed === 0, 'against a wall, none of it ends up on the other side');
+  ok(w.reach > f.reach, `squashed against the wall it spreads further along it (${w.reach.toFixed(0)} vs ${f.reach.toFixed(0)})`);
 }

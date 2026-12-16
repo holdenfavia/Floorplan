@@ -19,6 +19,7 @@ import {
 import type { KillEvent, Snapshot } from './protocol';
 import type { MissionView } from './missionplan';
 import { NO_ATTACH, SUPPRESSED_RANGE, withAttach, type Attach } from './attachments';
+import { inFill, SMOKE_CELL, smokeFill, type Fill } from './smokefill';
 import { HEAR_RANGE, SILENT_SPEED, STRIDE, type SoundEvent, type SoundKind } from './sound';
 
 /** One soldier's full state. Plain data, so it can be sent over the network as JSON later. */
@@ -307,8 +308,8 @@ export interface Beam { x: number; y: number; aim: number }
 
 export interface Ping { team: number; x: number; y: number; time: number; until?: number; r?: number }
 
-/** A smoke cloud: its circle, and the walls near it (smoke doesn't get past them). */
-interface Circle { x: number; y: number; r: number; walls?: Rect[] }
+/** A smoke cloud: a circle around everything it could cover, and the floor cells it actually covers right now. */
+interface Circle { x: number; y: number; r: number; fill?: Fill; filled?: number }
 
 export interface Tracer {
   x1: number; y1: number; x2: number; y2: number; hitPlayer: boolean; time: number;
@@ -852,20 +853,40 @@ export class Game {
   smokes(): Circle[] {
     const key = `${this.time}:${this.sightStamp}:${this.thrown.length}`;
     if (key === this.smokeKey) return this.smokeCache;
-    const all = this.sightBlockers();
     this.smokeKey = key;
-    this.smokeCache = this.thrown.filter((t) => t.kind === 'smoke' && t.active && t.radius > 0)
-      .map((t) => ({ x: t.x, y: t.y, r: t.radius, walls: nearRects(all, t.x, t.y, t.radius + 2) }));
+    this.smokeCache = this.thrown.filter((t) => t.kind === 'smoke' && t.active && t.radius > 0).map((t) => {
+      const fill = this.fillFor(t);
+      return { x: t.x, y: t.y, r: fill.reach + SMOKE_CELL, fill, filled: this.filledCells(t) };
+    });
     return this.smokeCache;
   }
   private smokeKey = '';
   private smokeCache: Circle[] = [];
 
-  /** Is there smoke at (x, y) from cloud s? Inside its circle and not cut off from its middle by a wall. */
+  /** How a smoke or gas cloud spreads over the floor (worked out once per cloud, from the walls when it went off). */
+  fillFor(t: Thrown): Fill {
+    const k = `${t.id}:${Math.round(t.x)}:${Math.round(t.y)}`;
+    let f = this.fills.get(k);
+    if (!f) {
+      if (this.fills.size > 30) this.fills.clear();
+      f = smokeFill(this.sightBlockers(), t.x, t.y, t.kind === 'gas' ? GAS.cells : SMOKE.cells);
+      this.fills.set(k, f);
+    }
+    return f;
+  }
+  private readonly fills = new Map<string, Fill>();
+
+  /** How many of a cloud's cells are full of smoke right now: it flows out, then pulls back in at the end. */
+  filledCells(t: Thrown): number {
+    const spec = t.kind === 'gas' ? GAS : SMOKE;
+    const k = Math.min(1, (spec.duration - t.life) / spec.growTime, t.life / spec.fadeTime);
+    return Math.max(1, Math.round(this.fillFor(t).pts.length / 2 * Math.max(0, k)));
+  }
+
+  /** Is there smoke at (x, y) from cloud s? */
   private smokeAt(s: Circle, x: number, y: number): boolean {
-    const d = Math.hypot(x - s.x, y - s.y);
-    if (d > s.r) return false;
-    return !s.walls || d < 1 || castRay(s.x, s.y, Math.atan2(y - s.y, x - s.x), d, s.walls) >= d - 0.01;
+    if ((x - s.x) ** 2 + (y - s.y) ** 2 > s.r * s.r) return false;
+    return !s.fill || inFill(s.fill, s.x, s.y, s.filled ?? Infinity, x, y);
   }
 
   /** How far you can see along a ray: walls, closed doors and smoke all stop it.
@@ -882,7 +903,7 @@ export class Game {
       const along = (s.x - ox) * dx + (s.y - oy) * dy;
       const half = Math.sqrt(Math.max(0, s.r * s.r - ((ox - s.x) ** 2 + (oy - s.y) ** 2 - along * along)));
       const t1 = Math.min(d, along + half); // where the ray leaves the circle
-      for (let t = Math.max(0, t0); t <= t1; t += 8) {
+      for (let t = Math.max(0, t0); t <= t1; t += SMOKE_CELL / 2) {
         if (this.smokeAt(s, ox + dx * t, oy + dy * t)) { d = Math.min(d, t + 10); break; }
       }
     }
@@ -2175,9 +2196,9 @@ export class Game {
     const age = GAS.duration - t.life;
     t.radius = GAS.radius * Math.min(1, age / GAS.growTime, (t.life + 0.3) / GAS.fadeTime);
     const owner = this.players.find((o) => o.id === t.owner) ?? null;
+    const fill = this.fillFor(t), filled = this.filledCells(t);
     for (const o of this.players) {
-      if (!o.alive || Math.hypot(o.x - t.x, o.y - t.y) > t.radius) continue;
-      if (!this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
+      if (!o.alive || !inFill(fill, t.x, t.y, filled, o.x, o.y)) continue; // the gas flows where it can: walls stop it
       this.damage(o, GAS.dps * dt, owner, 'gas', t);
     }
   }

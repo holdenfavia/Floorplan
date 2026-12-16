@@ -2,6 +2,7 @@ import type { Blast, Game, Ping, Player } from '../sim/game';
 import { DOOR_BLOW } from '../sim/tuning';
 import { ALARM, BREACH, DOORCAM, GAS, SHAPED, FLASH, FRAG, MOLOTOV, SENSOR, SMOKE, STICKY, STINGER, type GearId } from '../sim/gear';
 import { castRay } from '../sim/geometry';
+import { hash, SMOKE_CELL } from '../sim/smokefill';
 
 /** Drawing for grenades and gadgets: the things on the ground, smoke clouds, explosions,
  *  motion-sensor pings, and the white-out when you're flashed. */
@@ -249,75 +250,50 @@ function drawJammed(ctx: Ctx, x: number, y: number, now: number, seed: number): 
   ctx.restore();
 }
 
-/** Smoke clouds: soft, slowly churning grey puffs (gas clouds are drawn by drawGas).
- *  Drawn over the fog, because everyone can see them. */
+/** A soft round puff, drawn once and stamped many times (far cheaper than a gradient per puff). */
+const puffs = new Map<string, HTMLCanvasElement>();
+function puff(rgb: string): HTMLCanvasElement {
+  let c = puffs.get(rgb);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g2 = c.getContext('2d')!;
+  const g = g2.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, `rgba(${rgb},1)`);
+  g.addColorStop(0.45, `rgba(${rgb},0.75)`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  g2.fillStyle = g;
+  g2.fillRect(0, 0, 64, 64);
+  puffs.set(rgb, c);
+  return c;
+}
+
+/** Smoke and gas clouds: puffs on every floor cell the cloud has flowed into, slowly churning.
+ *  Smoke is thick grey; gas is a thin, see-through yellow-green. Drawn over the fog: everyone sees them. */
 export function drawSmoke(ctx: Ctx, game: Game): void {
   for (const t of game.thrown) {
     if ((t.kind !== 'smoke' && t.kind !== 'gas') || !t.active || t.radius <= 0) continue;
-    if (t.kind === 'gas') { drawGas(ctx, game, t); continue; }
-    const fade = Math.min(1, t.life / SMOKE.fadeTime);
-    const [c0, c1, c2] = ['rgba(196,198,200,0.85)', 'rgba(170,173,176,0.6)', 'rgba(150,153,156,0)'];
+    const gas = t.kind === 'gas';
+    const fill = game.fillFor(t), filled = game.filledCells(t);
+    const img = puff(gas ? '186,200,92' : '188,190,193');
+    const fade = Math.min(1, t.life / (gas ? GAS.fadeTime : SMOKE.fadeTime) + 0.4);
+    const front = Math.max(6, filled * 0.15); // the newest cells, at the edge of the spreading cloud, are thinner
     ctx.save();
-    clipToRoom(ctx, game, t.x, t.y, SMOKE.radius); // smoke fills the room it's in, not the next one
-    ctx.globalAlpha = 0.9 * fade;
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * Math.PI * 2 + game.time * 0.08 * (i % 2 ? 1 : -1) + t.id;
-      const off = i === 0 ? 0 : t.radius * 0.5;
-      const x = t.x + Math.cos(a) * off, y = t.y + Math.sin(a) * off;
-      const r = t.radius * (i === 0 ? 0.85 : 0.62);
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, c0);
-      g.addColorStop(0.6, c1);
-      g.addColorStop(1, c2);
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    const now = game.time;
+    for (let n = 0; n < filled; n++) {
+      const x = fill.pts[n * 2], y = fill.pts[n * 2 + 1];
+      const h = hashXY(x, y);
+      const edge = Math.min(1, (filled - n) / front);
+      const drift = now * (0.35 + h * 0.4) + h * 40;
+      const px = x + Math.cos(drift) * 3, py = y + Math.sin(drift * 1.3) * 3;
+      const r = SMOKE_CELL * (1.45 + 0.3 * Math.sin(drift * 0.7));
+      ctx.globalAlpha = (gas ? 0.18 : 0.42) * edge * fade;
+      ctx.drawImage(img, px - r, py - r, r * 2, r * 2);
     }
     ctx.restore();
   }
 }
-
-/** Clips drawing to what can be reached in a straight line from (x, y) within r: walls cut it off,
- *  open doorways and breach holes let it through. Worked out again only when doors or walls change. */
-const roomClips = new Map<string, { x: number; y: number }[]>();
-function clipToRoom(ctx: Ctx, game: Game, x: number, y: number, r: number): void {
-  const rects = game.sightBlockers();
-  const key = `${Math.round(x)},${Math.round(y)},${r},${rects.length},${game.doors.map((d) => d.angle.toFixed(2)).join('')}`;
-  let pts = roomClips.get(key);
-  if (!pts) {
-    if (roomClips.size > 40) roomClips.clear();
-    pts = [];
-    const reach = r * 1.15; // a little past the edge so the soft puffs aren't cut off
-    for (let i = 0; i < 96; i++) {
-      const a = (i / 96) * Math.PI * 2;
-      const d = castRay(x, y, a, reach, rects);
-      pts.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d });
-    }
-    roomClips.set(key, pts);
-  }
-  ctx.beginPath();
-  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  ctx.closePath();
-  ctx.clip();
-}
-
-/** Gas: a thin, see-through yellow-green haze, made of soft puffs that only fill the space walls don't cut off. */
-function drawGas(ctx: Ctx, game: Game, t: { x: number; y: number; radius: number; life: number; id: number }): void {
-  const fade = Math.min(1, t.life / GAS.fadeTime);
-  const spots = spotsFor(game, t.x, t.y, GAS.radius).filter((p) => p.d <= t.radius);
-  ctx.save();
-  clipToRoom(ctx, game, t.x, t.y, GAS.radius);
-  ctx.globalAlpha = 0.5 * fade;
-  for (const p of spots) {
-    const drift = 0.5 + 0.5 * Math.sin(game.time * (0.8 + p.s) + p.s * 30);
-    const r = 13 + 5 * drift;
-    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-    g.addColorStop(0, `rgba(190,205,90,${0.35 + 0.15 * drift})`);
-    g.addColorStop(1, 'rgba(170,190,70,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.restore();
-}
+const hashXY = (x: number, y: number) => hash(Math.round(x), Math.round(y));
 
 /** A shotgun tearing a door off its hinges: a spray of wood splinters and hinge screws flying into the
  *  room the way the shot went, a puff of dust and paint from the doorway, then another where the door slaps down. */
