@@ -9,7 +9,7 @@ import { settings } from './settings';
  *  Sticks are "floating": they appear wherever your thumb lands on that half of the screen.
  *  Everything is drawn on the game canvas. */
 
-export type TouchButton = 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'melee' | 'crouch' | 'light' | 'menu' | 'score';
+export type TouchButton = 'fire' | 'steady' | 'reload' | 'swap' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'melee' | 'crouch' | 'light' | 'menu' | 'score' | 'chat';
 
 interface Rect { x: number; y: number; w: number; h: number }
 
@@ -25,7 +25,7 @@ const MOVE_DEADZONE = 0.12;
 const AIM_DEADZONE_PX = 10; // below this the aim stick doesn't change your aim, so a light touch can't flick it
 
 const LABELS: Record<TouchButton, string> = {
-  fire: 'FIRE', steady: 'STEADY', reload: 'RELOAD', swap: 'SWAP', interact: 'DOOR', grenade: 'NADE', gadget: 'GADGET 1', gadget2: 'GADGET 2', melee: 'MELEE', crouch: 'CROUCH', light: 'LIGHT', menu: 'II', score: 'SCORE',
+  fire: 'FIRE', steady: 'STEADY', reload: 'RELOAD', swap: 'SWAP', interact: 'DOOR', grenade: 'NADE', gadget: 'GADGET 1', gadget2: 'GADGET 2', melee: 'MELEE', crouch: 'CROUCH', light: 'LIGHT', menu: 'II', score: 'SCORE', chat: 'CHAT',
 };
 const ROUND: TouchButton[] = ['interact', 'melee', 'grenade', 'gadget', 'gadget2'];
 
@@ -37,6 +37,10 @@ export class TouchControls {
   onMenu: () => void = () => {};
   /** The SCORE button beside II: opens or closes the scoreboard. */
   scoreOpen = false;
+  /** Set by main.ts: the CHAT button beside II opens the chat box. */
+  onChat: () => void = () => {};
+  /** Set by main.ts: false on the training range (nobody to talk to), which hides CHAT. */
+  chatOn = true;
 
   private w = 1;
   private buttons = new Map<TouchButton, Rect>();
@@ -79,6 +83,7 @@ export class TouchControls {
     this.buttons.set('light', { x: pad, y: pad + (bh + 6) + (sh + 6) * 2, w: bw * 0.8, h: sh }); // night maps: flashlight on / off
     this.buttons.set('menu', { x: w / 2 - 28, y: 2, w: 56, h: 30 });
     this.buttons.set('score', { x: w / 2 + 34, y: 2, w: 70, h: 30 });
+    this.buttons.set('chat', { x: w / 2 - 98, y: 2, w: 64, h: 30 });
     // Right thumb: a column of round buttons along the right edge, above the aim stick.
     const d = small ? 44 : 66, gap = small ? 6 : 12;
     const top = pad + bh + 6 + sh + (small ? 10 : 24);
@@ -146,9 +151,11 @@ export class TouchControls {
     // Buttons first (with a little slack around them, since fingers are imprecise).
     for (const [name, r] of this.buttons) {
       if (name === 'light' && !this.night) continue;
+      if (name === 'chat' && !this.chatOn) continue;
       if (p.x >= r.x - 6 && p.x <= r.x + r.w + 6 && p.y >= r.y - 6 && p.y <= r.y + r.h + 6) {
         if (name === 'menu') { this.onMenu(); return; }
         if (name === 'score') { this.scoreOpen = !this.scoreOpen; return; }
+        if (name === 'chat') { this.onChat(); return; }
         this.held.set(e.pointerId, name);
         this.taps.add(name);
         return;
@@ -199,6 +206,7 @@ export class TouchControls {
     ctx.textBaseline = 'middle';
     for (const [name, r] of this.buttons) {
       if (name === 'light' && !this.night) continue;
+      if (name === 'chat' && !this.chatOn) continue;
       const on = this.showing(name) || (name === 'crouch' && this.crouched) || (name === 'light' && this.lightOn) || (name === 'score' && this.scoreOpen);
       const accent = name === 'fire' ? '255,120,80' : name === 'steady' ? '110,170,255' : '255,255,255';
       ctx.fillStyle = on ? `rgba(${accent},0.45)` : 'rgba(20,22,26,0.45)';
@@ -208,7 +216,7 @@ export class TouchControls {
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = `rgba(255,255,255,${on ? 1 : 0.85})`;
-      ctx.font = `600 ${name === 'menu' ? 15 : name === 'score' ? 13 : ROUND.includes(name) ? Math.min(13, r.w * 0.22) : Math.min(17, r.h * 0.32)}px system-ui, sans-serif`;
+      ctx.font = `600 ${name === 'menu' ? 15 : name === 'score' || name === 'chat' ? 13 : ROUND.includes(name) ? Math.min(13, r.w * 0.22) : Math.min(17, r.h * 0.32)}px system-ui, sans-serif`;
       ctx.fillText(LABELS[name], r.x + r.w / 2, r.y + r.h / 2 + 1);
     }
     ctx.restore();
