@@ -1,6 +1,7 @@
 import { BotSquad, type Difficulty, type Point } from './bots';
 import { Rng } from './genkit';
 import { pointInRect } from './geometry';
+import { GEAR } from './gear';
 import type { Director, Game, Player } from './game';
 import { objectiveRooms, type Room } from './map';
 import { GOALS, TASKS, type MissionPlan, type MissionTaskView, type MissionView, type TaskKind } from './missionplan';
@@ -452,7 +453,8 @@ export class MissionDirector implements Director {
 }
 
 function gearCount(p: Player): number {
-  return p.gearLeft.reduce((a, b) => a + b, 0);
+  // An armor plate taking hits isn't gear being used.
+  return p.gearLeft.reduce((a, b, i) => a + (GEAR[p.gear[i]]?.armor ? 0 : b), 0);
 }
 
 function grow(r: Rect, by: number): Rect {

@@ -17,6 +17,7 @@ const TEXT = 'rgba(255, 255, 255, 0.95)';
 const TEXT_DIM = 'rgba(255, 255, 255, 0.5)';
 const LOW = '#ffb340';
 const EMPTY = '#ff5a4f';
+const ARMOR = '#6fb6ff'; // armor plate bar
 
 
 export function drawWeaponHud(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): void {
@@ -72,6 +73,14 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
   roundRect(ctx, left + 46, H / 2 - 2, 100 * hp, 4, 2);
   ctx.fillStyle = hp > 0.5 ? TEXT : hp > 0.25 ? '#ffcf66' : EMPTY;
   ctx.fill();
+  // Armor plate: a blue bar just under the health bar while it still has some left.
+  const plate = p.gear.findIndex((g) => GEAR[g]?.armor);
+  const armor = plate >= 0 && MODES[game.mode].gear ? p.gearLeft[plate] ?? 0 : 0;
+  if (armor > 0) {
+    roundRect(ctx, left + 46, H / 2 + 5, 100 * Math.min(1, armor / GEAR[p.gear[plate]].count), 3, 1.5);
+    ctx.fillStyle = ARMOR;
+    ctx.fill();
+  }
   ctx.fillStyle = 'rgba(255,255,255,0.15)';
   ctx.fillRect(left + 160, 8, 1, H - 16);
   ctx.fillRect(left + 300, 8, 1, H - 16);
@@ -137,10 +146,10 @@ function drawStrip(ctx: Ctx, game: Game, p: Player, vw: number, vh: number): voi
     ctx.textAlign = 'left';
     ctx.font = `600 14px ${FONT}`;
     ctx.fillStyle = TEXT;
-    ctx.fillText(GEAR[id].unlimited ? '∞' : `${left_}`, x + 27, H / 2 + 1);
+    ctx.fillText(GEAR[id].unlimited ? '∞' : `${Math.ceil(left_)}`, x + 27, H / 2 + 1);
     ctx.font = `600 9px ${FONT}`;
     ctx.fillStyle = TEXT_DIM;
-    ctx.fillText(key(i === 0 ? 'grenade' : i === 1 ? 'gadget' : 'gadget2', true), x + 40, H / 2 + 1);
+    if (!GEAR[id].armor) ctx.fillText(key(i === 0 ? 'grenade' : i === 1 ? 'gadget' : 'gadget2', true), x + 40, H / 2 + 1);
     ctx.globalAlpha = 1;
   });
   ctx.restore();
@@ -251,6 +260,13 @@ export function drawGearIcon(ctx: Ctx, id: GearId, x: number, y: number, w: numb
     ctx.fillRect(6.5, 6.5, 8, 2);
     ctx.fillStyle = color;
     ctx.beginPath(); ctx.moveTo(10.5, 14); ctx.lineTo(10.5, 17); ctx.quadraticCurveTo(10.5, 20, 15, 20); ctx.lineTo(20, 20); ctx.stroke();
+  } else if (id === 'plate') {
+    // A plate carrier: a shield-shaped plate with a seam across it.
+    ctx.moveTo(4, 2); ctx.lineTo(18, 2); ctx.lineTo(18, 13); ctx.quadraticCurveTo(18, 18, 11, 20); ctx.quadraticCurveTo(4, 18, 4, 13); ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = cut;
+    ctx.fillRect(4, 8, 14, 1.6);
+    ctx.fillRect(7, 4, 8, 1.2);
   } else if (id === 'sensor') {
     ctx.arc(11, 11, 7, 0, Math.PI * 2);
     ctx.fill();

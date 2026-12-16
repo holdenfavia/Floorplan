@@ -16,6 +16,12 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 20, date: 'Dec 16', title: 'Armor plate',
+    notes: [
+      { text: 'Armor plate (gadget): soaks up the first 40 damage you take each round.', big: true },
+    ],
+  },
+  {
     id: 19, date: 'Dec 16', title: 'Smarter bots',
     notes: [
       { text: "Bots no longer shoot their own teammates. They step aside for a clear shot instead.", big: true },
