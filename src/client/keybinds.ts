@@ -34,7 +34,7 @@ export const DEFAULT_BINDS: Record<Action, string> = {
   up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', crouch: 'KeyC',
   fire: 'Space', steady: 'Mouse2', reload: 'KeyR', swap: 'KeyQ', melee: 'KeyV',
   interact: 'KeyE', light: 'KeyL', grenade: 'KeyG', gadget: 'KeyF', gadget2: 'KeyT', scoreboard: 'Tab',
-  fullscreen: 'Equal', chat: 'Enter', teamchat: 'KeyU',
+  fullscreen: 'Equal', chat: 'Period', teamchat: 'Comma',
 };
 
 /** Keys you can't bind: Escape always opens the menu, and so does ` / ~ (iPad keyboards often have no Esc). */

@@ -9,7 +9,7 @@ const SHOW_FOR = 9000;
  * The chat box. One box moves between two homes:
  * - the lobby: sits in the side bar under the teams, always open, with the full history;
  * - a match: floats at the bottom left over the game. New lines show for a few seconds and fade.
- *   Enter (all) or U (team) opens it to type; Enter sends, Esc closes.
+ *   . (all) or , (team) opens it to type (rebindable); Enter sends, Esc closes.
  * Messages are always shown with textContent, never as HTML, so nobody can inject markup.
  */
 export class ChatBox {
@@ -105,7 +105,7 @@ export class ChatBox {
   /** Clears the history, e.g. when you leave a lobby. */
   clear(): void { this.log.replaceChildren(); }
 
-  /** Starts typing (Enter: everyone, U: team). */
+  /** Starts typing (. everyone, , team). */
   open(team: boolean): void {
     if (this.root.hidden) return;
     this.setTeam(team && !this.ffa);

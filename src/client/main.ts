@@ -729,7 +729,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('mousedown', (e) => {
   if (binds.fullscreen === `Mouse${e.button}`) toggleFullscreen();
 });
-/** Chat keys (Enter: everyone, U: your team) open the chat box in a match or the lobby. */
+/** Chat keys (. everyone, , your team) open the chat box in a match or the lobby. */
 window.addEventListener('keydown', (e) => {
   if (e.repeat || (e.code !== binds.chat && e.code !== binds.teamchat)) return;
   const t = e.target as HTMLElement | null;
