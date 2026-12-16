@@ -23,6 +23,8 @@ import { binds, controlsHint, isMenuKey, key } from './keybinds';
 import { drawScoreboard } from './scoreboard';
 import { LOOK_AHEAD_DISTANCE, onSettingsChange, settings } from './settings';
 import { audio, type Surface } from './audio';
+import { soundViz, type SoundVizStyle } from './soundviz';
+import type { SoundEvent } from '../sim/sound';
 import { pointInRect } from '../sim/geometry';
 import { TouchControls } from './touch';
 import { MapEditor, savedMaps, saveSharedMap } from './editor';
@@ -580,6 +582,7 @@ function wire(c: Connection): void {
   c.onStarted = () => {
     lastRound = -1;
     audio.reset();
+    soundViz.reset();
     predictor.reset();
     show('game');
     // The Esc menu is a little different on the training range.
@@ -831,6 +834,17 @@ function frame(now: number): void {
     audio.listener.x = ears.x; audio.listener.y = ears.y;
     audio.predicted(game.predictedSounds, conn.myId);
     audio.events(latestSnap.sounds ?? [], conn.myId, latestSnap.time);
+    {
+      const ffa = !!MODES[game.mode].ffa;
+      const mates = new Set(ffa ? [conn.myId] : latestSnap.roster.filter((r) => r.team === me!.team).map((r) => r.id));
+      soundViz.ingest(latestSnap.sounds ?? [], ears, (src) => mates.has(src), (x, y) => !game.clearLine(ears.x, ears.y, x, y, false));
+      // Mockup helper: window.__svDemo = [{ k: 'step', dx: 300, dy: -100 }, ...] plays fake sounds around you once.
+      const demo = (window as unknown as { __svDemo?: { k: SoundEvent['k']; dx: number; dy: number; src?: number }[] }).__svDemo;
+      if (demo) {
+        (window as unknown as { __svDemo?: unknown }).__svDemo = undefined;
+        soundViz.ingest(demo.map((d, i) => ({ id: 2e9 + (demoId++), k: d.k, x: ears.x + d.dx, y: ears.y + d.dy, time: 0, src: d.src ?? 1000 + i })), ears, () => false, (x, y) => !game.clearLine(ears.x, ears.y, x, y, false));
+      }
+    }
     if (me.blind > lastBlind + 0.3) audio.flashed(me.blind);
     lastBlind = me.blind;
     if (!isGhost) ghost = null;
@@ -888,6 +902,7 @@ function frame(now: number): void {
     const touchOn = settings.touchControls;
     drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
     if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
+    if (!kc) soundViz.draw(ctx, soundVizStyle(), worldToScreen(view, ears.x, ears.y), ears, view.w, view.h, view.scale);
     if (kc && killer) {
       drawKillcam(ctx, kc.frame, worldToScreen(view, killer.x, killer.y), view.w, view.h);
       game.time = liveTime; // the kill feed and banner below run on live time
@@ -944,3 +959,12 @@ requestAnimationFrame(frame);
 
 // Handy for poking at things from the browser console.
 (window as unknown as { floorplan: unknown }).floorplan = { game, controller, audio, get view() { return view; }, get conn() { return conn; } };
+
+/** Mockup switch for the sound-on-screen looks: ?soundviz=halo|edge|ripple (or window.__soundviz). */
+let demoId = 0;
+function soundVizStyle(): SoundVizStyle {
+  const w = (window as unknown as { __soundviz?: SoundVizStyle }).__soundviz;
+  if (w) return w;
+  const q = new URLSearchParams(location.search).get('soundviz');
+  return q === 'halo' || q === 'edge' || q === 'ripple' ? q : 'off';
+}
