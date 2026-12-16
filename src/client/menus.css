@@ -607,3 +607,45 @@ label.setting { justify-content: flex-start; }
 .pn-bar { padding: 12px 20px 16px; border-top: 1px solid var(--grid); display: flex; justify-content: flex-end; }
 .pn-bar button { font: 600 14px var(--body); padding: 8px 22px; min-height: 40px; background: var(--btn); color: var(--btn-text); border: 1px solid var(--btn); cursor: pointer; }
 .pn-bar button:focus-visible, .pn-body > button.link:focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
+/* --- Text chat (chat.ts) -----------------------------------------------------------------
+   One box: in the lobby side bar (menu colours), or floating over a match (dark glass). */
+.chat { display: grid; gap: 6px; font-family: var(--body); font-size: 13px; text-align: left; }
+.chat[hidden] { display: none; }
+.chat-log { overflow-y: auto; overflow-wrap: anywhere; display: grid; align-content: start; gap: 2px; }
+.chat-line { line-height: 1.35; }
+.chat-notice { font-style: italic; opacity: 0.75; }
+.chat-name { font-weight: 600; }
+.chat-tag { font-weight: 600; color: #3fbf6f; }
+.chat-form { display: flex; gap: 6px; margin: 0; }
+.chat .chat-to { flex: none; min-width: 4.2em; min-height: 34px; padding: 4px 8px; font: 600 12px var(--body); text-transform: uppercase; letter-spacing: 0.06em; cursor: pointer; }
+.chat .chat-input { flex: 1; min-width: 0; min-height: 34px; padding: 4px 10px; font: 13px var(--body); }
+
+/* In the lobby side bar */
+.chat-lobby { border-top: 1px dashed var(--grid); padding-top: 10px; }
+.chat-lobby::before { content: 'Chat'; font-family: var(--head); font-weight: 700; font-size: 14px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-soft); }
+.chat-lobby .chat-log { height: 120px; background: var(--card); border: 1px solid var(--line); padding: 6px 8px; color: var(--ink); }
+.chat-lobby .chat-notice { color: var(--ink-soft); }
+.chat-lobby .chat-blue { color: var(--blue-team); }
+.chat-lobby .chat-orange { color: var(--orange-team); }
+.chat-lobby .chat-to { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.chat-lobby .chat-to.team { color: #2e9e58; border-color: #2e9e58; }
+.chat-lobby .chat-input { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
+@media (max-width: 1000px), (max-aspect-ratio: 1/1) { .chat-lobby .chat-log { height: 110px; } }
+
+/* Floating over a match: bottom left, above your name. Clicks go through it unless you're typing. */
+.chat-game { position: fixed; left: 14px; bottom: 64px; width: min(400px, calc(100vw - 28px)); z-index: 5; pointer-events: none; color: #fff; }
+.chat-game.chat-top { bottom: auto; top: 60px; }
+.chat-game .chat-log { max-height: 30vh; padding: 4px 8px; }
+.chat-game .chat-line { text-shadow: 0 0 3px #000, 0 0 2px #000; transition: opacity 0.8s; }
+.chat-game .chat-line.faded { opacity: 0; }
+.chat-game .chat-blue { color: #79a8ff; }
+.chat-game .chat-orange { color: #ffa35c; }
+.chat-game .chat-form { display: none; }
+.chat-game.open { pointer-events: auto; }
+.chat-game.open .chat-log { background: rgba(14, 16, 20, 0.6); border-radius: 6px; }
+.chat-game.open .chat-line.faded { opacity: 0.9; }
+.chat-game.open .chat-form { display: flex; }
+.chat-game .chat-to { background: rgba(14, 16, 20, 0.75); color: #fff; border: 1px solid rgba(255, 255, 255, 0.5); border-radius: 6px; }
+.chat-game .chat-to.team { color: #6be09a; border-color: #6be09a; }
+.chat-game .chat-input { background: rgba(14, 16, 20, 0.75); color: #fff; border: 1px solid rgba(255, 255, 255, 0.5); border-radius: 6px; outline: none; }
+.chat-game.to-team .chat-input { border-color: #6be09a; }

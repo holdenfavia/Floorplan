@@ -16,8 +16,9 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 7, date: 'Dec 15', title: 'Lobbies and loud shotguns',
+    id: 7, date: 'Dec 15', title: 'Lobbies, chat and loud shotguns',
     notes: [
+      { text: 'Text chat in lobbies and matches: . for everyone, , for your team.', big: true },
       { text: 'Lobby list on the home screen, with public and private lobbies.', big: true },
       { text: 'New lobby screen with map pictures.', big: true },
       { text: 'Hold E to kick a door down.', big: true },
