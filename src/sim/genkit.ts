@@ -170,11 +170,11 @@ export class Openings {
   }
 
   /** Fills the free parts of edge e with glass panes (see-through, shoot-through, can't walk through). */
-  glass(e: Edge, opts: { endGap?: number; doorGap?: number } = {}): void {
+  glass(e: Edge, opts: { endGap?: number; doorGap?: number; name?: string; min?: number } = {}): void {
     const endGap = opts.endGap ?? WALL + 14, doorGap = opts.doorGap ?? 14;
     const taken = this.list.filter((o) => o.axis === e.axis && o.at === e.at && o.b > e.a && o.a < e.b).sort((p, q) => p.a - q.a);
     let a = e.a + endGap;
-    const pane = (from: number, to: number) => { if (to - from >= 40) this.put(e, from, to, 'window', { name: 'glass' }); };
+    const pane = (from: number, to: number) => { if (to - from >= (opts.min ?? 40)) this.put(e, from, to, 'window', { name: opts.name ?? 'glass' }); };
     for (const o of taken) {
       pane(a, o.a - doorGap);
       a = Math.max(a, o.b + doorGap);
@@ -497,4 +497,92 @@ export function mirror(map: MapDef, flipX: boolean, flipY: boolean): MapDef {
       };
     }),
   };
+}
+
+// --- Extras for the embassy, ship, subway, prison, mansion and safe house ----------------------
+
+export const RAIL = 8;
+
+/** A railed walkway (a balcony, a prison's upper tier) along the north or south wall of a room, with
+ *  stairs down at one or both ends. Like the warehouse catwalk: a floor with railings on its open edge,
+ *  so you can see and shoot over the railing but only get on or off by the stairs.
+ *  f is the floor inside the room's walls. */
+export function balcony(f: Rect, side: 'n' | 's', depth: number, stairEnds: ('w' | 'e')[], stairLen = 120, span?: { a: number; b: number }) {
+  const a = span?.a ?? f.x, b = span?.b ?? f.x + f.w;
+  const walkY = side === 'n' ? f.y : f.y + f.h - depth;
+  const walk: PlanRoom = { type: 'catwalk', x: a, y: walkY, w: b - a, h: depth };
+  const floors: PlanRoom[] = [walk];
+  const rails: Block[] = [];
+  const railY = side === 'n' ? walkY + depth - RAIL : walkY;
+  const stairY = side === 'n' ? walkY + depth : walkY - stairLen;
+  const gaps: [number, number][] = [];
+  const reach: { x: number; y: number }[] = [{ x: (a + b) / 2, y: walkY + depth / 2 }];
+  for (const end of stairEnds) {
+    const sx = end === 'w' ? a : b - depth;
+    floors.push({ type: 'stairwell', x: sx, y: stairY, w: depth, h: stairLen });
+    gaps.push([sx, sx + depth]);
+    // The railing down the open side of the stairs (the other side is the wall, or the walkway's end).
+    const rx = end === 'w' ? sx + depth - RAIL : sx;
+    rails.push({ x: rx, y: side === 'n' ? stairY : stairY + 10, w: RAIL, h: stairLen - 10, kind: 'low', name: 'rail' });
+    reach.push({ x: sx + depth / 2, y: side === 'n' ? stairY + stairLen + 30 : stairY - 30 });
+  }
+  gaps.sort((p, q) => p[0] - q[0]);
+  let x = a;
+  for (const [g0, g1] of gaps) { if (g0 - x > 4) rails.push({ x, y: railY, w: g0 - x, h: RAIL, kind: 'low', name: 'rail' }); x = Math.max(x, g1); }
+  if (b - x > 4) rails.push({ x, y: railY, w: b - x, h: RAIL, kind: 'low', name: 'rail' });
+  // Ends that don't reach a wall get a railing across them too.
+  if (a > f.x + 1) rails.push({ x: a, y: walkY, w: RAIL, h: depth, kind: 'low', name: 'rail' });
+  if (b < f.x + f.w - 1) rails.push({ x: b - RAIL, y: walkY, w: RAIL, h: depth, kind: 'low', name: 'rail' });
+  const zone: Rect = { x: a - PASS, y: Math.min(walkY, stairY) - 4, w: b - a + PASS * 2, h: depth + stairLen + 8 };
+  // In front of the foot of each stair.
+  const feet: Rect[] = stairEnds.map((end) => {
+    const sx = end === 'w' ? a : b - depth;
+    return { x: sx - 30, y: side === 'n' ? stairY + stairLen - 10 : stairY - 80, w: depth + 60, h: 90 };
+  });
+  return { floors, rails, zone, feet, reach };
+}
+
+/** The outline round a set of rooms in a finished (maybe mirrored) map, on the wall centre lines. */
+export function outlineOf(map: MapDef, keep: (r: Room) => boolean): Rect | null {
+  const rs = (map.rooms ?? []).filter(keep);
+  if (!rs.length) return null;
+  const x0 = Math.min(...rs.map((r) => r.x)), y0 = Math.min(...rs.map((r) => r.y));
+  const x1 = Math.max(...rs.map((r) => r.x + r.w)), y1 = Math.max(...rs.map((r) => r.y + r.h));
+  return grow({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, WALL / 2);
+}
+
+/** Wall blocks that run along the outline of rect r. */
+export function wallsOn(map: MapDef, r: Rect): Block[] {
+  const near = (a: number, b: number) => Math.abs(a - b) < 1.5;
+  return map.blocks.filter((b) => {
+    if (b.kind !== 'wall') return false;
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    if (b.h > b.w) return (near(cx, r.x) || near(cx, r.x + r.w)) && cy > r.y - 10 && cy < r.y + r.h + 10;
+    return (near(cy, r.y) || near(cy, r.y + r.h)) && cx > r.x - 10 && cx < r.x + r.w + 10;
+  });
+}
+
+/** Makes a building that stands inside a walled yard (embassy, prison) have proper outside walls:
+ *  a breaching charge won't go through them, a shaped charge will. */
+export function hardenOutline(map: MapDef, r: Rect): void {
+  for (const b of wallsOn(map, r)) { if (b.breakable) { delete b.breakable; b.exterior = true; } }
+}
+
+/** Counts a separate little building (a guard tower, a pool house) as indoors: dark at night, roofed. */
+export function addIndoor(map: MapDef, keep: (r: Room) => boolean): void {
+  const o = outlineOf(map, keep);
+  if (o) map.indoor.push(grow(o, WALL / 2));
+}
+
+/** Tries random spots (either way round) for a w x h prop inside area, away from the avoid rects. */
+export function placeFree(p: Placer, name: string, kind: BlockKind, w: number, h: number, area: Rect, avoid: Rect[] = [], tries = 50, turn = true): boolean {
+  const { rng } = p;
+  for (let i = 0; i < tries; i++) {
+    const t = turn && rng.chance(0.5);
+    const bw = t ? h : w, bh = t ? w : h;
+    if (area.w < bw || area.h < bh) continue;
+    const b: Block = { x: snap(rng.float(area.x, area.x + area.w - bw)), y: snap(rng.float(area.y, area.y + area.h - bh)), w: bw, h: bh, kind, name };
+    if (!avoid.some((q) => overlaps(b, q)) && p.fits(b, area)) { p.add(b); return true; }
+  }
+  return false;
 }

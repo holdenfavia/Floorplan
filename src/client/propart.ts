@@ -1,5 +1,6 @@
 import type { Block, MapDef, Room } from '../sim/map';
 import { inPaintArea, paintArea } from './paintarea';
+import { NEW_ENVS, drawNewFloor, drawNewGround, drawNewProp, newFloorStyle, type NewFloor } from './mapart2';
 
 /**
  * Art for the bank, office, warehouse and apartment maps: their floors (marble, carpet, vault plate,
@@ -20,7 +21,7 @@ function rng(seed: number) {
 }
 
 /** Tiny specks of light and dark, for texture. */
-function speckle(ctx: Ctx, x: number, y: number, w: number, h: number, density: number, seed: number, light = 'rgba(255,255,255,0.06)', dark = 'rgba(0,0,0,0.08)') {
+export function speckle(ctx: Ctx, x: number, y: number, w: number, h: number, density: number, seed: number, light = 'rgba(255,255,255,0.06)', dark = 'rgba(0,0,0,0.08)') {
   // Scattered in blocks of SPECKLE_CELL units, each with its own seed, so painting one tile of a big
   // map only works through the blocks on that tile instead of the specks for the whole map.
   const C = SPECKLE_CELL;
@@ -41,7 +42,7 @@ function speckle(ctx: Ctx, x: number, y: number, w: number, h: number, density: 
 }
 const SPECKLE_CELL = 256;
 
-function skirting(ctx: Ctx, x: number, y: number, w: number, h: number, a = 0.3) {
+export function skirting(ctx: Ctx, x: number, y: number, w: number, h: number, a = 0.3) {
   ctx.strokeStyle = `rgba(0,0,0,${a})`;
   ctx.lineWidth = 6;
   ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
@@ -57,12 +58,14 @@ export type FloorStyle =
   | { kind: 'steps' }
   | { kind: 'earth'; tone: number }
   | { kind: 'plaster' }
-  | { kind: 'rug' };
+  | { kind: 'rug' }
+  | NewFloor; // embassy, ship, subway, prison, mansion, safe house (mapart2.ts)
 
 /** Which new floor a room gets, or null to use the house floors (wood, tiles, concrete). */
 export function floorStyle(map: MapDef, r: Room): FloorStyle | null {
   const env = map.env ?? 'house';
   if (env === 'house') return null;
+  if (NEW_ENVS.has(env)) return newFloorStyle(map, r);
   if (env === 'compound') {
     if (r.type === 'courtyard') return { kind: 'earth', tone: 1 };
     if (r.type === 'storeroom') return { kind: 'earth', tone: 0.82 };
@@ -103,6 +106,7 @@ export function drawFloorStyle(ctx: Ctx, s: FloorStyle, x: number, y: number, w:
     case 'earth': earth(ctx, x, y, w, h, s.tone, seed); break;
     case 'plaster': plaster(ctx, x, y, w, h, seed); break;
     case 'rug': rug(ctx, x, y, w, h, seed); break;
+    default: drawNewFloor(ctx, s, x, y, w, h, seed);
   }
   ctx.restore();
 }
@@ -288,7 +292,7 @@ function rug(ctx: Ctx, x: number, y: number, w: number, h: number, seed: number)
   speckle(ctx, x, y, w, h, 25, seed, 'rgba(255,255,255,0.08)', 'rgba(0,0,0,0.1)');
 }
 
-function blobs(ctx: Ctx, x: number, y: number, w: number, h: number, n: number, color: string, maxR: number, seed: number) {
+export function blobs(ctx: Ctx, x: number, y: number, w: number, h: number, n: number, color: string, maxR: number, seed: number) {
   const r = rng(seed);
   ctx.fillStyle = color;
   for (let i = 0; i < n; i++) {
@@ -350,6 +354,7 @@ export function drawPalm(ctx: Ctx, b: Block, seed: number): void {
  *  seen from inside: a gravel roof ledge far above the city). Returns false for other kinds. */
 export function drawEnvGround(ctx: Ctx, map: MapDef): boolean {
   const { width: W, height: H } = map;
+  if (drawNewGround(ctx, map)) return true;
   if (map.outdoor === 'ledge') {
     ctx.fillStyle = '#25282c';
     ctx.fillRect(0, 0, W, H);
@@ -437,6 +442,7 @@ export function drawPropArt(ctx: Ctx, b: Block, seed: number): boolean {
   };
   const topLight = (x: number, y: number, w: number) => { ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(x + 1, y + 1, w - 2, 1.5); };
 
+  if (drawNewProp(ctx, b, seed)) return true;
   switch (b.name) {
     case 'compound wall': mudBrick(ctx, b, seed, '#a5815a', 22); return true;
     case 'mud brick': mudBrick(ctx, b, seed, '#b8966a', 16); return true;

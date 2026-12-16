@@ -162,3 +162,97 @@ for (const { id } of ENV_LIST) {
   ok(rooms[4] > rooms[2] && rooms[4] > rooms[0], `${id}: Gigantic has more rooms than Average`);
 }
 ok(cleanSize('huge') === 'average' && cleanSize('tiny') === 'tiny', 'unknown map sizes fall back to Average');
+
+// The six maps added Dec 16: embassy, cargo ship, subway, prison, mansion, cartel safe house.
+{
+  let records = true, recordsHard = true, balconyRails = true, garden = true;
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const m = generateMap('embassy', seed);
+    const r = m.rooms!.find((q) => q.type === 'records');
+    records &&= !!r;
+    if (r) {
+      const sides = m.blocks.filter((b) => b.kind === 'wall' && overlapsRect(b, { x: r.x - 9, y: r.y - 9, w: r.w + 18, h: r.h + 18 }) && !overlapsRect(b, r));
+      recordsHard &&= sides.length >= 3 && sides.every((b) => !b.breakable);
+    }
+    balconyRails &&= m.blocks.some((b) => b.name === 'rail') && m.rooms!.some((q) => q.type === 'catwalk');
+    garden &&= m.blocks.some((b) => b.name === 'embassy wall') && m.blocks.filter((b) => b.name === 'embassy wall').every((b) => !b.breakable && !b.exterior);
+  }
+  ok(records, 'embassy: has a records room');
+  ok(recordsHard, 'embassy: records room walls cannot be breached');
+  ok(balconyRails, 'embassy: the lobby has a railed balcony');
+  ok(garden, 'embassy: a garden wall no charge can blow through');
+  const g = new Game(generateMap('embassy', 3), 'bomb');
+  g.addPlayer('A', 2, 0); g.addPlayer('B', 2, 1);
+  g.resetMatch();
+  const rec = g.map.rooms!.find((q) => q.type === 'records')!;
+  ok(g.objective.sites.some((s) => s.x === rec.x && s.y === rec.y), 'embassy: in Bomb Defuse the records room is a bomb site');
+}
+{
+  let steel = true, boxes = true, bridge = true;
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const m = generateMap('ship', seed);
+    steel &&= m.blocks.filter((b) => b.kind === 'wall').every((b) => !b.breakable && !b.exterior);
+    boxes &&= m.blocks.filter((b) => b.name === 'container').length >= 6;
+    bridge &&= m.rooms!.some((q) => q.type === 'bridge') && m.blocks.some((b) => b.name === 'glass');
+  }
+  ok(steel, 'ship: no wall on board can be breached');
+  ok(boxes, 'ship: has container stacks on deck');
+  ok(bridge, 'ship: has a bridge with glass looking out');
+}
+{
+  let car = true, tracks = true, turnstiles = true;
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const m = generateMap('subway', seed);
+    const c = m.rooms!.find((q) => q.type === 'traincar');
+    car &&= !!c && allReachable(m, [m.spawns[0], { x: c.x + c.w / 2, y: c.y + c.h / 2 }]);
+    tracks &&= m.rooms!.filter((q) => q.type === 'track').length === 2;
+    turnstiles &&= m.blocks.filter((b) => b.name === 'turnstiles').length >= 4;
+  }
+  ok(car, 'subway: you can get into the train car');
+  ok(tracks, 'subway: two tracks between the platforms');
+  ok(turnstiles, 'subway: turnstiles in both ticket halls');
+}
+{
+  let cells = true, bars = true, tier = true, tower = true;
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const m = generateMap('prison', seed);
+    cells &&= m.rooms!.filter((q) => q.type === 'cell').length >= 8;
+    bars &&= m.blocks.some((b) => b.name === 'bars' && b.kind === 'window');
+    const cw = m.rooms!.find((q) => q.type === 'catwalk');
+    tier &&= !!cw && allReachable(m, [m.spawns[0], { x: cw.x + cw.w / 2, y: cw.y + cw.h / 2 }]);
+    tower &&= m.rooms!.some((q) => q.type === 'guard' && q.w < 120) && m.blocks.some((b) => b.name === 'chain fence');
+  }
+  ok(cells, 'prison: at least 8 cells');
+  ok(bars, 'prison: cells have bars you can see through');
+  ok(tier, 'prison: the upper tier can be reached by its stairs');
+  ok(tower, 'prison: a fenced yard with a guard tower');
+}
+{
+  let cellar = true, pool = true, library = true;
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const m = generateMap('mansion', seed);
+    cellar &&= m.rooms!.some((q) => q.type === 'cellar') && m.blocks.some((b) => b.name === 'wine rack');
+    pool &&= m.blocks.some((b) => b.name === 'pool' && b.kind === 'low') && m.rooms!.filter((q) => q.type === 'cabin').length === 2;
+    library &&= m.blocks.filter((b) => b.name === 'bookshelf').length >= 2;
+  }
+  ok(cellar, 'mansion: a wine cellar with racks');
+  ok(pool, 'mansion: a pool (see and shoot across, can\'t walk) and a pool house');
+  ok(library, 'mansion: a library with bookshelves');
+}
+{
+  let labs = true, stuff = true, stash = true;
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const m = generateMap('cartel', seed);
+    const sheds = m.rooms!.filter((q) => q.type === 'lab');
+    labs &&= sheds.length >= 2;
+    stuff &&= sheds.every((l) => m.blocks.some((b) => (b.name === 'lab table' || b.name === 'drum') && overlapsRect(b, l)));
+    stash &&= m.rooms!.some((q) => q.type === 'vault');
+  }
+  ok(labs, 'cartel: at least two refinery sheds');
+  ok(stuff, 'cartel: every shed has tables or drums in it');
+  ok(stash, 'cartel: a stash room');
+}
+
+function overlapsRect(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}

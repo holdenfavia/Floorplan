@@ -36,11 +36,15 @@ export const MIN_CELLS = 40, MAX_CELLS = 250;
 export const STYLES: { id: EnvId; name: string }[] = [
   { id: 'house', name: 'House' }, { id: 'bank', name: 'Bank' }, { id: 'office', name: 'Office' },
   { id: 'warehouse', name: 'Warehouse' }, { id: 'apartment', name: 'Apartments' }, { id: 'compound', name: 'Compound' },
+  // Added later: always at the end, so old share codes keep their style.
+  { id: 'ship', name: 'Cargo ship' }, { id: 'subway', name: 'Subway' }, { id: 'prison', name: 'Prison' },
+  { id: 'mansion', name: 'Mansion' }, { id: 'embassy', name: 'Embassy' }, { id: 'cartel', name: 'Safe house' },
 ];
 export type Outdoor = NonNullable<MapDef['outdoor']>;
 export const OUTDOORS: { id: Outdoor; name: string }[] = [
   { id: 'yard', name: 'Concrete yard' }, { id: 'grass', name: 'Grass' }, { id: 'street', name: 'Street' },
   { id: 'sand', name: 'Sand' }, { id: 'ledge', name: 'Rooftop' },
+  { id: 'water', name: 'Sea' }, { id: 'rock', name: 'Underground' }, { id: 'jungle', name: 'Jungle' },
 ];
 
 /** Room floors you can paint. The look of each depends on the map's style. */

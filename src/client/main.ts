@@ -90,7 +90,7 @@ for (const m of MODE_LIST) {
 // Map buttons in the lobby: Random (a different kind of place every round) or one kind every round.
 const mapButtons = $<HTMLDivElement>('maps');
 const mapBlurb = $<HTMLParagraphElement>('map-blurb');
-const RANDOM_BLURB = 'Every round is a new place: house, bank, office, warehouse, apartments or compound.';
+const RANDOM_BLURB = 'Every round is a new place: any of the twelve maps, never the same one twice in a row.';
 const CUSTOM_BLURB = 'A map drawn in the Map editor. Pick one you saved, or paste a code a friend sent.';
 const customBox = $<HTMLDivElement>('custom-map');
 const customSaved = $<HTMLSelectElement>('custom-saved');
@@ -98,7 +98,9 @@ const customCode = $<HTMLInputElement>('custom-code');
 /** A few words under each map card's name. */
 const MAP_SHORT: Record<string, string> = {
   random: 'A new place every round', house: 'Yard, kitchen, bedrooms', bank: 'Tellers, offices, vault', office: 'Cubicles, glass rooms',
-  warehouse: 'Shelving, forklifts, catwalk', apartment: 'Hallway, lots of doors', compound: 'Walls, gates, courtyard', custom: 'Drawn in the Map editor',
+  warehouse: 'Shelving, forklifts, catwalk', apartment: 'Hallway, lots of doors', compound: 'Walls, gates, courtyard',
+  ship: 'Containers, steel corridors, bridge', subway: 'Platforms, train car, tunnels', prison: 'Cell tiers, yard, guard tower',
+  mansion: 'Staircase, library, wine cellar', cartel: 'Jungle, refinery sheds', embassy: 'Garden, balcony, records room', custom: 'Drawn in the Map editor',
 };
 const mapThumbs = new Map<string, HTMLCanvasElement>(); // map card id -> its picture
 for (const m of [{ id: 'random', name: 'Random', blurb: RANDOM_BLURB }, ...ENV_LIST, { id: 'custom', name: 'Custom', blurb: CUSTOM_BLURB }]) {

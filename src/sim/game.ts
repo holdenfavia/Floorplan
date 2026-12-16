@@ -1707,7 +1707,7 @@ export class Game {
       // The two rooms furthest apart become sites A and B.
       // A bank's vault is always one of them.
       let a = all[0], b = all[all.length - 1], best = -1;
-      const vault = all.find((r) => r.type === 'vault');
+      const vault = all.find((r) => r.type === 'vault' || r.type === 'records'); // embassy: the records room
       for (const r1 of vault ? [vault] : all) for (const r2 of all) {
         const d = Math.hypot(centre(r1).x - centre(r2).x, centre(r1).y - centre(r2).y);
         if (d > best) { best = d; a = r1; b = r2; }

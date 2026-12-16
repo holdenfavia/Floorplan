@@ -1,6 +1,12 @@
 import { generateApartment } from './apartmentgen';
 import { generateBank } from './bankgen';
 import { generateCompound } from './compoundgen';
+import { generateEmbassy } from './embassygen';
+import { generateShip } from './shipgen';
+import { generateSubway } from './subwaygen';
+import { generatePrison } from './prisongen';
+import { generateMansion } from './mansiongen';
+import { generateCartel } from './cartelgen';
 import { generateHouse } from './housegen';
 import type { EnvId, MapDef } from './map';
 import { generateOffice } from './officegen';
@@ -24,6 +30,12 @@ export const ENV_LIST: EnvInfo[] = [
   { id: 'warehouse', name: 'Warehouse', blurb: 'Tall shelving rows, forklifts and pallets, loading bays, and an office up on a catwalk.' },
   { id: 'apartment', name: 'Apartments', blurb: 'A narrow shared hallway lined with small flats. Lots and lots of doors.' },
   { id: 'compound', name: 'Compound', blurb: 'A high mud-brick wall with two gates, a courtyard, and flat-roofed buildings you can breach into.' },
+  { id: 'embassy', name: 'Embassy', blurb: 'A walled garden round a grand lobby with a balcony, office wings, and a records room only its door gets you into.' },
+  { id: 'ship', name: 'Cargo ship', blurb: 'Tight steel corridors, a maze of containers on deck, and the bridge looking out over it all. No wall on board can be breached.' },
+  { id: 'subway', name: 'Subway station', blurb: 'Two platforms with a train car you can walk through, turnstiles at each end, and maintenance tunnels behind the walls.' },
+  { id: 'prison', name: 'Prison block', blurb: 'Two tiers of barred cells round a dayroom, a fenced exercise yard and a guard tower.' },
+  { id: 'mansion', name: 'Mansion', blurb: 'A grand foyer with a double staircase, a library, a stone wine cellar, and a pool house out back.' },
+  { id: 'cartel', name: 'Cartel safe house', blurb: 'A concrete safe house in a jungle clearing, with open-sided refinery sheds full of tables and drums all round it.' },
 ];
 
 export const ENVS = Object.fromEntries(ENV_LIST.map((e) => [e.id, e])) as Record<EnvId, EnvInfo>;
@@ -56,7 +68,13 @@ const GENERATORS: Record<EnvId, (seed: number, size: SizeScale) => MapDef> = {
   warehouse: generateWarehouse,
   apartment: generateApartment,
   compound: generateCompound,
-};
+  embassy: generateEmbassy,
+  ship: generateShip,
+  subway: generateSubway,
+  prison: generatePrison,
+  mansion: generateMansion,
+  cartel: generateCartel,
+} as Record<EnvId, (seed: number, size: SizeScale) => MapDef>;
 
 /** Builds a map of this kind from a seed. The same seed always gives the same map. */
 export function generateMap(env: EnvId, seed: number, size: MapSize = DEFAULT_SIZE): MapDef {

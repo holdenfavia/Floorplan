@@ -16,6 +16,12 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 10, date: 'Dec 16', title: 'Six new maps',
+    notes: [
+      { text: 'Six new maps: embassy, cargo ship, subway, prison, mansion, cartel safe house.', big: true },
+    ],
+  },
+  {
     id: 9, date: 'Dec 16', title: 'Daily missions',
     notes: [
       { text: 'Daily missions: 3 new co-op missions against bots every day, with stars to earn.', big: true },
