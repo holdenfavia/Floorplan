@@ -16,6 +16,12 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 16, date: 'Dec 16', title: 'New death screen',
+    notes: [
+      { text: 'When you go down the screen cuts to black, then the killcam plays in a new framed replay view.', big: true },
+    ],
+  },
+  {
     id: 15, date: 'Dec 16', title: 'Custom games',
     notes: [
       { text: 'Custom rules: round time, friendly fire, allowed guns and more.', big: true },

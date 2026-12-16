@@ -13,8 +13,8 @@ import { Predictor } from './predict';
 import { drawGhost, drawRoster, drawSpectating, drawView, guessDoor, screenToWorld, worldToScreen, type View } from './render';
 import { GHOST, GHOST_SEES_ALL, GHOST_SPEED } from '../sim/spectate';
 import { drawKillFeed } from './modehud';
-import { drawKillcam } from './killcamhud';
-import type { KillcamFrame } from '../sim/killcam';
+import { drawBlackout, drawKillcam } from './killcamhud';
+import { blackoutFor, type KillcamFrame } from '../sim/killcam';
 import { MODE_LIST, MODES } from '../sim/modes';
 import { dailyMissions, dayKey, TIERS } from '../sim/missionplan';
 import { buildMissionBoard, missionCard, saveStars, starsFor } from './missionboard';
@@ -312,6 +312,7 @@ let view: View = { x: 0, y: 0, w: 1, h: 1, scale: 1, camX: 0, camY: 0 };
 const camera = { x: 800, y: 500 };
 let lastRound = -1;
 let lastWatched = -1; // the teammate you were spectating last frame
+let killcamSince = 0; // performance.now() when the killcam on screen started, for its fade in
 // A quick tap on a phone or iPad can press and release before the next input is read, so remember it.
 // A drag (finger moved) pans the ghost instead.
 let spectateDir = 0; // +1 next, -1 previous, 0 nothing
@@ -1053,7 +1054,7 @@ function frame(now: number): void {
     const kc = me.alive ? null : killcamView(snaps, now);
     const killer = kc?.players.find((p) => p.id === kc.frame.killer);
     if (kc && killer) {
-      if (lastWatched !== KILLCAM_VIEW) audio.resetReplay();
+      if (lastWatched !== KILLCAM_VIEW) { audio.resetReplay(); killcamSince = now; }
       game.players.length = 0;
       game.players.push(...kc.players);
       game.tracers.length = 0;
@@ -1102,14 +1103,14 @@ function frame(now: number): void {
     }
     const spectating = !!watched || !!ghost || !!killer;
     const touchOn = settings.touchControls;
-    drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
+    drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId, !killer); // the killcam has its own frame instead of the HUD
     if (training && !spectating) reaction.draw(ctx, view, now, training.info ? 88 : 52, !!training.tools?.length);
     if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
     if (!kc) marks.draw(ctx, (x, y) => worldToScreen(view, x, y), conn.myId, view.w, view.h, view.scale);
     if (wheel?.open) drawWheel(ctx, wheel.cx, wheel.cy, wheel.cx + wheel.dx, wheel.cy + wheel.dy);
     if (!kc && settings.soundOnScreen) soundViz.draw(ctx, worldToScreen(view, ears.x, ears.y), ears, view.scale);
     if (kc && killer) {
-      drawKillcam(ctx, kc.frame, worldToScreen(view, killer.x, killer.y), view.w, view.h);
+      drawKillcam(ctx, kc.frame, worldToScreen(view, killer.x, killer.y), view.w, view.h, 1 - (now - killcamSince) / 350);
       game.time = liveTime; // the kill feed and banner below run on live time
     } else if (spectating) {
       const mates = latestSnap.roster.filter((r) => r.team === me!.team && r.alive && r.id !== me!.id).length;
@@ -1119,13 +1120,20 @@ function frame(now: number): void {
     const pad = raw.gamepad();
     const boardOpen = !training && !menuOpen && (raw.down(binds.scoreboard) || !!pad?.buttons[8]?.pressed || (touchOn && touch.scoreOpen));
     if (boardOpen) drawScoreboard(ctx, game, latestSnap.roster, conn.myId, view.w, view.h);
-    else if (!training && settings.showScoreboard) {
+    else if (!training && settings.showScoreboard && !killer) {
       // With touch controls the top-right corner holds FIRE and SWAP, so the list sits below them.
       const rx = touchOn ? touch.rightColumnLeft - 12 : view.w - 14, ry = touchOn ? touch.topBarBottom + 10 : 36;
       const rows = drawRoster(ctx, game, snaps[snaps.length - 1].s.roster, conn.myId, rx, ry);
       drawKillFeed(ctx, game.kills, game.time, rx, ry + 10 + rows * 20, MODES[game.mode].ffa ? me.team : undefined);
     }
-    if (game.time < game.bannerUntil) {
+    if (game.time < game.bannerUntil && killer) {
+      // During the killcam the round result sits in the frame's header instead.
+      ctx.font = '700 14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff';
+      ctx.fillText(game.banner.toUpperCase(), view.w / 2, 27);
+    } else if (game.time < game.bannerUntil) {
       ctx.font = '600 36px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.shadowColor = 'black';
@@ -1133,6 +1141,13 @@ function frame(now: number): void {
       ctx.fillStyle = '#fff';
       ctx.fillText(game.banner, view.w / 2, view.h * 0.28);
       ctx.shadowBlur = 0;
+    }
+    // Just went down: the screen goes black until the killcam (or spectating) takes over. With a
+    // killcam coming, hold the black a moment longer in case its first frame is a little late.
+    if (!me.alive && !killer && !watched && !ghost) {
+      const since = Math.max(game.time - me.diedAt, 0);
+      const byEnemy = me.killedBy >= 0 && me.killedBy !== me.id;
+      if (since < blackoutFor(me) + (byEnemy ? 0.6 : 0.15)) drawBlackout(ctx, since, view.w, view.h);
     }
     if (touchOn && !menuOpen) {
       touch.draw(ctx);

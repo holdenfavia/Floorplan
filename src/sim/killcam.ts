@@ -6,19 +6,20 @@ import type { SoundEvent } from './sound';
  *  goes (KillcamRecorder) and streams the replay back one frame per update (killcamFrame). */
 
 export const KILLCAM = {
-  /** Seconds you look at your own body before the replay starts. */
-  delay: 0.7,
+  /** Seconds the screen stays black after you go down, before the replay starts (every death
+   *  gets this blackout, killcam or not; spectating starts after it too). */
+  delay: 2.5,
   /** How much of the fight before the kill the replay shows, in seconds. */
   before: 3.2,
   /** And how long after, so you see yourself go down. */
   after: 0.8,
   /** Modes where you come back (Gun Game, One in the Chamber) get a shorter one, so it ends before
    *  you respawn (3 s). */
-  respawnDelay: 0.3,
-  respawnBefore: 1.8,
+  respawnDelay: 0.7,
+  respawnBefore: 1.6,
   respawnAfter: 0.5,
-  /** How much history the server keeps, in seconds. */
-  keep: 5,
+  /** How much history the server keeps, in seconds (enough to reach back past the blackout). */
+  keep: 7,
 };
 
 /** Start to finish, waiting included, for an ordinary killcam (the round waits this long after a
@@ -42,6 +43,8 @@ export interface KillcamFrame {
   killerName: string;
   weapon: string; // gun or gear id that did it
   progress: number; // 0..1 through the replay
+  killTime: number; // game time you went down, so the replay can count down to it
+  killAt: number; // 0..1: where in the replay that is
   time: number; // game time this frame was recorded at
   players: Player[]; // the killer and you, nobody else (so it gives away nothing about live enemies)
   tracers: Tracer[];
@@ -86,6 +89,11 @@ export class KillcamRecorder {
   earliest(): number { return this.frames.length ? this.frames[0].time : Infinity; }
 
   clear(): void { this.frames.length = 0; }
+}
+
+/** How long the screen stays black after `p` goes down. */
+export function blackoutFor(p: Player): number {
+  return p.respawnAt >= 0 ? KILLCAM.respawnDelay : KILLCAM.delay;
 }
 
 /** A dead player's killcam, as kept between ticks by the server. */
@@ -140,6 +148,8 @@ export function killcamFrame(game: Game, viewer: Player, s: KillcamState, rec: K
     killerName: killer.name,
     weapon: s.weapon,
     progress: elapsed / length,
+    killTime: viewer.diedAt,
+    killAt: Math.min(Math.max((viewer.diedAt - s.from) / length, 0), 1),
     time: f.time,
     players: f.players.filter((p) => who.has(p.id)),
     tracers: f.tracers,

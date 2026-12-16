@@ -26,7 +26,7 @@ export function screenToWorld(v: View, sx: number, sy: number) {
 }
 
 /** Draws what one player sees into their part of the screen. */
-export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, training?: TrainingView, lockedId = -1): void {
+export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Player, v: View, hint: string, training?: TrainingView, lockedId = -1, hud = true): void {
   ctx.save();
   ctx.beginPath();
   ctx.rect(v.x, v.y, v.w, v.h);
@@ -74,7 +74,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   drawDaze(ctx, viewer, game.time);
   drawBlindness(ctx, viewer, v.w, v.h);
   drawJammedNotice(ctx, viewer, v.w);
-  drawHud(ctx, game, viewer, v, hint, training);
+  if (hud) drawHud(ctx, game, viewer, v, hint, training);
   if (training?.instructor && viewer.alive) drawLessonPanel(ctx, training.instructor, viewer, v);
   ctx.restore();
 }

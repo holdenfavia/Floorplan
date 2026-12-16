@@ -1,8 +1,9 @@
 import type { Game, Player } from './game';
+import { KILLCAM } from './killcam';
 
-/** After you die you keep watching your own body this long (to see what got you),
- *  then the camera moves to a living teammate (or turns into a ghost). Clicking skips the wait. */
-export const DEATH_LINGER = 1.5;
+/** After you die the screen goes black this long, then the camera moves to a living teammate (or
+ *  turns into a ghost). Clicking skips the wait. Same as the killcam's blackout. */
+export const DEATH_LINGER = KILLCAM.delay;
 
 /** "Watching" value for the ghost: a free camera that floats through walls. */
 export const GHOST = -2;
