@@ -24,7 +24,7 @@ export const HOLE = {
 export type Hole = Rect & { outer?: boolean; glass?: boolean };
 
 /** Windows that can be punched out: house and office glass, not grilles or the training cage. */
-export const punchable = (b: Block) => b.kind === 'window' && b.name !== 'grille' && b.name !== 'cage';
+export const punchable = (b: Block) => b.kind === 'window' && b.name !== 'grille' && b.name !== 'cage' && b.name !== 'bars' && b.name !== 'chain fence';
 
 const overlaps = (p: Rect, q: Rect) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
 
