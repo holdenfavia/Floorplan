@@ -20,6 +20,16 @@ const CORRECTION_RATE = 15;
  * Your shots are guessed too, hits included: blood splash and a hit marker show right away, and
  * the server (which checks the shot against where enemies were on your screen) confirms or overrules.
  */
+/** Health and going down for another player, taken from the newest update (`l`) rather than the one
+ *  they're drawn from (`p`, a little in the past for smooth movement). The newest update is the one that
+ *  confirms your shots, so predicted damage lines up with it. A respawn waits for the position to catch up. */
+export function latestLife(p: Player, l: Player | undefined): Partial<Player> {
+  if (!l) return {};
+  if (l.alive === p.alive) return { health: l.health, hitFlash: l.hitFlash };
+  if (p.alive && !l.alive) return { health: 0, alive: false, diedAt: l.diedAt, fallAngle: l.fallAngle, hitFlash: l.hitFlash };
+  return {};
+}
+
 export class Predictor {
   /** Your player as we predict them right now (null until the first update). */
   me: Player | null = null;
@@ -74,7 +84,9 @@ export class Predictor {
     if (this.pending.length > 120) this.pending.shift(); // server not answering: don't pile up forever
     if (this.me) {
       game.predict(this.me, inp, tick, true);
+      const hitNow = new Set<number>();
       for (const t of game.predictedShots) {
+        if (t.victim !== undefined && t.damage) hitNow.add(t.shot);
         // Same shot number seen again (we guessed a shot the server never fired): replace it.
         const old = this.shots.findIndex((o) => o.shot === t.shot && o.pellet === t.pellet);
         if (old >= 0) this.shots.splice(old, 1);
@@ -82,12 +94,15 @@ export class Predictor {
         this.maxShot = Math.max(this.maxShot, t.shot);
       }
       game.predictedShots.length = 0;
+      this.feedback.hits += hitNow.size; // one tick per trigger pull, not per shotgun pellet
     }
     return inp;
   }
 
   /** Enemies we guess you just took down: when it happened and which way they fall. Kept until they're
    *  alive again, so the fall isn't restarted when the server's (slightly later) copy arrives. */
+  /** Hits and kills guessed since the client last asked (for the confirmation sounds). */
+  readonly feedback = { hits: 0, kills: 0 };
   private downed = new Map<number, { at: number; fall: number; until: number; confirmed: boolean }>();
 
   /** Damage prediction: takes your unconfirmed hits off the players you hit, so health drops and
@@ -111,6 +126,7 @@ export class Predictor {
           for (const t of this.shots) if (t.local && t.victim === p.id && t.time >= last.time) last = t;
           last.kill = true;
           this.downed.set(p.id, { at: last.time, fall: Math.atan2(p.y - shooter.y, p.x - shooter.x), until: now + 0.6, confirmed: false });
+          this.feedback.kills++;
         }
       }
       const d = this.downed.get(p.id);
