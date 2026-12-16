@@ -17,7 +17,7 @@ const GROUP: Record<SoundKind, Group> = {
   shot: 'gun', dry: 'gear',
   frag: 'blast', flash: 'blast', breach: 'blast', bomb: 'blast',
   step: 'step',
-  dooropen: 'door', doorclose: 'door', doorshut: 'door', barricade: 'door',
+  dooropen: 'door', doorclose: 'door', doorshut: 'door', kick: 'door', barricade: 'door',
   reload: 'gear', magin: 'gear', shell: 'gear', pump: 'gear', swap: 'gear', plant: 'gear', throw: 'gear',
   bounce: 'gear', gadget: 'gear', smoke: 'gear', knife: 'gear',
   impact: 'break', splinter: 'break', glass: 'break', hit: 'break', death: 'break',

@@ -12,7 +12,6 @@ export const PLAYER = {
   visionRange: 950,
   steadyVisionRange: 1250,
   peripheralRadius: 60, // you always sense this close around you, even behind
-  doorReach: 70,
 };
 
 /** Doors: tap E to open one (it swings away from you) or close it. */
@@ -20,6 +19,23 @@ export const DOOR = {
   swingDegPerSec: 300, // a full swing takes about a third of a second
   maxSwingDeg: 90,
   thickness: 6, // the door slab, for blocking
+  reach: 60, // E reaches a door this far from the edge of your body (to the nearest bit of the door, open or shut)
+  facingBias: 30, // with two doors in reach, one straight ahead counts as this much closer than one behind you
+  facingDeg: 70, // facing a door this squarely (or standing in it), E uses the door before a bomb site or hostage
+  // Kick: hold E while walking into a door and it comes off its hinges (barricaded ones too). Loud.
+  kickHold: 0.25, // seconds E must be held before walking into a door kicks it (a quick tap just opens it)
+  kickDamage: 25, // to whoever is right behind it
+  kickStun: 1.0, // seconds they're dazed (can't see past arm's reach)
+  kickBusy: 0.4, // seconds your hands are busy after kicking: no shooting
+};
+
+/** Shotguns blow doors off their hinges: a shell into a door from close enough tears it off and throws
+ *  it into the room. Only guns with Weapon.woodFactor (shotguns) can do it. */
+export const DOOR_BLOW = {
+  range: 200, // how close the shooter must be to the door (players are 28 wide: about 7 body widths)
+  minDamage: 50, // pellet damage from one shell that must land on the door (a full pump shell is 108)
+  room: 160, // how far past the doorway to look for floor for the door to fall flat on
+  flightTime: 0.5, // seconds the door takes to tip over and slap down (drawn by browsers)
 };
 
 /** Melee (V): a quick rifle-butt or pistol-whip strike at whoever is right in front of you. */

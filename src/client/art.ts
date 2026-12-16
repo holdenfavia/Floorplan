@@ -2,6 +2,7 @@ import { drawGunTop } from './gunart';
 import { inPaintArea, rectInPaintArea, setPaintArea } from './paintarea';
 import { drawEnvGround, drawFloorStyle, drawPalm, drawPropArt, floorStyle } from './propart';
 import { key } from './keybinds';
+import { DOOR_BLOW } from '../sim/tuning';
 import type { Door, Player, Tracer } from '../sim/game';
 import type { Attach } from '../sim/attachments';
 import type { Rect } from '../sim/types';
@@ -168,6 +169,16 @@ function bakeMap(map: MapDef, holes: Hole[], debris: Debris): Tile[] {
     }
   }
   return tiles;
+}
+
+/** A small picture of a whole map for the lobby's map cards: scaled to fill out, centred, cropped to the canvas. */
+export function drawMapPreview(out: HTMLCanvasElement, map: MapDef): void {
+  const scale = Math.max(out.width / map.width, out.height / map.height);
+  const [canvas] = makeCanvas(map.width * scale, map.height * scale);
+  paintTile({ x: 0, y: 0, w: map.width, h: map.height, scale, canvas }, map, [], []);
+  const ctx = out.getContext('2d')!;
+  ctx.clearRect(0, 0, out.width, out.height);
+  ctx.drawImage(canvas, (out.width - canvas.width) / 2, (out.height - canvas.height) / 2);
 }
 
 function paintTile(t: Tile, map: MapDef, holes: Hole[], debris: Debris): void {
@@ -1409,9 +1420,74 @@ function drawCounter(ctx: Ctx, b: Block, seed: number) {
 
 // ---------------------------------------------------------------- doors
 
+/** A door a shotgun blew off its hinges. It tips over away from the shooter (seen from above: the thin top
+ *  edge grows into the door's face as it falls) and lands flat just past the doorway, the same way a
+ *  kicked-in door looks, but thrown farther and spun, with the shot pattern punched through it by the handle. Just art: you walk over it. */
+export function drawFlungDoor(ctx: Ctx, d: Door, plywood: boolean, now: number): void {
+  const f = d.flung!;
+  const vertical = d.h >= d.w;
+  const len = vertical ? d.h : d.w, thick = vertical ? d.w : d.h;
+  const r = rng(Math.round(d.x * 13 + d.y * 29));
+  const w = len - 6, depth = 30; // same size as a kicked-in door lying on the floor
+  const t = Math.max(0, Math.min(1, (now - f.at) / DOOR_BLOW.flightTime));
+  const fall = t * t; // speeds up as it topples, like anything falling
+  const tip = fall * Math.PI / 2;
+  const face = depth * Math.sin(tip), edge = 6 * Math.cos(tip);
+  // Unlike a kick (which drops it straight down past the doorway), the blast throws it: out the way the
+  // shot leaned, sliding farther into the room and spinning round as it comes down.
+  const base = thick / 2 + 2;
+  const slide = Math.max(0, Math.min(24, f.room - base - depth - 10)) * (1 - (1 - t) * (1 - t));
+  const twist = (0.25 + r() * 0.25) * (r() < 0.5 ? 1 : -1) * (1 - (1 - t) * (1 - t));
+  // Lands with a small bounce.
+  const bounce = t >= 1 ? Math.max(0, Math.sin(Math.min(1, (now - f.at - DOOR_BLOW.flightTime) / 0.18) * Math.PI)) * 2.5 : 0;
+
+  ctx.save();
+  ctx.translate(d.x + d.w / 2, d.y + d.h / 2);
+  ctx.rotate(f.a);
+  ctx.translate(base + slide, 0);
+  ctx.translate(depth / 2, 0); ctx.rotate(twist); ctx.translate(-depth / 2, 0); // spin about its middle
+  // Shadow: long while the door is up, tucked underneath once it's down.
+  const lift = (1 - fall) * 10 + bounce;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(3 + lift * 0.6, -w / 2 + 2 + lift * 0.4, face + edge + lift * 0.6, w);
+  // The face of the door (the side that faced the shooter, now looking up).
+  if (face > 0.5) {
+    ctx.fillStyle = plywood ? '#b88f58' : '#7c5431';
+    ctx.fillRect(0, -w / 2, face, w);
+    ctx.fillStyle = `rgba(0,0,0,${0.35 * (1 - fall)})`; // darker while it's still tipping
+    ctx.fillRect(0, -w / 2, face, w);
+    if (face > 12) {
+      const k = face / depth;
+      // Two raised panels and the handle, like a kicked-in door.
+      ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(5 * k, -w / 2 + 5, face - 10 * k, w / 2 - 8);
+      ctx.strokeRect(5 * k, 3, face - 10 * k, w / 2 - 8);
+      ctx.fillStyle = 'rgba(255,230,190,0.15)';
+      ctx.fillRect(0, -w / 2, 1.2, w);
+      // The shot that did it: pellet holes torn through by the handle.
+      const hy = w / 2 - 9, hx = face / 2;
+      ctx.fillStyle = 'rgba(30,20,12,0.5)';
+      ctx.beginPath(); ctx.ellipse(hx, hy - 2, 6 * k + 1, 7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#140d08';
+      for (let i = 0; i < 8; i++) {
+        ctx.beginPath(); ctx.arc(hx + (r() - 0.5) * 14 * k, hy - 2 + (r() - 0.5) * 12, 1.2, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = '#c9c3b5';
+      ctx.beginPath(); ctx.arc(hx + 3, hy + 1, 2.4, 0, Math.PI * 2); ctx.fill(); // handle, hanging loose
+    }
+  }
+  // The top edge of the door, still showing while it's up.
+  if (edge > 0.3) {
+    ctx.fillStyle = plywood ? '#8d6a3d' : '#5a3b21';
+    ctx.fillRect(face, -w / 2, edge, w);
+  }
+  ctx.restore();
+}
+
 /** Closed: a wooden door filling the gap. Open: the door swung on its hinge by d.angle (as far as
  *  someone held E), with a faint arc showing how far it swung, like on an architect's floor plan. */
-export function drawDoorArt(ctx: Ctx, d: Door, plywood = false): void {
+export function drawDoorArt(ctx: Ctx, d: Door, plywood = false, now = 0): void {
   const vertical = d.h >= d.w;
   const len = vertical ? d.h : d.w;
   const thick = vertical ? d.w : d.h;
@@ -1427,6 +1503,58 @@ export function drawDoorArt(ctx: Ctx, d: Door, plywood = false): void {
   ctx.fillRect(0, -thick / 2, len, 1.5);
   ctx.fillRect(0, thick / 2 - 1.5, len, 1.5);
 
+  if (d.broken && d.flung) {
+    // Shotgunned off its hinges: torn splinters in the doorway, the door itself lying in the room.
+    const r = rng(Math.round(d.x * 31 + d.y * 17));
+    ctx.fillStyle = '#6a4629';
+    for (let i = 0; i < 6; i++) {
+      ctx.save();
+      ctx.translate(r() * len, (r() - 0.5) * thick * 2.5);
+      ctx.rotate(r() * Math.PI);
+      ctx.fillRect(-3 - r() * 3, -1, 6 + r() * 4, 2);
+      ctx.restore();
+    }
+    // Hinge plates still screwed to the frame.
+    ctx.fillStyle = '#9a958a';
+    ctx.fillRect(1, -thick / 2 - 1, 5, 2.5);
+    ctx.restore();
+    drawFlungDoor(ctx, d, plywood, now);
+    return;
+  }
+  if (d.broken && d.angle !== 0) {
+    // Kicked in: the door lies flat on the floor on the far side (angle's sign), skewed a little,
+    // with the frame splintered where the hinges and lock tore out.
+    const s = Math.sign(d.angle);
+    const r = rng(Math.round(d.x * 13 + d.y * 29));
+    ctx.save();
+    ctx.translate(len / 2, s * (thick / 2 + 17));
+    ctx.rotate(s * (0.06 + r() * 0.1));
+    const w = len - 6, h = 30;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(-w / 2 + 2, -h / 2 + 3, w, h);
+    ctx.fillStyle = plywood ? '#b88f58' : '#7c5431';
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-w / 2 + 5, -h / 2 + 5, w / 2 - 8, h - 10); // raised panels
+    ctx.strokeRect(3, -h / 2 + 5, w / 2 - 8, h - 10);
+    ctx.fillStyle = 'rgba(255,230,190,0.15)';
+    ctx.fillRect(-w / 2, -h / 2, w, 1.2);
+    ctx.fillStyle = '#c9c3b5';
+    ctx.beginPath(); ctx.arc(w / 2 - 9, 0, 2.4, 0, Math.PI * 2); ctx.fill(); // handle
+    ctx.restore();
+    ctx.fillStyle = '#6a4629';
+    for (let i = 0; i < 6; i++) {
+      ctx.save();
+      const end = i % 2 ? len - 2 - r() * 8 : 2 + r() * 8;
+      ctx.translate(end, s * r() * thick * 1.5);
+      ctx.rotate(r() * Math.PI);
+      ctx.fillRect(-3 - r() * 3, -1, 6 + r() * 4, 2);
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
   if (d.broken) {
     // Blown off its hinges: a scorch mark and splinters where the door was.
     ctx.fillStyle = 'rgba(15,12,10,0.55)';
