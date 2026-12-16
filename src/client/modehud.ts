@@ -5,7 +5,8 @@ import { TIERS } from '../sim/missionplan';
 import { drawMissionFloor, drawMissionPanel, missionGoal } from './missionhud';
 import type { KillEvent } from '../sim/protocol';
 import { WEAPONS } from '../sim/weapons';
-import { GEAR, type GearId } from '../sim/gear';
+import { GEAR, SALINE, type GearId } from '../sim/gear';
+import { PLAYER } from '../sim/tuning';
 
 /** Drawing for game modes: bomb sites, the bomb, the hostage, the way out, the objective panel at
  *  the top of the screen, and the kill feed. */
@@ -206,12 +207,36 @@ export function drawModeHud(ctx: Ctx, game: Game, me: Player, vw: number, vh: nu
     ctx.beginPath(); ctx.roundRect(bx - 10, by - 26, bw + 20, 44, 8); ctx.fill();
     ctx.fillStyle = '#fff';
     ctx.font = `700 13px ${FONT}`;
-    const doing = { plant: 'PLANTING', defuse: 'DEFUSING', download: 'DOWNLOADING', charge: 'SETTING CHARGE' }[me.action];
-    ctx.fillText(`${doing}... keep holding ${key('interact')}`, vw / 2, by - 10);
+    const patient = game.players.find((q) => q.id === me.actionTarget);
+    const doing = {
+      plant: 'PLANTING', defuse: 'DEFUSING', download: 'DOWNLOADING', charge: 'SETTING CHARGE',
+      heal: !patient || patient.id === me.id ? 'INJECTING MORPHINE' : `INJECTING ${patient.name.toUpperCase()}`,
+      revive: `REVIVING ${patient?.name.toUpperCase() ?? ''}`.trim(),
+    }[me.action];
+    const medic = me.action === 'heal' || me.action === 'revive';
+    ctx.fillText(medic ? `${doing}... hold still` : `${doing}... keep holding ${key('interact')}`, vw / 2, by - 10);
     ctx.fillStyle = 'rgba(255,255,255,0.15)';
     ctx.fillRect(bx, by + 2, bw, 6);
     ctx.fillStyle = me.action === 'plant' || me.action === 'charge' ? '#ff5a4f' : me.action === 'download' ? '#6fb6ff' : '#5ad17a';
     ctx.fillRect(bx, by + 2, bw * f, 6);
+  }
+  // Standing over a downed teammate with a saline bag: say which key brings them back.
+  const bag = me.gear.indexOf('saline');
+  if (me.alive && !me.action && bag > 0 && (me.gearLeft[bag] ?? 0) > 0 && !m.ffa) {
+    const down = game.players.find((q) => !q.alive && q.team === me.team && q.id !== me.id
+      && Math.hypot(q.x - me.x, q.y - me.y) - PLAYER.radius * 2 <= SALINE.reach);
+    if (down) {
+      ctx.font = `600 15px ${FONT}`;
+      ctx.fillStyle = '#7ee08f';
+      ctx.fillText(`Press ${key(bag === 1 ? 'gadget' : 'gadget2')} to revive ${down.name} with saline`, vw / 2, vh * 0.62);
+    }
+  }
+  // A teammate is treating you: morphine while you're up, saline while you're down.
+  const medic = game.players.find((q) => q.alive && q.id !== me.id && q.team === me.team && q.actionTarget === me.id && (q.action === 'heal' || q.action === 'revive'));
+  if (medic) {
+    ctx.font = `600 15px ${FONT}`;
+    ctx.fillStyle = '#7ee08f';
+    ctx.fillText(medic.action === 'revive' ? `${medic.name} is reviving you...` : `${medic.name} is giving you morphine...`, vw / 2, vh * (me.alive ? 0.62 : 0.67));
   }
   // Down: when you're back, or that you're out for the round.
   if (!me.alive) {
