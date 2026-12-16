@@ -63,3 +63,47 @@ ok(cleanRoleGadgets(['claymore', 'doorcam', 'barricade', 'alarm'])[0] !== 'claym
   run(g, 0.05, new Map([[b.id, fire]]));
   ok(!g.thrown.includes(c), 'enemies can shoot it to pieces');
 }
+// Trip wire: next to a doorway it's rigged across the gap; an enemy stepping through sets it off.
+import { generateHouse } from '../src/sim/housegen';
+{
+  const map = generateHouse(12345);
+  const g = new Game(map, 'elimination');
+  const a = g.addPlayer('A', 2, 0, ['carbine', 'pistol'], ['frag', 'claymore', 'alarm'])!;
+  const b = g.addPlayer('B', 2, 1, ['carbine', 'pistol'], ['flash', 'decoy', 'alarm'])!;
+  // A doorway with open floor on both sides.
+  const di = g.doors.findIndex((d) => {
+    const v = d.h >= d.w, cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+    const pts = [-1, 1].map((s) => (v ? { x: cx + s * 50, y: cy } : { x: cx, y: cy + s * 50 }));
+    return pts.every((q) => !g.map.blocks.some((k) => q.x > k.x - 20 && q.x < k.x + k.w + 20 && q.y > k.y - 20 && q.y < k.y + k.h + 20));
+  });
+  ok(di >= 0, 'found a doorway to rig');
+  const d = g.doors[di];
+  d.broken = true; d.open = true; d.angle = d.target = 0; // blown off: a clear gap
+  const v = d.h >= d.w, cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+  const at = (s: number) => (v ? { x: cx + s, y: cy } : { x: cx, y: cy + s });
+  const mine = at(-34), far = at(120);
+  place(a, mine.x, mine.y, v ? 0 : Math.PI / 2);
+  place(b, 2000, 2000, 0);
+  run(g, 0.02, plant(a));
+  const c = g.thrown.find((t) => t.kind === 'claymore')!;
+  ok(!!c && !!c.wire, 'rigged with a trip wire across the doorway');
+  const wx = c.wire!;
+  ok(v ? (wx[0] < cx && Math.abs(wx[1] - d.y) < 2 && Math.abs(wx[3] - (d.y + d.h)) < 2) : (wx[1] < cy && Math.abs(wx[0] - d.x) < 2),
+    'wire spans the gap on the planter\'s side');
+  ok(v ? c.x < d.x : c.y < d.y, 'claymore sits on the planter\'s side');
+  place(a, mine.x + (v ? -120 : 0), mine.y + (v ? 0 : -120), 0); // A backs off
+  place(b, far.x, far.y, v ? Math.PI : -Math.PI / 2);
+  run(g, 2);
+  ok(c.active && b.alive, 'armed; enemy on the far side has not tripped it');
+  const into = at(-2);
+  place(b, into.x, into.y, v ? Math.PI : -Math.PI / 2);
+  run(g, 0.5);
+  ok(!b.alive && b.killedWith === 'claymore', 'enemy stepping through the doorway trips the wire and dies');
+}
+// Away from any doorway it is still set down normally (no wire).
+{
+  const { g, a } = setup();
+  place(a, 150, 150, 0);
+  run(g, 0.02, plant(a));
+  ok(!g.thrown[0].wire, 'out in the open: no trip wire');
+}

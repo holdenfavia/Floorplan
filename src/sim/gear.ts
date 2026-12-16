@@ -30,7 +30,7 @@ export const GEAR_LIST: GearInfo[] = [
   { id: 'decoy', name: 'Decoy', slot: 'gadget', count: 2, role: 'attack', blurb: 'Throw it down. It fakes bursts of gunfire for 8s so enemies look the wrong way.' },
   { id: 'doorcam', name: 'Door camera', slot: 'gadget', count: 4, role: 'attack', blurb: 'Slide it under a door (stand next to one). For 8s, look at it to see a narrow, fixed slice straight through to the other side.' },
   { id: 'barricade', name: 'Barricade', slot: 'gadget', count: 4, role: 'defend', blurb: 'Board up a door (stand next to one). Nobody can open it; only a breaching charge gets through.' },
-  { id: 'claymore', name: 'Claymore', slot: 'gadget', count: 2, role: 'defend', blurb: 'Set it down at your feet, facing where you aim. After 1.5s it arms. An enemy who walks into the front of it sets it off: a cone of steel balls out the front, deadly up close. Safe-ish behind it. Enemies can shoot it.' },
+  { id: 'claymore', name: 'Claymore', slot: 'gadget', count: 2, role: 'defend', blurb: 'Set it down at your feet, facing where you aim, or stand by a doorway or breached hole to rig it with a trip wire across the gap. After 1.5s it arms. An enemy who walks into the front of it (or the wire) sets it off: a cone of steel balls out the front, deadly up close. Safe-ish behind it. Enemies can shoot it.' },
   { id: 'alarm', name: 'Trip alarm', slot: 'gadget', count: 4, role: 'defend', blurb: 'Throw it down. When an enemy walks past it, it marks them for your team for 3s. Enemies can shoot it.' },
 ];
 
@@ -106,6 +106,9 @@ export const CLAYMORE = {
   plantTime: 0.8, armTime: 1.5, setDown: 18, hitRadius: 7,
   triggerRange: 130, triggerHalfDeg: 40, delay: 0.2,
   radius: 230, killRadius: 110, halfDeg: 50, maxDamage: 150, backRadius: 45,
+  // Trip wire: within wireReach of a doorway or breached hole, it's rigged across the gap instead (wirePlantTime).
+  // The claymore goes wireBeside past the end of the gap and wireBack from the wall, aimed at the gap.
+  wireReach: 40, wirePlantTime: 1.2, wireBeside: 12, wireBack: 26,
 };
 export const ALARM = { armTime: 1, radius: 75, alertTime: 3, scanEvery: 0.3, duration: 90, hitRadius: 7 };
 

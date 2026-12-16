@@ -33,7 +33,19 @@ export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
       ctx.strokeStyle = `rgba(120,255,170,${0.35 * (1 - sweep)})`;
       ctx.beginPath(); ctx.arc(t.x, t.y, SENSOR.radius * sweep, 0, Math.PI * 2); ctx.stroke();
     }
-    if (t.kind === 'claymore' && t.team === viewer.team) {
+    if (t.kind === 'claymore' && t.wire) {
+      // Trip wire across a doorway or hole: plain to your team, a faint glint to an enemy who has spotted the claymore.
+      const [x1, y1, x2, y2] = t.wire;
+      const mine = t.team === viewer.team;
+      ctx.strokeStyle = mine ? (t.active ? 'rgba(255,70,50,0.75)' : 'rgba(255,200,120,0.4)') : 'rgba(225,225,215,0.3)';
+      ctx.lineWidth = mine ? 1.2 : 0.7;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      // The wire runs back to the claymore along the floor.
+      const near = Math.hypot(x1 - t.x, y1 - t.y) < Math.hypot(x2 - t.x, y2 - t.y) ? [x1, y1] : [x2, y2];
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.lineTo(near[0], near[1]); ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (t.kind === 'claymore' && t.team === viewer.team) {
       // Your team's claymore: the wedge that sets it off, faint while arming, then two thin red sight lines.
       const half = CLAYMORE.triggerHalfDeg * Math.PI / 180;
       ctx.fillStyle = t.active ? 'rgba(255,70,50,0.07)' : 'rgba(255,200,120,0.05)';

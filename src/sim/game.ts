@@ -281,7 +281,8 @@ export interface Thrown {
   hole?: Hole; // breaching or shaped charge on a wall: the hole it will blow
   next: number; // sensor: seconds to the next scan. decoy: seconds to the next fake shot
   burst: number; // decoy: fake shots left in this burst
-  dir: number; // decoy: which way the fake gun points
+  dir: number; // decoy: which way the fake gun points. claymore: which way it faces
+  wire?: [number, number, number, number]; // claymore rigged in a doorway or hole: the trip wire across it (x1, y1, x2, y2)
 }
 
 /** An explosion or flash going off, shown for a moment to everyone (they're loud). */
@@ -1863,6 +1864,8 @@ export class Game {
       this.thrown.push({ ...base, x, y, timer: charge.fuse, door: di });
       p.throwLeft = charge.plantTime;
       this.sound('plant', x, y, p.id);
+    } else if (kind === 'claymore' && this.rigDoorway(p, base)) {
+      // Next to a doorway or a breached hole: rigged with a trip wire across it (done in rigDoorway).
     } else if (kind === 'claymore') {
       // Set down just in front of your feet (closer if a wall is in the way), facing where you aim.
       const room = castRay(p.x, p.y, p.aim, CLAYMORE.setDown + 8, this.sightBlockers());
@@ -2015,10 +2018,54 @@ export class Game {
     this.sound('shot', t.x, t.y, -1, 'rifle');
   }
 
+  /** Standing next to a doorway (door shut, open or blown off) or a breached hole: string a trip wire across it
+   *  on your side, and set the claymore against the wall beside it, angled back across the gap. False if none is near. */
+  private rigDoorway(p: Player, base: Omit<Thrown, 'x' | 'y' | 'timer'>): boolean {
+    const gaps: Rect[] = [...this.doors, ...this.breaches];
+    let best: Rect | null = null, bestGap = Infinity;
+    for (const r of gaps) {
+      const gap = distToRect(p.x, p.y, r) - PLAYER.radius;
+      if (gap > CLAYMORE.wireReach || gap >= bestGap) continue;
+      const vertical = r.h >= r.w;
+      const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+      const side = vertical ? Math.sign(p.x - cx || 1) : Math.sign(p.y - cy || 1);
+      const fx = vertical ? cx + side * (r.w / 2 + 4) : cx, fy = vertical ? cy : cy + side * (r.h / 2 + 4);
+      if (!this.clearLine(p.x, p.y, fx, fy, false)) continue; // not through a wall
+      best = r; bestGap = gap;
+    }
+    if (!best) return false;
+    const r = best, vertical = r.h >= r.w;
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    const side = vertical ? Math.sign(p.x - cx || 1) : Math.sign(p.y - cy || 1);
+    const face = (vertical ? r.w : r.h) / 2 + 3; // from the gap's middle line to your side of it
+    const half = (vertical ? r.h : r.w) / 2; // half the gap's width
+    // Wire across the gap, just on your side of it.
+    const wire: [number, number, number, number] = vertical
+      ? [cx + side * face, r.y + 1, cx + side * face, r.y + r.h - 1]
+      : [r.x + 1, cy + side * face, r.x + r.w - 1, cy + side * face];
+    // The claymore sits beside the gap (the end nearer you), back from the wall, aimed at the middle of the gap.
+    const blocks = this.sightBlockers();
+    const free = (x: number, y: number) => !blocks.some((b) => pointInRect(x, y, b, 6));
+    const along = Math.sign((vertical ? p.y - cy : p.x - cx) || 1);
+    let x = 0, y = 0, found = false;
+    for (const end of [along, -along, 0]) {
+      const a = end * (half + CLAYMORE.wireBeside), c = side * (face + CLAYMORE.wireBack);
+      x = vertical ? cx + c : cx + a; y = vertical ? cy + a : cy + c;
+      if (free(x, y) && this.clearLine(x, y, cx + (vertical ? side * face : 0), cy + (vertical ? 0 : side * face), false)) { found = true; break; }
+    }
+    if (!found) return false;
+    const aimX = vertical ? cx + side * face : cx, aimY = vertical ? cy : cy + side * face;
+    this.thrown.push({ ...base, x, y, timer: CLAYMORE.armTime, dir: Math.atan2(aimY - y, aimX - x), wire });
+    p.throwLeft = CLAYMORE.wirePlantTime;
+    this.sound('plant', x, y, p.id);
+    return true;
+  }
+
   /** An enemy has walked into the front of this claymore (walls block it, smoke doesn't). */
   private claymoreTripped(t: Thrown): boolean {
     return this.players.some((o) => {
       if (!o.alive || o.team === t.team || o.bot === 'target') return false;
+      if (t.wire) return segmentDistance(o.x, o.y, ...t.wire) < PLAYER.radius; // walked into the wire
       const d = Math.hypot(o.x - t.x, o.y - t.y);
       if (d > CLAYMORE.triggerRange + PLAYER.radius) return false;
       if (d > PLAYER.radius && Math.abs(angleDiff(t.dir, Math.atan2(o.y - t.y, o.x - t.x))) > deg(CLAYMORE.triggerHalfDeg)) return false;
@@ -2282,3 +2329,10 @@ function nearRects(rects: Rect[], x: number, y: number, r: number): Rect[] {
 
 const overlapsRect = (p: Rect, q: Rect) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
 const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, w: r.w + by * 2, h: r.h + by * 2 });
+
+/** Shortest distance from a point to a line segment. */
+function segmentDistance(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1, dy = y2 - y1, len = dx * dx + dy * dy;
+  const t = len ? clamp(((px - x1) * dx + (py - y1) * dy) / len, 0, 1) : 0;
+  return Math.hypot(px - x1 - t * dx, py - y1 - t * dy);
+}
