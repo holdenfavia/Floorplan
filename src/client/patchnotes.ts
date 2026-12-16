@@ -16,6 +16,13 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
+    id: 11, date: 'Dec 16', title: 'Pings and callouts',
+    notes: [
+      { text: 'Ping (Z): mark a spot, door or enemy for your team without typing.', big: true },
+      { text: 'Quick callouts (hold X): Enemy here, Stack up, Breaching, Clear, Need help and more.', big: true },
+    ],
+  },
+  {
     id: 10, date: 'Dec 16', title: 'Six new maps',
     notes: [
       { text: 'Six new maps: embassy, cargo ship, subway, prison, mansion, cartel safe house.', big: true },

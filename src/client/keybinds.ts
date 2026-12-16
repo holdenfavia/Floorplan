@@ -4,7 +4,7 @@
 
 export type Action =
   | 'up' | 'down' | 'left' | 'right' | 'crouch'
-  | 'light' | 'fire' | 'steady' | 'reload' | 'swap' | 'melee' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'scoreboard' | 'fullscreen' | 'chat' | 'teamchat';
+  | 'light' | 'fire' | 'steady' | 'reload' | 'swap' | 'melee' | 'interact' | 'grenade' | 'gadget' | 'gadget2' | 'scoreboard' | 'fullscreen' | 'chat' | 'teamchat' | 'ping' | 'callout';
 
 export interface ActionInfo { id: Action; name: string; group: 'Move' | 'Shoot' | 'Use' }
 
@@ -28,13 +28,15 @@ export const ACTIONS: ActionInfo[] = [
   { id: 'fullscreen', name: 'Fullscreen on / off', group: 'Use' },
   { id: 'chat', name: 'Chat to everyone', group: 'Use' },
   { id: 'teamchat', name: 'Chat to your team', group: 'Use' },
+  { id: 'ping', name: 'Ping (mark a spot, door or enemy for your team)', group: 'Use' },
+  { id: 'callout', name: 'Quick callouts (hold, point, let go)', group: 'Use' },
 ];
 
 export const DEFAULT_BINDS: Record<Action, string> = {
   up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', crouch: 'KeyC',
   fire: 'Space', steady: 'Mouse2', reload: 'KeyR', swap: 'KeyQ', melee: 'KeyV',
   interact: 'KeyE', light: 'KeyL', grenade: 'KeyG', gadget: 'KeyF', gadget2: 'KeyT', scoreboard: 'Tab',
-  fullscreen: 'Equal', chat: 'Period', teamchat: 'Comma',
+  fullscreen: 'Equal', chat: 'Period', teamchat: 'Comma', ping: 'KeyZ', callout: 'KeyX',
 };
 
 /** Keys you can't bind: Escape always opens the menu, and so does ` / ~ (iPad keyboards often have no Esc). */
@@ -118,5 +120,5 @@ export function controlsHint(): string {
   const move = [binds.up, binds.left, binds.down, binds.right].map((c) => keyLabel(c));
   const moveText = move.join('') === 'WASD' ? 'WASD' : move.join(' ');
   return `${moveText} move · ${key('crouch')} crouch · Mouse aim · ${key('fire')}${binds.fire !== 'Mouse0' && clickFires() ? ' / click' : ''} fire · ${key('steady')} steady aim · ${key('reload')} reload · ` +
-    `${key('swap')} swap gun · ${key('melee')} melee · ${key('interact')} door · hold ${key('interact')} objective · ${key('grenade')} grenade · ${key('gadget')} / ${key('gadget2')} gadgets · ${key('light')} flashlight · ${key('scoreboard')} scores · ${key('chat')} chat (${key('teamchat')} team) · ${key('fullscreen')} fullscreen`;
+    `${key('swap')} swap gun · ${key('melee')} melee · ${key('interact')} door · hold ${key('interact')} objective · ${key('grenade')} grenade · ${key('gadget')} / ${key('gadget2')} gadgets · ${key('light')} flashlight · ${key('scoreboard')} scores · ${key('ping')} ping · hold ${key('callout')} callouts · ${key('chat')} chat (${key('teamchat')} team) · ${key('fullscreen')} fullscreen`;
 }

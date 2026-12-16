@@ -9,6 +9,8 @@ import type { TouchControls, TouchButton } from './touch';
 export class RawInput {
   readonly keys = new Set<string>(); // KeyboardEvent.code values, e.g. "KeyW", "ArrowUp"
   readonly mouseButtons = new Set<number>();
+  /** Keys and mouse buttons pressed since main.ts last cleared this, so a tap shorter than a frame still counts. */
+  readonly tapped = new Set<string>();
   mouseX = 0;
   mouseY = 0;
 
@@ -16,6 +18,7 @@ export class RawInput {
     window.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return; // typing your name
       this.keys.add(e.code);
+      if (!e.repeat) this.tapped.add(e.code);
       if (e.target === canvas && (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Tab')) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -25,7 +28,7 @@ export class RawInput {
       this.mouseX = e.clientX - r.left;
       this.mouseY = e.clientY - r.top;
     });
-    canvas.addEventListener('mousedown', (e) => { this.mouseButtons.add(e.button); canvas.focus(); if (e.button > 2) e.preventDefault(); });
+    canvas.addEventListener('mousedown', (e) => { this.mouseButtons.add(e.button); this.tapped.add(`Mouse${e.button}`); canvas.focus(); if (e.button > 2) e.preventDefault(); });
     canvas.addEventListener('mouseup', (e) => { if (e.button > 2) e.preventDefault(); }); // side buttons: don't go Back a page
     window.addEventListener('mouseup', (e) => this.mouseButtons.delete(e.button));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right click = steady aim (double barrel: fire both)
@@ -65,6 +68,8 @@ export abstract class PlayerController {
   }
 
   lastAimDistance = 200;
+  /** Set by main.ts while the callout wheel is open: your aim stays put while you pick a callout. */
+  aimFrozen = false;
 
   /** Crouching: C toggles it (and so do a left stick click and the touch CROUCH button). */
   crouched = false;
@@ -178,6 +183,7 @@ export class LocalController extends PlayerController {
   private lastMouse = { x: 0, y: 0 };
 
   protected updateAim(): number {
+    if (this.aimFrozen) return this.lastAimDistance;
     // Touch: the aim stick points where you aim, instantly. Push it further to look further.
     // Letting go keeps your aim where it was.
     if (this.touch?.active) {
