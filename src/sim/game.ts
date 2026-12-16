@@ -9,7 +9,7 @@ import { COVER, CUSHION, cushionAcceleration, DOOR, DOOR_BLOW, MELEE, PLAYER, RO
 import { emptyInput, type InputState, type Rect, type Slab } from './types';
 import { damageAt, DEFAULT_LOADOUT, WEAPONS, type Loadout, type Weapon, type WeaponId } from './weapons';
 import {
-  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, SHAPED, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, PUNCH, SENSOR, SMOKE, THROW,
+  ALARM, BARRICADE, BLIND_THRESHOLD, BREACH, DECOY, EMP, GAS, SHAPED, STICKY, STINGER, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, DOORCAM, FLASH, FRAG, GEAR, MOLOTOV, PUNCH, SENSOR, SMOKE, THROW,
   type Gear, type GearId, type RoleGadgets,
 } from './gear';
 import {
@@ -63,6 +63,8 @@ export interface Player {
   gearLeft: number[]; // how many of each you still have this round
   throwLeft: number; // seconds until you can shoot again after throwing or planting
   blind: number; // seconds of flashbang blindness left
+  daze: number; // seconds left of a stinger hit: slowed, shaky aim, blurred vision
+  jammed: number; // seconds left of an EMP: your flashlight won't come on
   nextRoles: RoleGadgets; // attack/defend modes: [2 gadgets when attacking, 2 when defending]
   // Game modes
   kills: number;
@@ -288,11 +290,12 @@ export interface Thrown {
   next: number; // sensor: seconds to the next scan. decoy: seconds to the next fake shot
   burst: number; // decoy: fake shots left in this burst
   dir: number; // decoy: which way the fake gun points
+  jam?: number; // seconds an EMP has left it dead (gadgets do nothing, charge fuses pause)
 }
 
 /** An explosion or flash going off, shown for a moment to everyone (they're loud). */
 /** doorblow: a door blown off its hinges by a shotgun; `a` is the way it flew. */
-export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped' | 'doorblow'; x: number; y: number; time: number; a?: number }
+export interface Blast { kind: 'frag' | 'flash' | 'breach' | 'shaped' | 'doorblow' | 'sticky' | 'stinger' | 'emp'; x: number; y: number; time: number; a?: number }
 
 /** What one viewer last saw of things that change where they may not be looking. */
 export interface SightMemory { epoch: number; doors: number[]; broken: boolean[]; holes: Hole[]; blasts: Set<Blast> }
@@ -846,7 +849,7 @@ export class Game {
 
   /** Smoke clouds that are out right now. */
   smokes(): Circle[] {
-    return this.thrown.filter((t) => t.kind === 'smoke' && t.active && t.radius > 0).map((t) => ({ x: t.x, y: t.y, r: t.radius }));
+    return this.thrown.filter((t) => (t.kind === 'smoke' || t.kind === 'gas') && t.active && t.radius > 0).map((t) => ({ x: t.x, y: t.y, r: t.radius }));
   }
 
   /** How far you can see along a ray: walls, closed doors and smoke all stop it.
@@ -886,7 +889,7 @@ export class Game {
     if (!p.alive || p.blind > BLIND_THRESHOLD) return null;
     let best: Thrown | null = null, bestOff = deg(DOORCAM.lookHalfDeg);
     for (const t of this.thrown) {
-      if (t.kind !== 'doorcam' || !t.active || t.team !== p.team) continue;
+      if (t.kind !== 'doorcam' || !t.active || t.team !== p.team || jammed(t)) continue;
       const d = Math.hypot(t.x - p.x, t.y - p.y);
       if (d > DOORCAM.lookRange) continue;
       const off = d < 1 ? 0 : Math.abs(angleDiff(p.aim, Math.atan2(t.y - p.y, t.x - p.x)));
@@ -1149,13 +1152,15 @@ export class Game {
     this.viewTime = typeof inp.viewTime === 'number' && Number.isFinite(inp.viewTime) ? inp.viewTime : -1;
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     p.blind = Math.max(0, p.blind - dt);
+    p.daze = Math.max(0, p.daze - dt);
+    p.jammed = Math.max(0, p.jammed - dt);
     if (!p.alive) {
       p.vx = p.vy = 0;
       p.crouch = false;
       return;
     }
     p.crouch = !!inp.crouch;
-    p.light = inp.light !== false; // bots leave it out: their lights are always on
+    p.light = inp.light !== false && p.jammed <= 0; // bots leave it out: their lights are always on. An EMP kills it.
     // Right click is steady aim, except on the double barrel where it fires both barrels.
     p.steady = inp.steady && !this.weapon(p).bothBarrels;
     p.aimDistance = inp.aimDistance;
@@ -1184,7 +1189,8 @@ export class Game {
     const ml = Math.hypot(mx, my);
     if (ml > 1) { mx /= ml; my /= ml; }
     const heavy = (this.weapon(p).moveSpeedMultiplier ?? 1) * (p.escorting ? 0.85 : 1); // e.g. the LMG slows you down
-    const speed = PLAYER.moveSpeed * heavy * (p.steady ? PLAYER.steadyMoveMultiplier : 1) * (p.crouch ? PLAYER.crouchMoveMultiplier : 1);
+    const speed = PLAYER.moveSpeed * heavy * (p.steady ? PLAYER.steadyMoveMultiplier : 1) * (p.crouch ? PLAYER.crouchMoveMultiplier : 1)
+      * (p.daze > 0 ? STINGER.moveMultiplier : 1); // stung: legs and eyes stinging
     const tx = mx * speed - p.vx, ty = my * speed - p.vy;
     const tl = Math.hypot(tx, ty), maxDv = (p.bot ? PLAYER.acceleration : cushionAcceleration(p.cushion)) * dt;
     if (tl <= maxDv) { p.vx += tx; p.vy += ty; } else { p.vx += (tx / tl) * maxDv; p.vy += (ty / tl) * maxDv; }
@@ -1246,7 +1252,7 @@ export class Game {
 
     // Settle over time, but never below what your current movement allows.
     const moveFloor = w.moveInstability * clamp(Math.hypot(p.vx, p.vy) / PLAYER.moveSpeed, 0, 1);
-    p.instability = Math.max(p.instability - dt / w.settleTime, moveFloor);
+    p.instability = Math.max(p.instability - dt / w.settleTime, moveFloor, p.daze > 0 ? STINGER.instability * Math.min(1, p.daze) : 0);
     p.instability = Math.min(p.instability + turned * w.turnInstability, 1);
 
     if (inp.swapPressed && p.loadout.length > 1) {
@@ -1908,8 +1914,15 @@ export class Game {
 
   /** slot 0 = grenade, 1 and 2 = gadgets. Throws it toward your crosshair, or plants a breaching charge. */
   private useGear(p: Player, slot: number): void {
-    if (p.gearLeft[slot] <= 0 || p.throwLeft > 0) return;
     const kind = p.gear[slot];
+    if (kind === 'sticky' && p.throwLeft <= 0) {
+      // A sticky charge of yours is out: this press sets it off (the oldest one that's stuck and armed).
+      const mine = this.thrown.filter((t) => t.kind === 'sticky' && t.owner === p.id);
+      const ready = mine.find((t) => t.active && !jammed(t));
+      if (ready) { this.detonate(ready); return; }
+      if (mine.some((t) => !t.active)) return; // still flying: wait for it to stick
+    }
+    if (p.gearLeft[slot] <= 0 || p.throwLeft > 0) return;
     const base = {
       id: this.nextThrownId++, kind, owner: p.id, team: p.team, vx: 0, vy: 0,
       active: false, life: 0, radius: 0, door: -1, next: 0, burst: 3, dir: p.aim,
@@ -1975,6 +1988,7 @@ export class Game {
       const dist = clamp(p.aimDistance, THROW.minRange, THROW.maxRange);
       const speed = Math.sqrt(2 * THROW.friction * dist); // slides to a stop right at the crosshair
       const timer = kind === 'frag' ? FRAG.fuse : kind === 'flash' ? FLASH.fuse : kind === 'smoke' ? SMOKE.fuse : kind === 'molotov' ? MOLOTOV.maxFlight
+        : kind === 'stinger' ? STINGER.fuse : kind === 'gas' ? GAS.fuse : kind === 'sticky' ? STICKY.armTime : kind === 'emp' ? EMP.fuse
         : kind === 'sensor' ? SENSOR.armTime : kind === 'alarm' ? ALARM.armTime : DECOY.armTime;
       this.thrown.push({ ...base, x: p.x, y: p.y, vx: Math.cos(p.aim) * speed, vy: Math.sin(p.aim) * speed, timer });
       p.throwLeft = THROW.busyTime;
@@ -2002,26 +2016,33 @@ export class Game {
         const ny = t.y + t.vy * dt;
         if (solid(t.x, ny)) { t.vy *= -THROW.bounce; t.vx *= 0.8; bounced = true; } else t.y = ny;
         if (bounced && t.kind === 'molotov' && !t.active) { this.ignite(t); continue; } // the bottle smashes on the wall
+        if (bounced && t.kind === 'sticky' && !t.active) { this.stick(t); continue; } // sticks where it hit
         if (bounced && speed > 60) this.sound('bounce', t.x, t.y, t.owner, undefined, Math.min(1, speed / 500));
       }
       const stopped = Math.hypot(t.vx, t.vy) < 1;
+      if (t.jam) t.jam = Math.max(0, t.jam - dt);
       if (!t.active) {
+        if (jammed(t) && (t.kind === 'breach' || t.kind === 'shaped')) continue; // EMP: the fuse is paused
         t.timer -= dt;
         if (t.kind === 'molotov' && (stopped || t.timer <= 0)) { this.ignite(t); continue; } // smashes where it lands
         if (t.timer > 0) continue;
-        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach' || t.kind === 'shaped') { this.detonate(t); continue; }
+        if (t.kind === 'frag' || t.kind === 'flash' || t.kind === 'breach' || t.kind === 'shaped' || t.kind === 'stinger' || t.kind === 'emp') { this.detonate(t); continue; }
         if (!stopped) continue; // smoke, sensor and decoy switch on once they come to rest
         t.vx = t.vy = 0;
         t.active = true;
-        t.life = t.kind === 'smoke' ? SMOKE.duration : t.kind === 'sensor' ? SENSOR.duration : t.kind === 'doorcam' ? DOORCAM.duration
+        t.life = t.kind === 'smoke' ? SMOKE.duration : t.kind === 'gas' ? GAS.duration : t.kind === 'sticky' ? 1e9 : t.kind === 'sensor' ? SENSOR.duration : t.kind === 'doorcam' ? DOORCAM.duration
           : t.kind === 'alarm' ? ALARM.duration : DECOY.duration;
         t.next = 0;
-        this.sound(t.kind === 'smoke' ? 'smoke' : 'gadget', t.x, t.y, t.owner);
+        this.sound(t.kind === 'smoke' || t.kind === 'gas' ? 'smoke' : t.kind === 'sticky' ? 'plant' : 'gadget', t.x, t.y, t.owner);
       }
       t.life -= dt;
       if (t.life <= 0) { this.thrown.splice(this.thrown.indexOf(t), 1); continue; }
       if (t.kind === 'molotov') {
         this.stepFire(t, dt);
+      } else if (t.kind === 'gas') {
+        this.stepGas(t, dt);
+      } else if (jammed(t)) {
+        // EMP: sensor, decoy, alarm and camera are dead until it wears off.
       } else if (t.kind === 'smoke') {
         const age = SMOKE.duration - t.life;
         t.radius = SMOKE.radius * Math.min(1, age / SMOKE.growTime, (t.life + 0.3) / SMOKE.fadeTime);
@@ -2110,6 +2131,48 @@ export class Game {
     }
   }
 
+  /** A sticky charge hitting a wall or door: it stays right there, stuck to whatever it hit. */
+  private stick(t: Thrown): void {
+    t.vx = t.vy = 0;
+    const di = this.doors.findIndex((d) => !d.broken && distToRect(t.x, t.y, d) < 8);
+    if (di >= 0) t.door = di;
+  }
+
+  /** Gas: the cloud grows and fades like smoke, and hurts anyone inside it (walls stop it). */
+  private stepGas(t: Thrown, dt: number): void {
+    const age = GAS.duration - t.life;
+    t.radius = GAS.radius * Math.min(1, age / GAS.growTime, (t.life + 0.3) / GAS.fadeTime);
+    const owner = this.players.find((o) => o.id === t.owner) ?? null;
+    for (const o of this.players) {
+      if (!o.alive || Math.hypot(o.x - t.x, o.y - t.y) > t.radius) continue;
+      if (!this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
+      this.damage(o, GAS.dps * dt, owner, 'gas', t);
+    }
+  }
+
+  /** EMP: every grenade, gadget and charge in range goes dead for a while (through walls), and flashlights go out. */
+  private emp(t: Thrown): void {
+    for (const g of this.thrown) {
+      if (Math.hypot(g.x - t.x, g.y - t.y) <= EMP.radius && g.kind !== 'smoke' && g.kind !== 'gas' && g.kind !== 'molotov') g.jam = EMP.jam;
+    }
+    for (const o of this.players) {
+      if (o.alive && Math.hypot(o.x - t.x, o.y - t.y) <= EMP.radius) { o.jammed = EMP.jam; o.light = false; }
+    }
+  }
+
+  /** Stinger: rubber pellets in every direction. Stings, slows, shakes your aim and blurs your eyes. Walls stop it. */
+  private sting(t: Thrown, owner: Player | null): void {
+    for (const o of this.players) {
+      if (!o.alive) continue;
+      const dist = Math.hypot(o.x - t.x, o.y - t.y);
+      if (dist > STINGER.radius || !this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
+      const f = 1 - dist / STINGER.radius;
+      o.daze = Math.max(o.daze, STINGER.minDaze + (STINGER.daze - STINGER.minDaze) * f);
+      o.instability = 1;
+      this.damage(o, Math.max(1, STINGER.maxDamage * f), owner, 'stinger', t);
+    }
+  }
+
   /** Night: a burning molotov lights up the floor around it (not through walls). */
   private fireLit(x: number, y: number): boolean {
     return this.thrown.some((t) => t.kind === 'molotov' && t.active
@@ -2118,17 +2181,28 @@ export class Game {
 
   private detonate(t: Thrown): void {
     this.thrown.splice(this.thrown.indexOf(t), 1);
+    if (t.kind === 'emp' || t.kind === 'stinger') {
+      this.blasts.push({ kind: t.kind, x: t.x, y: t.y, time: this.time });
+      this.sound(t.kind, t.x, t.y, t.owner);
+      if (t.kind === 'emp') this.emp(t);
+      else this.sting(t, this.players.find((o) => o.id === t.owner) ?? null);
+      return;
+    }
+    if (t.kind === 'sticky' && t.door >= 0) {
+      const d = this.doors[t.door];
+      if (d && !d.broken) { d.open = true; d.broken = true; d.locked = false; d.angle = d.target = 0; }
+    }
     if (t.kind === 'breach' || t.kind === 'shaped') {
       const d = this.doors[t.door];
       if (d) { d.open = true; d.broken = true; d.locked = false; d.angle = d.target = 0; }
       if (t.hole) this.breach(t.hole);
     }
     this.blasts.push({ kind: t.kind as Blast['kind'], x: t.x, y: t.y, time: this.time });
-    this.sound(t.kind === 'shaped' ? 'breach' : t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
+    this.sound(t.kind === 'shaped' ? 'breach' : t.kind === 'sticky' ? 'frag' : t.kind as 'frag' | 'flash' | 'breach', t.x, t.y, t.owner);
     const owner = this.players.find((o) => o.id === t.owner) ?? null;
     if (t.kind !== 'flash') {
       // Wooden cover nearby splinters.
-      const spec = t.kind === 'frag' ? FRAG : { ...BREACH, killRadius: 20 };
+      const spec = t.kind === 'frag' ? FRAG : t.kind === 'sticky' ? STICKY : { ...BREACH, killRadius: 20 };
       for (const b of [...this.map.blocks]) {
         if (b.id === undefined || !(this.woodHp[b.id] > 0)) continue;
         const dist = distToRect(t.x, t.y, b);
@@ -2149,7 +2223,7 @@ export class Game {
         o.blind = Math.max(o.blind, blind);
         continue;
       }
-      const spec = t.kind === 'frag' ? FRAG : { ...(t.kind === 'shaped' ? SHAPED : BREACH), killRadius: 20 };
+      const spec = t.kind === 'frag' ? FRAG : t.kind === 'sticky' ? STICKY : { ...(t.kind === 'shaped' ? SHAPED : BREACH), killRadius: 20 };
       if (dist > spec.radius || !this.clearLine(t.x, t.y, o.x, o.y, false)) continue;
       const f = dist <= spec.killRadius ? 1 : 1 - (dist - spec.killRadius) / (spec.radius - spec.killRadius);
       if (t.kind === 'breach' || t.kind === 'shaped') o.blind = Math.max(o.blind, (t.kind === 'shaped' ? SHAPED : BREACH).stun * f + 0.3);
@@ -2175,7 +2249,7 @@ function newPlayer(id: number, name: string, team: number, loadout: Loadout, gea
     loadout: [...loadout], nextLoadout: [...loadout], attach: {}, nextAttach: {}, weaponIndex: 0,
     ammo: loadout.map((id) => WEAPONS[id].magazineSize), burstLeft: 0, reloadLeft: 0, reloadTotal: 0, equipLeft: 0, cooldown: 0, shots: 0,
     instability: 0, recoil: 0, hitFlash: 0, fallAngle: 0, diedAt: -9, killedBy: -1, killedWith: '',
-    gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0,
+    gear: [...gear], nextGear: [...gear], gearLeft: gear.map((g) => GEAR[g].count), throwLeft: 0, blind: 0, daze: 0, jammed: 0,
     nextRoles: [...DEFAULT_ROLE_GADGETS], kills: 0, deaths: 0, wins: 0, level: 0, lives: CHAMBER.lives, money: MONEY.start, spent: 0, owned: [],
     respawnAt: -1, protectedUntil: 0, action: '', actionLeft: 0, actionTotal: 0, knifeAt: -9, meleeLeft: 0, escorting: false, inGlass: false,
   };
@@ -2215,7 +2289,7 @@ export function snapshotFor(game: Game, viewerId: number, watchingId = -1): Snap
   // Smoke clouds are seen by everyone. Other grenades and gadgets only if they're yours or your
   // team's, you can see them, or they landed close enough to hear.
   const thrown = game.thrown.filter((t) =>
-    !eyes || t.team === team || ((t.kind === 'smoke' || t.kind === 'molotov') && t.active)
+    !eyes || t.team === team || ((t.kind === 'smoke' || t.kind === 'molotov' || t.kind === 'gas') && t.active)
     || eyes.some((e) => Math.hypot(t.x - e.x, t.y - e.y) < THROW.hearRadius || game.canSeePoint(e, t.x, t.y)));
   // Only noises close enough to hear: near you (or near whoever you're watching). Your own are always sent.
   const sounds = game.sounds.filter((e) => game.time - e.time < 0.5 && (!eyes || e.src === viewerId
@@ -2321,7 +2395,7 @@ function slimPlayer(p: Player): Player {
   return {
     ...rest, x: r2(p.x), y: r2(p.y), vx: r2(p.vx), vy: r2(p.vy), aim: r3(p.aim), aimDistance: Math.round(p.aimDistance),
     instability: r3(p.instability), recoil: r3(p.recoil), reloadLeft: r3(p.reloadLeft), equipLeft: r3(p.equipLeft),
-    cooldown: r3(p.cooldown), hitFlash: r3(p.hitFlash), throwLeft: r3(p.throwLeft), blind: r3(p.blind),
+    cooldown: r3(p.cooldown), hitFlash: r3(p.hitFlash), throwLeft: r3(p.throwLeft), blind: r3(p.blind), daze: r3(p.daze), jammed: r3(p.jammed),
     actionLeft: r3(p.actionLeft), meleeLeft: r3(p.meleeLeft),
   } as Player;
 }
@@ -2344,5 +2418,7 @@ function nearRects(rects: Rect[], x: number, y: number, r: number): Rect[] {
   });
 }
 
+/** An EMP has knocked this grenade or gadget out for now. */
+const jammed = (t: Thrown) => (t.jam ?? 0) > 0;
 const overlapsRect = (p: Rect, q: Rect) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
 const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, w: r.w + by * 2, h: r.h + by * 2 });

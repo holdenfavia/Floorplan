@@ -1,6 +1,6 @@
 import type { Blast, Game, Ping, Player } from '../sim/game';
 import { DOOR_BLOW } from '../sim/tuning';
-import { ALARM, BREACH, DOORCAM, SHAPED, FLASH, FRAG, MOLOTOV, SENSOR, SMOKE, type GearId } from '../sim/gear';
+import { ALARM, BREACH, DOORCAM, EMP, GAS, SHAPED, FLASH, FRAG, MOLOTOV, SENSOR, SMOKE, STICKY, STINGER, type GearId } from '../sim/gear';
 import { castRay } from '../sim/geometry';
 
 /** Drawing for grenades and gadgets: the things on the ground, smoke clouds, explosions,
@@ -12,7 +12,7 @@ const TEAM_ACCENT = ['#4d8cff', '#ff8c33'];
 /** Grenades and gadgets lying on (or sliding across) the floor. Drawn under the fog. */
 export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
   for (const t of game.thrown) {
-    if ((t.kind === 'smoke' || t.kind === 'molotov') && t.active) continue; // the cloud / fire is drawn separately
+    if ((t.kind === 'smoke' || t.kind === 'molotov' || t.kind === 'gas') && t.active) continue; // the cloud / fire is drawn separately
     const blink = Math.floor(game.time * (t.active ? 2 : 6)) % 2 === 0;
     ctx.save();
     ctx.translate(t.x, t.y);
@@ -21,8 +21,17 @@ export function drawThrownItems(ctx: Ctx, game: Game, viewer: Player): void {
     drawItemShape(ctx, t.kind, game.time * 6 * Math.min(1, Math.hypot(t.vx, t.vy) / 200));
     // Little status light in the team's colour (red for enemies) so you can tell whose it is.
     const light = t.team === viewer.team ? TEAM_ACCENT[t.team % 2] : '#ff3b30';
-    if (blink && t.kind !== 'smoke' && t.kind !== 'molotov') { ctx.fillStyle = light; ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, Math.PI * 2); ctx.fill(); }
+    const dead = (t.jam ?? 0) > 0;
+    if (blink && !dead && t.kind !== 'smoke' && t.kind !== 'molotov' && t.kind !== 'gas') { ctx.fillStyle = light; ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, Math.PI * 2); ctx.fill(); }
     ctx.restore();
+    if (dead) drawJammed(ctx, t.x, t.y, game.time, t.id);
+    if (t.kind === 'sticky' && t.active && t.owner === viewer.id && !dead) {
+      // Your own sticky charge, ready: a soft pulsing ring so you know it's live and waiting for you.
+      const k = 0.5 + 0.5 * Math.sin(game.time * 5);
+      ctx.strokeStyle = `rgba(255,90,70,${0.35 + 0.4 * k})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(t.x, t.y, 10 + 2 * k, 0, Math.PI * 2); ctx.stroke();
+    }
     if (t.kind === 'sensor' && t.active && t.team === viewer.team) {
       // Show your own team's sensor range as a faint ring.
       ctx.strokeStyle = 'rgba(120,255,170,0.18)';
@@ -76,6 +85,38 @@ function drawItemShape(ctx: Ctx, kind: GearId, spin: number): void {
     ctx.beginPath(); ctx.arc(11, 0, 2.2 + Math.random() * 0.8, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#fff2c0';
     ctx.beginPath(); ctx.arc(10.8, 0, 1, 0, Math.PI * 2); ctx.fill();
+  } else if (kind === 'stinger') {
+    // A black rubber ball studded with pellets.
+    ctx.fillStyle = '#2a2b2d';
+    ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#5b5e62';
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; ctx.beginPath(); ctx.arc(Math.cos(a) * 3.2, Math.sin(a) * 3.2, 1, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = '#9a9a92';
+    ctx.fillRect(-1.5, -7, 3, 2.5);
+  } else if (kind === 'gas') {
+    // A canister with a yellow band.
+    ctx.fillStyle = '#4d5446';
+    ctx.fillRect(-6, -3.5, 12, 7);
+    ctx.fillStyle = '#d8c23a';
+    ctx.fillRect(-1.5, -3.5, 3, 7);
+    ctx.fillStyle = '#9a9a92';
+    ctx.fillRect(5, -2, 2, 4);
+  } else if (kind === 'sticky') {
+    // A lump of putty explosive with a detonator on top.
+    ctx.fillStyle = '#b9ad86';
+    ctx.beginPath(); ctx.ellipse(0, 0, 6, 4.5, 0.3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#26282a';
+    ctx.fillRect(-2.5, -2, 5, 4);
+    ctx.fillStyle = '#e04a3a';
+    ctx.fillRect(-1, -1, 2, 2);
+  } else if (kind === 'emp') {
+    // A short cylinder with blue coils.
+    ctx.fillStyle = '#33373c';
+    ctx.fillRect(-5.5, -4, 11, 8);
+    ctx.fillStyle = '#5aa8ff';
+    ctx.fillRect(-3.5, -4, 1.3, 8);
+    ctx.fillRect(-0.6, -4, 1.3, 8);
+    ctx.fillRect(2.3, -4, 1.3, 8);
   } else if (kind === 'flash' || kind === 'smoke') {
     ctx.fillStyle = kind === 'flash' ? '#5c6166' : '#7a7f6a';
     ctx.fillRect(-6, -3.5, 12, 7);
@@ -190,11 +231,33 @@ export function drawFire(ctx: Ctx, game: Game): void {
   }
 }
 
-/** Smoke clouds: soft, slowly churning puffs. Drawn over the fog, because everyone can see smoke. */
+/** Blue sparks crackling over a grenade or gadget an EMP knocked out. */
+function drawJammed(ctx: Ctx, x: number, y: number, now: number, seed: number): void {
+  const tick = Math.floor(now * 12) + seed * 7;
+  let s = (tick * 2654435761) >>> 0;
+  const r = () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(140,200,255,0.85)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 2; i++) {
+    if (r() < 0.35) continue;
+    let px = x + (r() - 0.5) * 6, py = y + (r() - 0.5) * 6;
+    ctx.beginPath(); ctx.moveTo(px, py);
+    for (let k = 0; k < 3; k++) { px += (r() - 0.5) * 12; py += (r() - 0.5) * 12; ctx.lineTo(px, py); }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Smoke clouds (grey) and gas clouds (sickly yellow-green): soft, slowly churning puffs.
+ *  Drawn over the fog, because everyone can see them. */
 export function drawSmoke(ctx: Ctx, game: Game): void {
   for (const t of game.thrown) {
-    if (t.kind !== 'smoke' || !t.active || t.radius <= 0) continue;
-    const fade = Math.min(1, t.life / SMOKE.fadeTime);
+    if ((t.kind !== 'smoke' && t.kind !== 'gas') || !t.active || t.radius <= 0) continue;
+    const gas = t.kind === 'gas';
+    const fade = Math.min(1, t.life / (gas ? GAS.fadeTime : SMOKE.fadeTime));
+    const [c0, c1, c2] = gas ? ['rgba(196,204,120,0.85)', 'rgba(168,178,92,0.62)', 'rgba(150,160,80,0)']
+      : ['rgba(196,198,200,0.85)', 'rgba(170,173,176,0.6)', 'rgba(150,153,156,0)'];
     ctx.save();
     ctx.globalAlpha = 0.9 * fade;
     for (let i = 0; i < 9; i++) {
@@ -203,9 +266,9 @@ export function drawSmoke(ctx: Ctx, game: Game): void {
       const x = t.x + Math.cos(a) * off, y = t.y + Math.sin(a) * off;
       const r = t.radius * (i === 0 ? 0.85 : 0.62);
       const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, 'rgba(196,198,200,0.85)');
-      g.addColorStop(0.6, 'rgba(170,173,176,0.6)');
-      g.addColorStop(1, 'rgba(150,153,156,0)');
+      g.addColorStop(0, c0);
+      g.addColorStop(0.6, c1);
+      g.addColorStop(1, c2);
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
     }
@@ -281,7 +344,9 @@ export function drawBlasts(ctx: Ctx, blasts: Blast[], now: number): void {
       continue;
     }
     if (b.kind === 'doorblow') { drawDoorBlow(ctx, b, age); continue; }
-    const R = b.kind === 'frag' ? FRAG.radius : b.kind === 'shaped' ? SHAPED.radius : BREACH.radius;
+    if (b.kind === 'stinger') { drawStinger(ctx, b, age); continue; }
+    if (b.kind === 'emp') { drawEmp(ctx, b, age); continue; }
+    const R = b.kind === 'frag' ? FRAG.radius : b.kind === 'sticky' ? STICKY.radius : b.kind === 'shaped' ? SHAPED.radius : BREACH.radius;
     // Scorch that lingers.
     ctx.fillStyle = `rgba(20,16,12,${0.45 * Math.min(1, (2 - age) / 0.6)})`;
     ctx.beginPath(); ctx.arc(b.x, b.y, R * 0.28, 0, Math.PI * 2); ctx.fill();
@@ -310,6 +375,72 @@ export function drawBlasts(ctx: Ctx, blasts: Blast[], now: number): void {
       ctx.beginPath(); ctx.arc(b.x, b.y, R * 0.7, 0, Math.PI * 2); ctx.fill();
     }
   }
+}
+
+/** Stinger: a small pop and a spray of rubber pellets skidding out in every direction. */
+function drawStinger(ctx: Ctx, b: Blast, age: number): void {
+  if (age < 0.12) {
+    const a = 1 - age / 0.12;
+    const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, 40);
+    g.addColorStop(0, `rgba(255,250,230,${0.8 * a})`);
+    g.addColorStop(1, 'rgba(255,250,230,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(b.x, b.y, 40, 0, Math.PI * 2); ctx.fill();
+  }
+  const fade = Math.max(0, 1 - age / 1.2);
+  if (fade <= 0) return;
+  let s = (Math.round(b.time * 1000) * 31 + Math.round(b.x) * 7 + Math.round(b.y)) >>> 0;
+  const r = () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296);
+  ctx.fillStyle = `rgba(30,30,32,${fade})`;
+  for (let i = 0; i < 40; i++) {
+    const dir = r() * Math.PI * 2, reach = STINGER.radius * (0.4 + r() * 0.6);
+    const go = reach * (1 - Math.exp(-7 * age));
+    ctx.beginPath(); ctx.arc(b.x + Math.cos(dir) * go, b.y + Math.sin(dir) * go, 1.4, 0, Math.PI * 2); ctx.fill();
+  }
+  const ring = Math.min(1, age / 0.25);
+  if (ring < 1) {
+    ctx.strokeStyle = `rgba(255,255,255,${0.35 * (1 - ring)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(b.x, b.y, STINGER.radius * ring, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+
+/** EMP: a blue pulse rolling out to its full reach, with crackles of static. */
+function drawEmp(ctx: Ctx, b: Blast, age: number): void {
+  const k = Math.min(1, age / 0.45);
+  const fade = Math.max(0, 1 - age / 0.9);
+  if (fade <= 0) return;
+  const R = EMP.radius * k;
+  const g = ctx.createRadialGradient(b.x, b.y, R * 0.6, b.x, b.y, R + 1);
+  g.addColorStop(0, 'rgba(90,168,255,0)');
+  g.addColorStop(0.85, `rgba(90,168,255,${0.22 * fade})`);
+  g.addColorStop(1, 'rgba(90,168,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(b.x, b.y, R + 1, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = `rgba(160,210,255,${0.75 * fade})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(b.x, b.y, R, 0, Math.PI * 2); ctx.stroke();
+  if (age < 0.5) for (let i = 0; i < 3; i++) drawJammed(ctx, b.x, b.y, age + i * 0.3, i + 1);
+}
+
+/** Stung by a stinger: everything doubles up and swims a little, worse the more you got hit.
+ *  Done by copying the finished frame over itself, slightly shifted (works in every browser). */
+export function drawDaze(ctx: Ctx, p: Player, now: number): void {
+  if (p.daze <= 0 || !p.alive) return;
+  const k = Math.min(1, p.daze / 1.5);
+  const canvas = ctx.canvas;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const amp = 6 * k * (canvas.width / 1200 + 0.5);
+  for (const [i, a] of [[0, 0.32], [1, 0.22]] as const) {
+    const t = now * (2.1 + i * 0.7) + i * 2;
+    ctx.globalAlpha = a * k;
+    ctx.drawImage(canvas, Math.cos(t) * amp, Math.sin(t * 1.3) * amp * 0.7);
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = `rgba(30,30,34,${0.18 * k})`;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.restore();
 }
 
 /** A motion sensor zone with someone in it: the whole circle flashes red twice, then fades. No position given. */

@@ -15,7 +15,7 @@ import { SUPPRESSED_RANGE } from '../sim/attachments';
 type Group = 'gun' | 'blast' | 'step' | 'door' | 'gear' | 'break' | 'alarm';
 const GROUP: Record<SoundKind, Group> = {
   shot: 'gun', dry: 'gear',
-  frag: 'blast', flash: 'blast', fire: 'blast', breach: 'blast', bomb: 'blast',
+  frag: 'blast', flash: 'blast', fire: 'blast', breach: 'blast', bomb: 'blast', stinger: 'blast', emp: 'blast',
   step: 'step',
   dooropen: 'door', doorclose: 'door', doorshut: 'door', kick: 'door', barricade: 'door',
   reload: 'gear', magin: 'gear', shell: 'gear', pump: 'gear', swap: 'gear', plant: 'gear', throw: 'gear',

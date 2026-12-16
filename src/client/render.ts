@@ -6,7 +6,7 @@ import { drawWeaponHud } from './hud';
 import { drawDoorArt, drawMapArt, drawPlayerArt, drawGunSmokePuffs, drawShotDecals, drawShotEffects, drawStationLabel, drawWoodDamage, visibleWorld } from './art';
 import { drawBeams, drawNight } from './nightart';
 import { drawInstructor, drawLessonPanel } from './instructor';
-import { drawBlasts, drawBlindness, drawFire, drawPings, drawSmoke, drawThrownItems } from './gearart';
+import { drawBlasts, drawBlindness, drawDaze, drawFire, drawPings, drawSmoke, drawThrownItems } from './gearart';
 import { drawModeHud, drawObjectiveFloor, drawObjectiveOverFog } from './modehud';
 import { GUN_GAME_ORDER, MODES, shownTeam } from '../sim/modes';
 
@@ -70,6 +70,7 @@ export function drawView(ctx: CanvasRenderingContext2D, game: Game, viewer: Play
   if (viewer.alive) drawAim(ctx, game, viewer);
   ctx.restore();
 
+  drawDaze(ctx, viewer, game.time);
   drawBlindness(ctx, viewer, v.w, v.h);
   drawHud(ctx, game, viewer, v, hint, training);
   if (training?.instructor && viewer.alive) drawLessonPanel(ctx, training.instructor, viewer, v);
