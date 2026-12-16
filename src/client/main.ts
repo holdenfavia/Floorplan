@@ -33,6 +33,8 @@ import { ChatBox } from './chat';
 import { MapEditor, savedMaps, saveSharedMap } from './editor';
 import { clearThumb, showThumb } from './mapthumbs';
 import type { LobbyInfo } from '../sim/protocol';
+import { marks, drawWheel, WHEEL_RADIUS, WHEEL_DEAD_ZONE } from './marks';
+import { CALLOUTS, pickTarget, wheelSlot } from '../sim/marks';
 import type { EnvId } from '../sim/map';
 import { ANY_FILTER, detailLabel, filterListings, hasRoom, mapLabel, statusLabel, type ListingFilter, type LobbyListing } from '../sim/lobbylist';
 
@@ -581,6 +583,7 @@ function wire(c: Connection): void {
   c.onOnline = (count) => { if (conn === c || connecting) showOnline(count); };
   c.onLobbies = (list) => { listings = list; listKnown = true; renderLobbyList(); };
   c.onChat = (line) => { if (conn === c) chat.add(line); };
+  c.onMark = (m) => { if (conn !== c) return; marks.add(m); audio.ping(m.kind === 'enemy'); };
   c.onLobby = (lobby) => {
     chat.ffa = !!MODES[lobby.mode].ffa;
     if (!c.inMatch) { show('lobby'); chat.showInLobby(lobbyScreen.querySelector('.lr-side')!); }
@@ -684,6 +687,9 @@ function wire(c: Connection): void {
     lastRound = -1;
     audio.reset();
     soundViz.reset();
+    marks.reset();
+    wheel = null;
+    raw.tapped.clear();
     predictor.reset();
     show('game');
     touch.chatOn = !c.training;
@@ -945,6 +951,7 @@ function frame(now: number): void {
       accumulator -= TICK;
     }
     me = shownMe()!;
+    handleMarks(me, menuOpen);
     // Damage prediction: your hits come off their health (and down them) before the server answers.
     predictor.applyHits(game.players, me, game.time);
     game.players.push(me);
@@ -1008,6 +1015,7 @@ function frame(now: number): void {
     const tx = eyes.x + Math.cos(eyes.aim) * lookAhead, ty = eyes.y + Math.sin(eyes.aim) * lookAhead;
     if (game.round !== lastRound) {
       lastRound = game.round;
+      marks.reset();
       camera.x = tx; camera.y = ty;
       controller.resetAim(me.aim);
     }
@@ -1027,6 +1035,8 @@ function frame(now: number): void {
     const touchOn = settings.touchControls;
     drawView(ctx, game, eyes, view, spectating || touchOn ? '' : hint(!!training), training, spectating ? -1 : controller.lockedId);
     if (ghost) drawGhost(ctx, worldToScreen(view, ghost.x, ghost.y));
+    if (!kc) marks.draw(ctx, (x, y) => worldToScreen(view, x, y), conn.myId, view.w, view.h, view.scale);
+    if (wheel?.open) drawWheel(ctx, wheel.cx, wheel.cy, wheel.cx + wheel.dx, wheel.cy + wheel.dy);
     if (!kc && settings.soundOnScreen) soundViz.draw(ctx, worldToScreen(view, ears.x, ears.y), ears, view.scale);
     if (kc && killer) {
       drawKillcam(ctx, kc.frame, worldToScreen(view, killer.x, killer.y), view.w, view.h);
@@ -1062,6 +1072,89 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
+// --- Pings and quick callouts ----------------------------------------------------------
+/** The callout wheel while you hold its key (or the touch PING button). dx/dy: how far the pointer has
+ *  moved since you pressed, which picks the slice. at: the world spot you were pointing at. */
+let wheel: { cx: number; cy: number; dx: number; dy: number; sx: number; sy: number; at: { x: number; y: number }; open: boolean; since: number; touch: boolean } | null = null;
+let pingHeld = false, calloutHeld = false, padPingHeld = false;
+
+/** Where you're pointing in the world: the mouse, or with a stick or touch, along your aim. */
+function pointedAt(me: Player): { x: number; y: number } {
+  const g = raw.gamepad();
+  const stick = !!g && Math.hypot(g.axes[2] ?? 0, g.axes[3] ?? 0) > 0.3;
+  if (settings.touchControls || stick) return { x: me.x + Math.cos(controller.aim) * controller.lastAimDistance, y: me.y + Math.sin(controller.aim) * controller.lastAimDistance };
+  return screenToWorld(view, raw.mouseX, raw.mouseY);
+}
+
+/** A plain ping: lands on an enemy you can see, else a door, else the floor. */
+function sendPing(me: Player, at: { x: number; y: number }): void {
+  const ffa = !!MODES[game.mode].ffa;
+  const enemies = game.players.filter((p) => p.alive && p.id !== me.id && (ffa || p.team !== me.team));
+  const t = pickTarget(at, enemies, game.doors.filter((d) => !d.broken));
+  conn?.send({ t: 'mark', x: Math.round(t.x), y: Math.round(t.y), kind: t.kind });
+}
+
+function sendCallout(me: Player, slot: number, at: { x: number; y: number }): void {
+  const c = CALLOUTS[slot];
+  let spot = c.here ? at : { x: me.x, y: me.y };
+  // Door callouts snap to the nearest door you pointed at.
+  if (c.kind === 'door') { const t = pickTarget(at, [], game.doors.filter((d) => !d.broken)); if (t.kind === 'door') spot = t; }
+  conn?.send({ t: 'mark', x: Math.round(spot.x), y: Math.round(spot.y), kind: c.kind, call: slot });
+}
+
+/** Reads the ping and callout keys once per frame. */
+function handleMarks(me: Player, menuOpen: boolean): void {
+  const blocked = menuOpen || chat.isTyping;
+  const pingDown = !blocked && raw.down(binds.ping);
+  const pad = raw.gamepad();
+  const padDown = !blocked && !!pad && (pad.buttons[13]?.value ?? 0) > 0.4; // d-pad down
+  const pingTap = !blocked && raw.tapped.has(binds.ping);
+  if ((pingDown && !pingHeld) || (pingTap && !pingHeld) || (padDown && !padPingHeld)) sendPing(me, pointedAt(me));
+  pingHeld = pingDown; padPingHeld = padDown;
+
+  const callDown = !blocked && raw.down(binds.callout);
+  if (callDown && !calloutHeld && !wheel) {
+    const cx = Math.min(Math.max(raw.mouseX, WHEEL_RADIUS + 8), view.w - WHEEL_RADIUS - 8);
+    const cy = Math.min(Math.max(raw.mouseY, WHEEL_RADIUS + 8), view.h - WHEEL_RADIUS - 8);
+    wheel = { cx, cy, dx: 0, dy: 0, sx: raw.mouseX, sy: raw.mouseY, at: pointedAt(me), open: true, since: performance.now(), touch: false };
+  }
+  if (wheel && !wheel.touch) {
+    wheel.dx = raw.mouseX - wheel.sx; wheel.dy = raw.mouseY - wheel.sy;
+    // A gamepad's right stick picks a slice too.
+    if (pad && Math.hypot(pad.axes[2] ?? 0, pad.axes[3] ?? 0) > 0.5) { wheel.dx = (pad.axes[2] ?? 0) * 60; wheel.dy = (pad.axes[3] ?? 0) * 60; }
+    if (!callDown) {
+      const slot = wheelSlot(wheel.dx, wheel.dy, WHEEL_DEAD_ZONE);
+      if (slot >= 0 && !blocked) sendCallout(me, slot, wheel.at);
+      wheel = null;
+    }
+  }
+  calloutHeld = callDown;
+  raw.tapped.clear();
+  if (wheel?.touch && !wheel.open && performance.now() - wheel.since > 280) wheel.open = true; // held the PING button
+  controller.aimFrozen = !!wheel?.open; // keep watching your angle while you pick
+}
+
+// Touch: tap PING to ping where you aim; hold it (or slide off it) for the callout wheel.
+touch.onPingStart = (x, y) => {
+  const me = predictor.me;
+  if (!me || !conn?.inMatch) return;
+  const cx = Math.min(Math.max(x, WHEEL_RADIUS + 8), view.w - WHEEL_RADIUS - 8), cy = Math.min(Math.max(y, WHEEL_RADIUS + 8), view.h - WHEEL_RADIUS - 8);
+  wheel = { cx, cy, dx: 0, dy: 0, sx: x, sy: y, at: pointedAt(me), open: false, since: performance.now(), touch: true };
+};
+touch.onPingMove = (x, y) => {
+  if (!wheel?.touch) return;
+  wheel.dx = x - wheel.sx; wheel.dy = y - wheel.sy;
+  if (Math.hypot(wheel.dx, wheel.dy) > 20) wheel.open = true;
+};
+touch.onPingEnd = () => {
+  const me = predictor.me;
+  if (!wheel?.touch || !me) { wheel = null; return; }
+  if (!wheel.open) sendPing(me, wheel.at);
+  else { const slot = wheelSlot(wheel.dx, wheel.dy, WHEEL_DEAD_ZONE); if (slot >= 0) sendCallout(me, slot, wheel.at); }
+  wheel = null;
+  controller.aimFrozen = false;
+};
+
 /** Claw grip only works sideways, so ask portrait players to turn the device. */
 function drawRotateHint(): void {
   ctx.fillStyle = 'rgba(10,10,12,0.96)';
@@ -1083,4 +1176,4 @@ layout();
 requestAnimationFrame(frame);
 
 // Handy for poking at things from the browser console.
-(window as unknown as { floorplan: unknown }).floorplan = { game, controller, audio, soundViz, get view() { return view; }, get conn() { return conn; } };
+(window as unknown as { floorplan: unknown }).floorplan = { game, controller, audio, soundViz, marks, get view() { return view; }, get conn() { return conn; } };

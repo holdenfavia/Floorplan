@@ -31,6 +31,7 @@ import type { TrainingAction } from '../src/sim/trainingmap';
 import type { InputState } from '../src/sim/types';
 import { InputQueue } from '../src/sim/inputqueue';
 import { ChatLimiter, cleanChat, hearsChat } from '../src/sim/chat';
+import { CALLOUTS, cleanMark, MarkLimiter, type Mark } from '../src/sim/marks';
 import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
 import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
 import { cleanMode, DEFAULT_MODE, MODES, type ModeId } from '../src/sim/modes';
@@ -69,6 +70,7 @@ interface Client {
   spectate: SpectateState; // dead: which teammate this player is watching
   killcam: KillcamState; // dead: the replay of how you went down
   chat: ChatLimiter; // spam limit for this player's chat messages
+  marks: MarkLimiter; // spam limit for pings and callouts
 }
 
 /** A group of friends who share a 2-digit code. Each lobby runs its own match. */
@@ -201,7 +203,7 @@ wss.on('connection', (ws) => {
   shareOnline();
   send(ws, { t: 'lobbies', list: lobbyList() });
   const client: Client = {
-    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: new InputQueue(), spectate: newSpectateState(), killcam: newKillcamState(), chat: new ChatLimiter(),
+    ws, memberId: nextMemberId++, name: 'Player', team: 0, loadout: [...DEFAULT_LOADOUT], attach: [[...NO_ATTACH], [...NO_ATTACH]], gear: [...DEFAULT_GEAR], roles: [...DEFAULT_ROLE_GADGETS], cushion: CUSHION.default, lobby: null, playerId: null, inputs: new InputQueue(), spectate: newSpectateState(), killcam: newKillcamState(), chat: new ChatLimiter(), marks: new MarkLimiter(),
   };
 
   homeScreen.add(client);
@@ -288,6 +290,8 @@ wss.on('connection', (ws) => {
       client.lobby.training.action(msg.action);
     } else if (msg.t === 'chat' && client.lobby && !client.lobby.training) {
       sendChat(client, msg.text, !!msg.team);
+    } else if (msg.t === 'mark' && client.lobby?.game && client.playerId !== null) {
+      sendMark(client, msg);
     } else if (msg.t === 'leave' && client.lobby) {
       const lobby = client.lobby;
       leaveLobby(client);
@@ -326,6 +330,31 @@ function sendChat(client: Client, raw: unknown, team: boolean): void {
   const fromTeam = currentTeam(client);
   const msg = JSON.stringify({ t: 'chat', from: client.name, fromTeam: ffa ? -1 : fromTeam, text, team: team && !ffa } satisfies ServerMessage);
   for (const m of lobby.members) if (hearsChat(team, ffa, fromTeam, currentTeam(m)) && m.ws.readyState === m.ws.OPEN) m.ws.send(msg);
+}
+
+// --- Pings and quick callouts -------------------------------------------------------
+
+let nextMarkId = 1;
+
+/** Passes a ping (or a callout from the wheel) to the sender's team. Free-for-all has no team: only you see it.
+ *  Callouts also go in team chat, so they're in the log if you missed the marker. */
+function sendMark(client: Client, raw: { x?: unknown; y?: unknown; kind?: unknown; call?: unknown }): void {
+  const lobby = client.lobby!, game = lobby.game!;
+  const clean = cleanMark(raw, game.map.width, game.map.height);
+  if (!clean || !client.marks.take(Date.now() / 1000)) return;
+  const mark: Mark = { id: nextMarkId++, by: client.playerId!, name: client.name, ...clean };
+  const ffa = !!MODES[lobby.mode].ffa;
+  const team = currentTeam(client);
+  const to = lobby.members.filter((m) => m === client || (!ffa && currentTeam(m) === team));
+  const msg = JSON.stringify({ t: 'mark', mark } satisfies ServerMessage);
+  const line = clean.call >= 0 && !ffa && !lobby.training
+    ? JSON.stringify({ t: 'chat', from: client.name, fromTeam: team, text: CALLOUTS[clean.call].text, team: true } satisfies ServerMessage)
+    : null;
+  for (const m of to) {
+    if (m.ws.readyState !== m.ws.OPEN) continue;
+    m.ws.send(msg);
+    if (line) m.ws.send(line);
+  }
 }
 
 /** A grey line for everyone in a lobby, like "Sam joined". */
