@@ -305,7 +305,18 @@ export interface Tracer {
   quiet?: boolean; // suppressed: enemies far away don't see it
   shooter: number; shot: number; pellet: number; // who fired it, their shot number and which pellet: matches your own predicted shots to the server's
   local?: boolean; // drawn on your screen before the server confirmed it
+  victim?: number; damage?: number; // your browser's guess: who this shot hurt and by how much (until the server answers)
+  kill?: boolean; // your browser's guess: this shot took them down (red hit marker)
 }
+
+/** Lag compensation: the server checks your shot against where enemies were on YOUR screen. */
+export const LAG_COMP = {
+  /** Never rewinds further back than this (seconds), so a very laggy player can't shoot into the past. */
+  maxRewind: 0.25,
+  /** Someone who moved further than this since then teleported (respawned): use where they are now. */
+  maxShift: 120,
+};
+
 
 /** A tiny repeatable random number maker: the same seed always gives the same numbers. */
 function seededRandom(seed: number): () => number {
@@ -708,6 +719,7 @@ export class Game {
    *  Players in `hold` (online, their input hasn't arrived yet) wait this tick instead of guessing. */
   step(inputs: Map<number, InputState>, dt: number, hold?: ReadonlySet<number>): void {
     this.time += dt;
+    this.history = this.history.filter((h) => h.time <= this.time && this.time - h.time <= LAG_COMP.maxRewind + 0.1);
     const botInputs = this.director?.inputs(this, dt);
     for (const p of this.players) {
       if (hold?.has(p.id)) continue;
@@ -728,6 +740,42 @@ export class Game {
     if (this.restartAt >= 0 && this.time >= this.restartAt) {
       if (this.objective.matchOver) this.resetMatch(); else this.startRound();
     }
+    this.recordPositions();
+  }
+
+  // --- Lag compensation --------------------------------------------------------
+
+  /** Where everyone stood over the last quarter second, one entry per tick. */
+  private history: { time: number; pos: Map<number, { x: number; y: number }> }[] = [];
+  /** The game time the shooting player's screen showed enemies at (from their input), or -1. */
+  private viewTime = -1;
+
+  private recordPositions(): void {
+    const pos = new Map<number, { x: number; y: number }>();
+    for (const p of this.players) if (p.alive) pos.set(p.id, { x: p.x, y: p.y });
+    this.history.push({ time: this.time, pos });
+  }
+
+  /** Where `o` was at game time t, as the shooter's screen showed them, or null to use where they are now. */
+  rewound(o: Player, t: number): { x: number; y: number } | null {
+    if (t < 0 || t >= this.time) return null;
+    t = Math.max(t, this.time - LAG_COMP.maxRewind);
+    const h = this.history;
+    for (let i = h.length - 1; i >= 0; i--) {
+      if (h[i].time > t) continue;
+      const a = h[i].pos.get(o.id);
+      const next = h[i + 1];
+      const b = next?.pos.get(o.id);
+      if (!a) return null;
+      let x = a.x, y = a.y;
+      if (b && next.time > h[i].time) {
+        const f = (t - h[i].time) / (next.time - h[i].time);
+        x += (b.x - a.x) * f; y += (b.y - a.y) * f;
+      }
+      if (Math.hypot(x - o.x, y - o.y) > LAG_COMP.maxShift) return null;
+      return { x, y };
+    }
+    return null;
   }
 
   // --- Things that block -------------------------------------------------------
@@ -1091,6 +1139,8 @@ export class Game {
   }
 
   private simulatePlayer(p: Player, inp: InputState, dt: number): void {
+    // Lag compensation: only a number we can use, and only from people (bots see the present).
+    this.viewTime = typeof inp.viewTime === 'number' && Number.isFinite(inp.viewTime) ? inp.viewTime : -1;
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     p.blind = Math.max(0, p.blind - dt);
     if (!p.alive) {
@@ -1278,12 +1328,15 @@ export class Game {
     if (shooter.crouch) dist = Math.min(dist, castRay(shooter.x, shooter.y, angle, dist, this.lowCoverNear(shooter.x, shooter.y)));
     let victim: Player | null = null;
     let coverHit = Infinity; // where the bullet hit low cover that someone crouched behind
+    const lag = !this.predicting && !shooter.bot && this.viewTime >= 0;
     for (const o of this.players) {
       if (o === shooter || o.id === shooter.id || !o.alive) continue;
-      const t = rayCircle(shooter.x, shooter.y, dx, dy, o.x, o.y, PLAYER.radius);
+      // Online: test the enemy where the shooter's screen showed them a moment ago (see LAG_COMP).
+      const at = (lag && this.rewound(o, this.viewTime)) || o;
+      const t = rayCircle(shooter.x, shooter.y, dx, dy, at.x, at.y, PLAYER.radius);
       if (t >= dist) continue;
-      if (o.crouch && Math.hypot(o.x - shooter.x, o.y - shooter.y) >= COVER.lookOver) {
-        const c = castRay(shooter.x, shooter.y, angle, t, this.lowCoverNear(o.x, o.y));
+      if (o.crouch && Math.hypot(at.x - shooter.x, at.y - shooter.y) >= COVER.lookOver) {
+        const c = castRay(shooter.x, shooter.y, angle, t, this.lowCoverNear(at.x, at.y));
         if (c < t) { coverHit = Math.min(coverHit, c); continue; }
       }
       dist = t; victim = o;
@@ -1305,8 +1358,12 @@ export class Game {
     };
     if (w.suppressed) tracer.quiet = true;
     if (this.predicting) {
-      // Only a guess: no damage, and blood waits for the server to say it really hit.
-      this.predictedShots.push({ ...tracer, hitPlayer: false, local: true });
+      // Only a guess: no damage. Your screen shows the hit (blood splash, hit marker) right away;
+      // if the server says it missed, the splash turns to dust and no blood stays on the floor.
+      const hurt = victim && victim.bot !== 'target' && this.time >= victim.protectedUntil;
+      this.predictedShots.push(hurt
+        ? { ...tracer, local: true, victim: victim!.id, damage: this.mode === 'chamber' ? 999 : damageAt(w, dist) }
+        : { ...tracer, local: true });
       return;
     }
     if (gadget) this.thrown.splice(this.thrown.indexOf(gadget), 1);
