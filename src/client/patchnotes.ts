@@ -16,10 +16,20 @@ export interface Patch { id: number; date: string; title: string; notes: Note[] 
 
 export const PATCHES: Patch[] = [
   {
-    id: 12, date: 'Dec 16', title: 'Custom games',
+    id: 13, date: 'Dec 16', title: 'Custom games',
     notes: [
       { text: 'Custom rules: round time, friendly fire, allowed guns and more.', big: true },
       { text: 'Add bots to any match, so you can play when nobody else is on.', big: true },
+    ],
+  },
+  {
+    id: 12, date: 'Dec 16', title: 'Four new grenades',
+    notes: [
+      { text: 'Stinger grenade: rubber pellets slow you, shake your aim and blur your view.', big: true },
+      { text: 'Gas grenade: a cloud that hurts anyone inside. Walls stop it.', big: true },
+      { text: 'Sticky charge: sticks to walls and doors, press the grenade key again to blow it.', big: true },
+      { text: 'EMP: one use, map-wide. Enemy gadgets and flashlights die for 8 seconds.', big: true },
+      { text: 'Smoke flows: it fills rooms, pours through doorways and stops at walls.', big: true },
     ],
   },
   {
