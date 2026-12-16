@@ -296,7 +296,7 @@ function drawHud(ctx: CanvasRenderingContext2D, game: Game, p: Player, v: View, 
 
   const mode = MODES[game.mode];
   const lines = training ? [p.name] : [
-    `${p.name}  ·  ${mode.coop ? 'Co-op' : mode.ffa ? 'Free-for-all' : `${TEAM_NAMES[p.team]} team`}`,
+    `${p.name}  ·  ${mode.coop ? 'Co-op' : mode.squad ? (mode.squad > 1 ? 'Duos' : 'Solo') : mode.ffa ? 'Free-for-all' : `${TEAM_NAMES[p.team]} team`}`,
     mode.rounds ? `Round ${game.round}` : `Kills ${p.kills}  ·  Deaths ${p.deaths}`,
   ];
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -338,7 +338,18 @@ export function drawRoster(ctx: CanvasRenderingContext2D, game: Game, roster: Ro
   ctx.shadowColor = 'black';
   ctx.shadowBlur = 4;
   let row = 0;
-  if (MODES[game.mode].ffa) {
+  const z = game.objective.zone;
+  if (z) {
+    // Battle royale: 16 names is too many for a corner. Just your squad, and how many are left.
+    const myTeam = roster.find((r) => r.id === you)?.team;
+    for (const r of roster.filter((e) => e.team === myTeam)) {
+      ctx.fillStyle = r.alive ? TEAM_COLORS[0] : 'rgba(255,255,255,0.35)';
+      ctx.fillText(`${r.id === you ? '> ' : ''}${r.name}${r.alive ? '' : '  (down)'}  ${r.kills} kill${r.kills === 1 ? '' : 's'}`, x, y + row++ * 20);
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    const solo = (MODES[game.mode].squad ?? 1) <= 1;
+    ctx.fillText(solo ? `${z.alive} of ${z.squadsTotal} left` : `${z.squads} of ${z.squadsTotal} squads left`, x, y + row++ * 20);
+  } else if (MODES[game.mode].ffa) {
     // Free-for-all: one list, leader first. You in Blue, everyone else in Orange.
     const sorted = [...roster].sort((a, b) => b.level - a.level || b.kills - a.kills);
     for (const r of sorted) {
@@ -351,7 +362,7 @@ export function drawRoster(ctx: CanvasRenderingContext2D, game: Game, roster: Ro
       ctx.fillText(`${r.id === you ? '> ' : ''}${r.name}${r.alive ? '' : '  (down)'}${extra(r)}`, x, y + row++ * 20);
     }
   }
-  if (roster.length < 2 && !MODES[game.mode].coop) {
+  if (roster.length < 2 && !MODES[game.mode].coop && !z) {
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.fillText('Waiting for an opponent...', x, y + row++ * 20 + 6);
   }

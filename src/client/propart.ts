@@ -63,9 +63,9 @@ export type FloorStyle =
 
 /** Which new floor a room gets, or null to use the house floors (wood, tiles, concrete). */
 export function floorStyle(map: MapDef, r: Room): FloorStyle | null {
-  const env = map.env ?? 'house';
+  const env = r.env ?? map.env ?? 'house'; // a battle royale town: each room keeps its own building's floors
   if (env === 'house') return null;
-  if (NEW_ENVS.has(env)) return newFloorStyle(map, r);
+  if (NEW_ENVS.has(env)) return newFloorStyle(r.env ? { ...map, env } : map, r);
   if (env === 'compound') {
     if (r.type === 'courtyard') return { kind: 'earth', tone: 1 };
     if (r.type === 'storeroom') return { kind: 'earth', tone: 0.82 };

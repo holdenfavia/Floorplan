@@ -25,10 +25,13 @@ export type RoomType = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' |
 export type EnvId = 'house' | 'bank' | 'office' | 'warehouse' | 'apartment' | 'compound'
   | 'embassy' | 'ship' | 'subway' | 'prison' | 'mansion' | 'cartel';
 /** The floor area of one room, inside its walls. */
-export interface Room extends Rect { type: RoomType }
+export interface Room extends Rect {
+  type: RoomType;
+  env?: EnvId; // battle royale towns: the kind of building this room is in (decides its floor). Default: the map's env
+}
 
 /** Training range ground: painted under everything else, in order. */
-export type GroundKind = 'grass' | 'mown' | 'path' | 'gravel' | 'concrete' | 'dirt';
+export type GroundKind = 'grass' | 'mown' | 'path' | 'gravel' | 'concrete' | 'dirt' | 'asphalt';
 export interface Ground extends Rect { kind: GroundKind }
 /** Words painted on the ground, e.g. "25 m" on the firing range. */
 export interface Label { x: number; y: number; text: string; size?: number }

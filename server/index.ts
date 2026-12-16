@@ -34,7 +34,8 @@ import { ChatLimiter, cleanChat, hearsChat } from '../src/sim/chat';
 import { CALLOUTS, cleanMark, MarkLimiter, type Mark } from '../src/sim/marks';
 import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../src/sim/weapons';
 import { cleanGear, cleanRoleGadgets, DEFAULT_GEAR, DEFAULT_ROLE_GADGETS, type Gear, type RoleGadgets } from '../src/sim/gear';
-import { cleanMode, DEFAULT_MODE, MODES, type ModeId } from '../src/sim/modes';
+import { cleanMode, DEFAULT_MODE, hasMates, isRoyale, MODES, ROYALE, type ModeId } from '../src/sim/modes';
+import { generateTown } from '../src/sim/towngen';
 import { CUSHION } from '../src/sim/tuning';
 import { cleanRules, DEFAULT_RULES, rulesSummary, type CustomRules } from '../src/sim/customrules';
 import { TeamBots } from '../src/sim/teambots';
@@ -52,8 +53,9 @@ const MAX_PER_TEAM = 2;
 const MAX_LOBBY = MAX_PER_TEAM * 2;
 const UNLIMITED_CEILING = 16;
 
-const lobbyCap = (lobby: Lobby) => (lobby.unlimited ? UNLIMITED_CEILING : MAX_LOBBY);
-const teamCap = (lobby: Lobby) => (lobby.unlimited ? UNLIMITED_CEILING : MAX_PER_TEAM);
+// Battle royale lobbies are always open to the full 16.
+const lobbyCap = (lobby: Lobby) => (lobby.unlimited || isRoyale(lobby.mode) ? UNLIMITED_CEILING : MAX_LOBBY);
+const teamCap = (lobby: Lobby) => (lobby.unlimited || isRoyale(lobby.mode) ? UNLIMITED_CEILING : MAX_PER_TEAM);
 
 /** One connected browser. */
 interface Client {
@@ -102,6 +104,12 @@ const TRAINING_ACTIONS: TrainingAction[] = ['armory', 'house', 'newhouse', 'clea
 /** Every round is played in a new, randomly generated map of the kind the host picked
  *  (Random: a different kind from last round). */
 function newMap(lobby: Lobby): MapDef {
+  if (isRoyale(lobby.mode)) {
+    // Battle royale: a new random town every match, always by day.
+    const town = generateTown(randomSeed());
+    console.log(`Lobby ${lobby.code}: new battle royale town (seed ${town.seed}, ${town.width}x${town.height})`);
+    return town;
+  }
   if (lobby.mapPick === 'custom' && lobby.custom) {
     // The same custom map every round (a fresh copy, since breaching cuts holes in it).
     const map = structuredClone(lobby.custom.map);
@@ -337,7 +345,7 @@ function sendChat(client: Client, raw: unknown, team: boolean): void {
     send(client.ws, { t: 'chat', from: '', fromTeam: -1, text: 'Slow down a little: too many messages.', team: false });
     return;
   }
-  const ffa = !!MODES[lobby.mode].ffa;
+  const ffa = !hasMates(MODES[lobby.mode]);
   const fromTeam = currentTeam(client);
   const msg = JSON.stringify({ t: 'chat', from: client.name, fromTeam: ffa ? -1 : fromTeam, text, team: team && !ffa } satisfies ServerMessage);
   for (const m of lobby.members) if (hearsChat(team, ffa, fromTeam, currentTeam(m)) && m.ws.readyState === m.ws.OPEN) m.ws.send(msg);
@@ -354,7 +362,7 @@ function sendMark(client: Client, raw: { x?: unknown; y?: unknown; kind?: unknow
   const clean = cleanMark(raw, game.map.width, game.map.height);
   if (!clean || !client.marks.take(Date.now() / 1000)) return;
   const mark: Mark = { id: nextMarkId++, by: client.playerId!, name: client.name, ...clean };
-  const ffa = !!MODES[lobby.mode].ffa;
+  const ffa = !hasMates(MODES[lobby.mode]);
   const team = currentTeam(client);
   const to = lobby.members.filter((m) => m === client || (!ffa && currentTeam(m) === team));
   const msg = JSON.stringify({ t: 'mark', mark } satisfies ServerMessage);
@@ -449,7 +457,9 @@ function startMatch(lobby: Lobby): void {
   lobby.sentMap = game.baseMap;
   for (const m of lobby.members) joinGame(m, game);
   // Custom games: the host's bots join the smaller team, one at a time.
-  if (lobby.rules.bots > 0 && !MODES[lobby.mode].coop) new TeamBots(game, lobby.rules.bots, lobby.rules.botLevel, lobby.rules.banned);
+  // Battle royale: bots fill the match up to 16 players.
+  const bots = isRoyale(lobby.mode) ? Math.max(0, ROYALE.players - lobby.members.length) : lobby.rules.bots;
+  if (bots > 0 && !MODES[lobby.mode].coop) new TeamBots(game, bots, lobby.rules.botLevel, lobby.rules.banned);
   game.resetMatch(); // everyone to their spawn, round 1
   if (lobby.mode === 'laststand') new LastStand(game); // co-op against bots: one map for the whole game
   else game.nextMap = () => newMap(lobby); // from round 2 on, every round gets a new map

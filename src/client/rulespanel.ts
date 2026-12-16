@@ -116,6 +116,7 @@ export class RulesPanel {
     if (!mode.gear) off.gear = `${mode.name} has no grenades or gadgets.`;
     if (!mode.ownGuns) off.guns = `${mode.name} hands out its own guns.`;
     if (mode.coop) off.bots = `${mode.name} brings its own bots.`;
+    if (mode.squad) off.bots = `Battle royale fills every empty spot with bots. You can still pick how good they are.`;
     for (const [key, row] of this.rows) {
       const why = off[key];
       row.classList.toggle('off', !!why);
